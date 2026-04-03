@@ -1,0 +1,9 @@
+To run Trivy on the filesystem without including the vulnerabilities to the packages:
+
+trivy fs --format cyclonedx --output results-file.txt path/to/folder
+
+To include also the vulnerabilities
+
+trivy fs --scanners vuln --format cyclonedx --output results-file.txt path/to/folder
+
+

@@ -1,0 +1,924 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:8af3fff4-394c-41e8-8c6c-e771e16dcc46",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-04-01T08:08:17+00:00",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "manufacturer": {
+            "name": "Aqua Security Software Ltd."
+          },
+          "group": "aquasecurity",
+          "name": "trivy",
+          "version": "0.68.1"
+        }
+      ]
+    },
+    "component": {
+      "bom-ref": "dd0914d3-e8b2-44ce-a68c-f823e9db2d60",
+      "type": "application",
+      "name": "realWorld-DjangoRestFramework",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:SchemaVersion",
+          "value": "2"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+      "type": "library",
+      "name": "django",
+      "version": "4.2.2",
+      "purl": "pkg:pypi/django@4.2.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "django@4.2.2"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "256ef960-79b5-480d-8adc-3ab239faaa0c",
+      "type": "library",
+      "name": "drf-yasg",
+      "version": "1.21.6",
+      "purl": "pkg:pypi/drf-yasg@1.21.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "40eb61b4-cca6-42ed-bae6-c8612163f3ef",
+      "type": "library",
+      "name": "markdown",
+      "version": "3.4.3",
+      "purl": "pkg:pypi/markdown@3.4.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "46b7fa3f-7757-4a36-8d9c-e98c887cf1a7",
+      "type": "library",
+      "name": "django-filter",
+      "version": "23.2",
+      "purl": "pkg:pypi/django-filter@23.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "django-filter@23.2"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "5de2c1ee-38f5-4c00-9cf7-d89c0b94ba16",
+      "type": "library",
+      "name": "djangorestframework-simplejwt",
+      "version": "5.2.2",
+      "purl": "pkg:pypi/djangorestframework-simplejwt@5.2.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "djangorestframework-simplejwt@5.2.2"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "5f2b18f0-e3ce-481a-bd37-2a03be2bb176",
+      "type": "application",
+      "name": "requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "73f4e9cc-b613-483c-b7d2-749adce788e2",
+      "type": "library",
+      "name": "whitenoise",
+      "version": "6.5.0",
+      "purl": "pkg:pypi/whitenoise@6.5.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "whitenoise@6.5.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "89f9954b-87e0-4c33-913c-2038afa2fa7d",
+      "type": "library",
+      "name": "djangorestframework",
+      "version": "3.14.0",
+      "purl": "pkg:pypi/djangorestframework@3.14.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "djangorestframework@3.14.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "a96a95a5-8f9d-479a-8424-f341a7f741bb",
+      "type": "library",
+      "name": "drf-yasg",
+      "version": "1.21.6",
+      "purl": "pkg:pypi/drf-yasg@1.21.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "drf-yasg@1.21.6"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "b4b33bb1-08fd-4cfc-a879-178792a6ec7e",
+      "type": "library",
+      "name": "markdown",
+      "version": "3.4.3",
+      "purl": "pkg:pypi/markdown@3.4.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "markdown@3.4.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "c828fd2b-81bc-4223-ba56-f36fa7737bc4",
+      "type": "library",
+      "name": "coreapi",
+      "version": "2.3.3",
+      "purl": "pkg:pypi/coreapi@2.3.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "coreapi@2.3.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "cc2dd9b1-530e-48d3-a88a-8fe58e9b0210",
+      "type": "library",
+      "name": "whitenoise",
+      "version": "6.5.0",
+      "purl": "pkg:pypi/whitenoise@6.5.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "d094d083-1a9c-486f-a313-9118fdb1ced6",
+      "type": "library",
+      "name": "psycopg2",
+      "version": "2.9.6",
+      "purl": "pkg:pypi/psycopg2@2.9.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "psycopg2@2.9.6"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "d2b61973-337c-4d6c-b6ce-acd86a1993b8",
+      "type": "library",
+      "name": "django-taggit",
+      "version": "4.0.0",
+      "purl": "pkg:pypi/django-taggit@4.0.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "df18056c-a513-4eb2-90fc-9ebfcfae8e61",
+      "type": "application",
+      "name": "poetry.lock",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "df2bcfdf-6081-4108-a716-0d608a79dbf1",
+      "type": "library",
+      "name": "django",
+      "version": "4.2.2",
+      "purl": "pkg:pypi/django@4.2.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "dfe9a685-8748-4e8e-9b07-ec7de6b1e332",
+      "type": "library",
+      "name": "django-taggit",
+      "version": "4.0.0",
+      "purl": "pkg:pypi/django-taggit@4.0.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "django-taggit@4.0.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "e232c9a2-2638-40b9-b919-c493b7eb7fd3",
+      "type": "library",
+      "name": "djangorestframework-simplejwt",
+      "version": "5.2.2",
+      "purl": "pkg:pypi/djangorestframework-simplejwt@5.2.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "eb74acf6-e8e4-4e40-b8bf-1adf29c59787",
+      "type": "library",
+      "name": "psycopg2",
+      "version": "2.9.6",
+      "purl": "pkg:pypi/psycopg2@2.9.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "fd6582a1-027c-40e4-bd1c-3135ecd9f0ae",
+      "type": "library",
+      "name": "django-filter",
+      "version": "23.2",
+      "purl": "pkg:pypi/django-filter@23.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "fea5e10b-bf5a-4094-8474-5852f28f71fb",
+      "type": "library",
+      "name": "djangorestframework",
+      "version": "3.14.0",
+      "purl": "pkg:pypi/djangorestframework@3.14.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "ff87f713-0aac-4855-95c1-2626fe3ade12",
+      "type": "library",
+      "name": "coreapi",
+      "version": "2.3.3",
+      "purl": "pkg:pypi/coreapi@2.3.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/asgiref@3.7.2",
+      "type": "library",
+      "name": "asgiref",
+      "version": "3.7.2",
+      "purl": "pkg:pypi/asgiref@3.7.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "asgiref@3.7.2"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/certifi@2023.5.7",
+      "type": "library",
+      "name": "certifi",
+      "version": "2023.5.7",
+      "purl": "pkg:pypi/certifi@2023.5.7",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "certifi@2023.5.7"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/charset-normalizer@3.1.0",
+      "type": "library",
+      "name": "charset-normalizer",
+      "version": "3.1.0",
+      "purl": "pkg:pypi/charset-normalizer@3.1.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "charset-normalizer@3.1.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/coreschema@0.0.4",
+      "type": "library",
+      "name": "coreschema",
+      "version": "0.0.4",
+      "purl": "pkg:pypi/coreschema@0.0.4",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "coreschema@0.0.4"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/idna@3.4",
+      "type": "library",
+      "name": "idna",
+      "version": "3.4",
+      "purl": "pkg:pypi/idna@3.4",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "idna@3.4"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/inflection@0.5.1",
+      "type": "library",
+      "name": "inflection",
+      "version": "0.5.1",
+      "purl": "pkg:pypi/inflection@0.5.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "inflection@0.5.1"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/itypes@1.2.0",
+      "type": "library",
+      "name": "itypes",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/itypes@1.2.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "itypes@1.2.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/jinja2@3.1.2",
+      "type": "library",
+      "name": "jinja2",
+      "version": "3.1.2",
+      "purl": "pkg:pypi/jinja2@3.1.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "jinja2@3.1.2"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/markupsafe@2.1.3",
+      "type": "library",
+      "name": "markupsafe",
+      "version": "2.1.3",
+      "purl": "pkg:pypi/markupsafe@2.1.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "markupsafe@2.1.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/packaging@23.1",
+      "type": "library",
+      "name": "packaging",
+      "version": "23.1",
+      "purl": "pkg:pypi/packaging@23.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "packaging@23.1"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pyjwt@2.7.0",
+      "type": "library",
+      "name": "pyjwt",
+      "version": "2.7.0",
+      "purl": "pkg:pypi/pyjwt@2.7.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "pyjwt@2.7.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pytz@2023.3",
+      "type": "library",
+      "name": "pytz",
+      "version": "2023.3",
+      "purl": "pkg:pypi/pytz@2023.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "pytz@2023.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pyyaml@6.0",
+      "type": "library",
+      "name": "pyyaml",
+      "version": "6.0",
+      "purl": "pkg:pypi/pyyaml@6.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "pyyaml@6.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/requests@2.31.0",
+      "type": "library",
+      "name": "requests",
+      "version": "2.31.0",
+      "purl": "pkg:pypi/requests@2.31.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "requests@2.31.0"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/sqlparse@0.4.4",
+      "type": "library",
+      "name": "sqlparse",
+      "version": "0.4.4",
+      "purl": "pkg:pypi/sqlparse@0.4.4",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "sqlparse@0.4.4"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/typing-extensions@4.6.3",
+      "type": "library",
+      "name": "typing-extensions",
+      "version": "4.6.3",
+      "purl": "pkg:pypi/typing-extensions@4.6.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "typing-extensions@4.6.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/tzdata@2023.3",
+      "type": "library",
+      "name": "tzdata",
+      "version": "2023.3",
+      "purl": "pkg:pypi/tzdata@2023.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "tzdata@2023.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/uritemplate@4.1.1",
+      "type": "library",
+      "name": "uritemplate",
+      "version": "4.1.1",
+      "purl": "pkg:pypi/uritemplate@4.1.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "uritemplate@4.1.1"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/urllib3@2.0.3",
+      "type": "library",
+      "name": "urllib3",
+      "version": "2.0.3",
+      "purl": "pkg:pypi/urllib3@2.0.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgID",
+          "value": "urllib3@2.0.3"
+        },
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "poetry"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+      "dependsOn": [
+        "pkg:pypi/asgiref@3.7.2",
+        "pkg:pypi/sqlparse@0.4.4",
+        "pkg:pypi/tzdata@2023.3"
+      ]
+    },
+    {
+      "ref": "256ef960-79b5-480d-8adc-3ab239faaa0c",
+      "dependsOn": []
+    },
+    {
+      "ref": "40eb61b4-cca6-42ed-bae6-c8612163f3ef",
+      "dependsOn": []
+    },
+    {
+      "ref": "46b7fa3f-7757-4a36-8d9c-e98c887cf1a7",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473"
+      ]
+    },
+    {
+      "ref": "5de2c1ee-38f5-4c00-9cf7-d89c0b94ba16",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+        "89f9954b-87e0-4c33-913c-2038afa2fa7d",
+        "pkg:pypi/pyjwt@2.7.0"
+      ]
+    },
+    {
+      "ref": "5f2b18f0-e3ce-481a-bd37-2a03be2bb176",
+      "dependsOn": [
+        "256ef960-79b5-480d-8adc-3ab239faaa0c",
+        "40eb61b4-cca6-42ed-bae6-c8612163f3ef",
+        "cc2dd9b1-530e-48d3-a88a-8fe58e9b0210",
+        "d2b61973-337c-4d6c-b6ce-acd86a1993b8",
+        "df2bcfdf-6081-4108-a716-0d608a79dbf1",
+        "e232c9a2-2638-40b9-b919-c493b7eb7fd3",
+        "eb74acf6-e8e4-4e40-b8bf-1adf29c59787",
+        "fd6582a1-027c-40e4-bd1c-3135ecd9f0ae",
+        "fea5e10b-bf5a-4094-8474-5852f28f71fb",
+        "ff87f713-0aac-4855-95c1-2626fe3ade12"
+      ]
+    },
+    {
+      "ref": "73f4e9cc-b613-483c-b7d2-749adce788e2",
+      "dependsOn": []
+    },
+    {
+      "ref": "89f9954b-87e0-4c33-913c-2038afa2fa7d",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+        "pkg:pypi/pytz@2023.3"
+      ]
+    },
+    {
+      "ref": "a96a95a5-8f9d-479a-8424-f341a7f741bb",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+        "89f9954b-87e0-4c33-913c-2038afa2fa7d",
+        "pkg:pypi/inflection@0.5.1",
+        "pkg:pypi/packaging@23.1",
+        "pkg:pypi/pytz@2023.3",
+        "pkg:pypi/pyyaml@6.0",
+        "pkg:pypi/uritemplate@4.1.1"
+      ]
+    },
+    {
+      "ref": "b4b33bb1-08fd-4cfc-a879-178792a6ec7e",
+      "dependsOn": []
+    },
+    {
+      "ref": "c828fd2b-81bc-4223-ba56-f36fa7737bc4",
+      "dependsOn": [
+        "pkg:pypi/coreschema@0.0.4",
+        "pkg:pypi/itypes@1.2.0",
+        "pkg:pypi/requests@2.31.0",
+        "pkg:pypi/uritemplate@4.1.1"
+      ]
+    },
+    {
+      "ref": "cc2dd9b1-530e-48d3-a88a-8fe58e9b0210",
+      "dependsOn": []
+    },
+    {
+      "ref": "d094d083-1a9c-486f-a313-9118fdb1ced6",
+      "dependsOn": []
+    },
+    {
+      "ref": "d2b61973-337c-4d6c-b6ce-acd86a1993b8",
+      "dependsOn": []
+    },
+    {
+      "ref": "dd0914d3-e8b2-44ce-a68c-f823e9db2d60",
+      "dependsOn": [
+        "5f2b18f0-e3ce-481a-bd37-2a03be2bb176",
+        "df18056c-a513-4eb2-90fc-9ebfcfae8e61"
+      ]
+    },
+    {
+      "ref": "df18056c-a513-4eb2-90fc-9ebfcfae8e61",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473",
+        "46b7fa3f-7757-4a36-8d9c-e98c887cf1a7",
+        "5de2c1ee-38f5-4c00-9cf7-d89c0b94ba16",
+        "73f4e9cc-b613-483c-b7d2-749adce788e2",
+        "89f9954b-87e0-4c33-913c-2038afa2fa7d",
+        "a96a95a5-8f9d-479a-8424-f341a7f741bb",
+        "b4b33bb1-08fd-4cfc-a879-178792a6ec7e",
+        "c828fd2b-81bc-4223-ba56-f36fa7737bc4",
+        "d094d083-1a9c-486f-a313-9118fdb1ced6",
+        "dfe9a685-8748-4e8e-9b07-ec7de6b1e332"
+      ]
+    },
+    {
+      "ref": "df2bcfdf-6081-4108-a716-0d608a79dbf1",
+      "dependsOn": []
+    },
+    {
+      "ref": "dfe9a685-8748-4e8e-9b07-ec7de6b1e332",
+      "dependsOn": [
+        "23c2dfb4-b096-452c-b7d3-bd945ccb8473"
+      ]
+    },
+    {
+      "ref": "e232c9a2-2638-40b9-b919-c493b7eb7fd3",
+      "dependsOn": []
+    },
+    {
+      "ref": "eb74acf6-e8e4-4e40-b8bf-1adf29c59787",
+      "dependsOn": []
+    },
+    {
+      "ref": "fd6582a1-027c-40e4-bd1c-3135ecd9f0ae",
+      "dependsOn": []
+    },
+    {
+      "ref": "fea5e10b-bf5a-4094-8474-5852f28f71fb",
+      "dependsOn": []
+    },
+    {
+      "ref": "ff87f713-0aac-4855-95c1-2626fe3ade12",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/asgiref@3.7.2",
+      "dependsOn": [
+        "pkg:pypi/typing-extensions@4.6.3"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/certifi@2023.5.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/charset-normalizer@3.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/coreschema@0.0.4",
+      "dependsOn": [
+        "pkg:pypi/jinja2@3.1.2"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/idna@3.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/inflection@0.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/itypes@1.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/jinja2@3.1.2",
+      "dependsOn": [
+        "pkg:pypi/markupsafe@2.1.3"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/markupsafe@2.1.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/packaging@23.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/pyjwt@2.7.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/pytz@2023.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/pyyaml@6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/requests@2.31.0",
+      "dependsOn": [
+        "pkg:pypi/certifi@2023.5.7",
+        "pkg:pypi/charset-normalizer@3.1.0",
+        "pkg:pypi/idna@3.4",
+        "pkg:pypi/urllib3@2.0.3"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/sqlparse@0.4.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/typing-extensions@4.6.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/tzdata@2023.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/uritemplate@4.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/urllib3@2.0.3",
+      "dependsOn": []
+    }
+  ],
+  "vulnerabilities": []
+}
