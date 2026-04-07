@@ -10,10 +10,10 @@ class SBOMDiff(BaseModel):
     @property
     def breaking_candidates(self) -> list[str]:
         """Package names likely to cause breakage (major version bump)."""
-        return [lib for lib, change in self.upgraded.items() if change.is_major_dump]
+        return [lib for lib, change in self.upgraded.items() if change.is_major_bump]
     
     @property
-    def all_changed_packages(self) -> list[str]:
+    def all_changed_packages(self) -> set[str]:
         """All package names that changed in any way."""
         return set(self.upgraded) | set(self.added) | set(self.removed)
     
@@ -26,9 +26,9 @@ class SBOMDiff(BaseModel):
         added = {lib: target_dict[lib] for lib in target_dict if lib not in source_dict}
         removed = {lib: source_dict[lib] for lib in source_dict if lib not in target_dict}
         
-        for version in source_dict.keys():
-            if version in target_dict:
-                upgraded[version] = VersionChange(source_dict[version], target_dict[version])
+        for lib in source_dict.keys():
+            if lib in target_dict and target_dict[lib] != source_dict[lib]:
+                upgraded[lib] = VersionChange(from_version=source_dict[lib], to_version=target_dict[lib])
         
         return cls(
             upgraded=upgraded,

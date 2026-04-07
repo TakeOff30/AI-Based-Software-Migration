@@ -5,7 +5,7 @@ class VersionChange(BaseModel):
     to_version: str
     
     @property
-    def is_major_dump(self):
+    def is_major_bump(self):
         """Return True if the major version of the library increased from source to target versions."""
         try:
             inital_major = int(self.from_version.split(".")[0])

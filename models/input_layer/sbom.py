@@ -19,10 +19,10 @@ class SBOM(BaseModel):
         components = []
         
         for component in bom_components:
-            licenses = [elem["license"]["id"] for elem in component["licenses"]]
-            components.append(SBOMComponent(component["name"], component["version"], component["purl"], licenses))
+            licenses = [elem["license"]["id"] for elem in component.get("licenses", [])]
+            components.append(SBOMComponent(name=component["name"], version=component["version"], purl=component.get("purl"), licenses=licenses))
 
         return cls(
             components=components,
-            python_version=bom["metadata"]["component"]["version"],
+            python_version=bom.get("metadata", {}).get("component", {}).get("version"),
         )

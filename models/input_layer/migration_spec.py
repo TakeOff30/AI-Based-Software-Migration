@@ -28,12 +28,12 @@ class MigrationSpec(BaseModel):
     
     @model_validator(mode="after")
     def validate_type_specific_fields(self) -> "MigrationSpec":
-        if self.type == "version" and self.library_name is None:
-            raise ValueError("library_name is required when type='version'")
-        if self.type == "substitution":
+        if self.migration_type == "version" and self.library_name is None:
+            raise ValueError("library_name is required when migration_type='version'")
+        if self.migration_type == "substitution":
             if self.source_library is None or self.target_library is None:
                 raise ValueError(
                     "source_library and target_library are required "
-                    "when type='substitution'"
+                    "when migration_type='substitution'"
                 )
         return self
