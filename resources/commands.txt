@@ -7,3 +7,8 @@ To include also the vulnerabilities
 trivy fs --scanners vuln --format cyclonedx --output results-file.txt path/to/folder
 
 
+Ollama
+
+ollama run qwen3.5:latest
+
+OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve

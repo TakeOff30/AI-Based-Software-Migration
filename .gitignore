@@ -21,3 +21,7 @@ htmlcov/
 
 # OS
 .DS_Store
+
+
+PLAN.md
+*.log

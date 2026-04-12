@@ -1,5 +1,7 @@
 import httpx
-from urllib.parse import urlencode
+from bs4 import BeautifulSoup
+from duckduckgo_search import DDGS
+
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
 _CHANGELOG_URL_KEYS = [
@@ -12,8 +14,6 @@ _CHANGELOG_URL_KEYS = [
     "History",
     "News",
 ]
-
-_DUCKDUCKGO_URL = "https://api.duckduckgo.com/"
 
 
 def fetch_changelog(
@@ -116,29 +116,16 @@ def web_search(query: str, max_results: int = 5) -> dict:
           "total": 5
         }
     """
-    params = urlencode({"q": query, "format": "json", "no_html": "1", "skip_disambig": "1"})
-    url = f"{_DUCKDUCKGO_URL}?{params}"
-
     try:
-        response = httpx.get(url, follow_redirects=True, timeout=10.0)
-        response.raise_for_status()
-        data = response.json()
+        with DDGS() as ddgs:
+            hits = list(ddgs.text(query, max_results=max_results))
     except Exception as e:
         return {"status": "error", "message": f"DuckDuckGo search failed: {e}"}
 
-    results = []
-
-    # RelatedTopics contains the most useful structured results
-    for topic in data.get("RelatedTopics", []):
-        if len(results) >= max_results:
-            break
-        # Each topic is either a direct result or a nested group — skip groups
-        if "Text" in topic and "FirstURL" in topic:
-            results.append({
-                "title": topic.get("Text", "").split(" - ")[0],
-                "url": topic["FirstURL"],
-                "snippet": topic.get("Text", ""),
-            })
+    results = [
+        {"title": h.get("title", ""), "url": h.get("href", ""), "snippet": h.get("body", "")}
+        for h in hits
+    ]
 
     return {
         "status": "success",
@@ -161,10 +148,33 @@ def _find_changelog_url(project_urls: dict) -> str | None:
 
 
 def _fetch_url_content(url: str) -> str | None:
-    """Fetch the text content of a URL. Returns None on any error."""
+    """Fetch a URL and return its content as clean plain text. Returns None on any error."""
     try:
         response = httpx.get(url, follow_redirects=True, timeout=10.0)
         response.raise_for_status()
-        return response.text
+        return _html_to_text(response.text)
     except Exception:
         return None
+
+
+def _html_to_text(html: str) -> str:
+    """
+    Convert HTML to readable plain text using BeautifulSoup.
+    Removes scripts, styles, and navigation noise; preserves paragraph structure.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
+        tag.decompose()
+
+    # Preserve block-level spacing by inserting newlines before block elements
+    for tag in soup.find_all(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "br"]):
+        tag.insert_before("\n")
+
+    text = soup.get_text(separator=" ")
+
+    # Collapse excessive blank lines while keeping paragraph breaks
+    lines = [line.strip() for line in text.splitlines()]
+    cleaned = "\n".join(line for line in lines if line)
+
+    return cleaned

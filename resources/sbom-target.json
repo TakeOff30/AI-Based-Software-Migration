@@ -1,0 +1,568 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "serialNumber": "urn:uuid:7f3a1c2e-b849-4d12-a3f7-9e5d82c01b44",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-04-09T12:03:42.047147+00:00",
+    "component": {
+      "bom-ref": "realworlddrf",
+      "name": "realworlddrf",
+      "version": "0.1.0",
+      "description": "",
+      "type": "application"
+    },
+    "tools": {
+      "components": [
+        {
+          "name": "cyclonedx-py",
+          "version": "7.3.0",
+          "group": "CycloneDX",
+          "type": "application",
+          "description": "CycloneDX Software Bill of Materials (SBOM) generator for Python projects and environments"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "asgiref@3.8.1",
+      "name": "asgiref",
+      "version": "3.8.1",
+      "purl": "pkg:pypi/asgiref@3.8.1",
+      "type": "library",
+      "description": "ASGI specs, helper code, and adapters",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/asgiref/#asgiref-3.8.1-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "certifi@2024.12.14",
+      "name": "certifi",
+      "version": "2024.12.14",
+      "purl": "pkg:pypi/certifi@2024.12.14",
+      "type": "library",
+      "description": "Python package for providing Mozilla's CA Bundle.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/certifi/#certifi-2024.12.14-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "charset-normalizer@3.4.1",
+      "name": "charset-normalizer",
+      "version": "3.4.1",
+      "purl": "pkg:pypi/charset-normalizer@3.4.1",
+      "type": "library",
+      "description": "The Real First Universal Charset Detector.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/charset-normalizer/#charset_normalizer-3.4.1.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "coreapi@2.3.3",
+      "name": "coreapi",
+      "version": "2.3.3",
+      "purl": "pkg:pypi/coreapi@2.3.3",
+      "type": "library",
+      "description": "Python client library for Core API.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/coreapi/#coreapi-2.3.3.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "coreschema@0.0.4",
+      "name": "coreschema",
+      "version": "0.0.4",
+      "purl": "pkg:pypi/coreschema@0.0.4",
+      "type": "library",
+      "description": "Core API schema tools.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/coreschema/#coreschema-0.0.4.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "django@5.2.0",
+      "name": "django",
+      "version": "5.2.0",
+      "purl": "pkg:pypi/django@5.2.0",
+      "type": "library",
+      "description": "A high-level Python web framework that encourages rapid development and clean, pragmatic design.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/django/#Django-5.2.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "django-filter@24.3",
+      "name": "django-filter",
+      "version": "24.3",
+      "purl": "pkg:pypi/django-filter@24.3",
+      "type": "library",
+      "description": "Django-filter is a reusable Django application for allowing users to filter querysets dynamically.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/django-filter/#django_filter-24.3-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "django-taggit@6.1.0",
+      "name": "django-taggit",
+      "version": "6.1.0",
+      "purl": "pkg:pypi/django-taggit@6.1.0",
+      "type": "library",
+      "description": "Simple tagging for Django.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/django-taggit/#django_taggit-6.1.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "djangorestframework@3.16.0",
+      "name": "djangorestframework",
+      "version": "3.16.0",
+      "purl": "pkg:pypi/djangorestframework@3.16.0",
+      "type": "library",
+      "description": "Web APIs for Django, made easy.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/djangorestframework/#djangorestframework-3.16.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "djangorestframework-simplejwt@5.4.0",
+      "name": "djangorestframework-simplejwt",
+      "version": "5.4.0",
+      "purl": "pkg:pypi/djangorestframework-simplejwt@5.4.0",
+      "type": "library",
+      "description": "A minimal JSON Web Token authentication plugin for Django REST Framework.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/djangorestframework-simplejwt/#djangorestframework_simplejwt-5.4.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "drf-yasg@1.21.8",
+      "name": "drf-yasg",
+      "version": "1.21.8",
+      "purl": "pkg:pypi/drf-yasg@1.21.8",
+      "type": "library",
+      "description": "Automated generation of real Swagger/OpenAPI 2.0 schemas from Django REST Framework code.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/drf-yasg/#drf_yasg-1.21.8-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "idna@3.10",
+      "name": "idna",
+      "version": "3.10",
+      "purl": "pkg:pypi/idna@3.10",
+      "type": "library",
+      "description": "Internationalized Domain Names in Applications (IDNA).",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/idna/#idna-3.10-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "inflection@0.5.1",
+      "name": "inflection",
+      "version": "0.5.1",
+      "purl": "pkg:pypi/inflection@0.5.1",
+      "type": "library",
+      "description": "A port of Ruby on Rails inflector to Python.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/inflection/#inflection-0.5.1-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "itypes@1.2.0",
+      "name": "itypes",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/itypes@1.2.0",
+      "type": "library",
+      "description": "Simple immutable types for python.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/itypes/#itypes-1.2.0.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "jinja2@3.1.6",
+      "name": "jinja2",
+      "version": "3.1.6",
+      "purl": "pkg:pypi/jinja2@3.1.6",
+      "type": "library",
+      "description": "A very fast and expressive template engine.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/jinja2/#Jinja2-3.1.6-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "markdown@3.7",
+      "name": "markdown",
+      "version": "3.7",
+      "purl": "pkg:pypi/markdown@3.7",
+      "type": "library",
+      "description": "Python implementation of John Gruber's Markdown.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/markdown/#Markdown-3.7-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "markupsafe@3.0.2",
+      "name": "markupsafe",
+      "version": "3.0.2",
+      "purl": "pkg:pypi/markupsafe@3.0.2",
+      "type": "library",
+      "description": "Safely add untrusted strings to HTML/XML markup.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/markupsafe/#MarkupSafe-3.0.2.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "packaging@24.2",
+      "name": "packaging",
+      "version": "24.2",
+      "purl": "pkg:pypi/packaging@24.2",
+      "type": "library",
+      "description": "Core utilities for Python packages.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/packaging/#packaging-24.2-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "psycopg2@2.9.10",
+      "name": "psycopg2",
+      "version": "2.9.10",
+      "purl": "pkg:pypi/psycopg2@2.9.10",
+      "type": "library",
+      "description": "psycopg2 - Python-PostgreSQL Database Adapter",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/psycopg2/#psycopg2-2.9.10.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pyjwt@2.9.0",
+      "name": "pyjwt",
+      "version": "2.9.0",
+      "purl": "pkg:pypi/pyjwt@2.9.0",
+      "type": "library",
+      "description": "JSON Web Token implementation in Python.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/pyjwt/#PyJWT-2.9.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pyyaml@6.0.2",
+      "name": "pyyaml",
+      "version": "6.0.2",
+      "purl": "pkg:pypi/pyyaml@6.0.2",
+      "type": "library",
+      "description": "YAML parser and emitter for Python.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/pyyaml/#PyYAML-6.0.2.tar.gz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "requests@2.32.3",
+      "name": "requests",
+      "version": "2.32.3",
+      "purl": "pkg:pypi/requests@2.32.3",
+      "type": "library",
+      "description": "Python HTTP for Humans.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/requests/#requests-2.32.3-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "sqlparse@0.5.3",
+      "name": "sqlparse",
+      "version": "0.5.3",
+      "purl": "pkg:pypi/sqlparse@0.5.3",
+      "type": "library",
+      "description": "A non-validating SQL parser.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/sqlparse/#sqlparse-0.5.3-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "typing-extensions@4.12.2",
+      "name": "typing-extensions",
+      "version": "4.12.2",
+      "purl": "pkg:pypi/typing-extensions@4.12.2",
+      "type": "library",
+      "description": "Backported and Experimental Type Hints for Python 3.8+.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/typing-extensions/#typing_extensions-4.12.2-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "tzdata@2025.1",
+      "name": "tzdata",
+      "version": "2025.1",
+      "purl": "pkg:pypi/tzdata@2025.1",
+      "type": "library",
+      "description": "Provider of IANA time zone data.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/tzdata/#tzdata-2025.1-py2.py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "uritemplate@4.1.1",
+      "name": "uritemplate",
+      "version": "4.1.1",
+      "purl": "pkg:pypi/uritemplate@4.1.1",
+      "type": "library",
+      "description": "URI templates.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/uritemplate/#uritemplate-4.1.1-py2.py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "urllib3@2.3.0",
+      "name": "urllib3",
+      "version": "2.3.0",
+      "purl": "pkg:pypi/urllib3@2.3.0",
+      "type": "library",
+      "description": "HTTP library with thread-safe connection pooling, file post, and more.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/urllib3/#urllib3-2.3.0-py3-none-any.whl"
+        }
+      ]
+    },
+    {
+      "bom-ref": "whitenoise@6.8.2",
+      "name": "whitenoise",
+      "version": "6.8.2",
+      "purl": "pkg:pypi/whitenoise@6.8.2",
+      "type": "library",
+      "description": "Radically simplified static file serving for WSGI applications.",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pypi.org/simple/whitenoise/#whitenoise-6.8.2-py3-none-any.whl"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "asgiref@3.8.1"
+    },
+    {
+      "ref": "certifi@2024.12.14"
+    },
+    {
+      "ref": "charset-normalizer@3.4.1"
+    },
+    {
+      "dependsOn": [
+        "coreschema@0.0.4",
+        "itypes@1.2.0",
+        "requests@2.32.3",
+        "uritemplate@4.1.1"
+      ],
+      "ref": "coreapi@2.3.3"
+    },
+    {
+      "dependsOn": [
+        "jinja2@3.1.6"
+      ],
+      "ref": "coreschema@0.0.4"
+    },
+    {
+      "dependsOn": [
+        "django@5.2.0"
+      ],
+      "ref": "django-filter@24.3"
+    },
+    {
+      "dependsOn": [
+        "django@5.2.0"
+      ],
+      "ref": "django-taggit@6.1.0"
+    },
+    {
+      "dependsOn": [
+        "asgiref@3.8.1",
+        "sqlparse@0.5.3",
+        "tzdata@2025.1"
+      ],
+      "ref": "django@5.2.0"
+    },
+    {
+      "dependsOn": [
+        "django@5.2.0",
+        "djangorestframework@3.16.0",
+        "pyjwt@2.9.0"
+      ],
+      "ref": "djangorestframework-simplejwt@5.4.0"
+    },
+    {
+      "dependsOn": [
+        "django@5.2.0"
+      ],
+      "ref": "djangorestframework@3.16.0"
+    },
+    {
+      "dependsOn": [
+        "django@5.2.0",
+        "djangorestframework@3.16.0",
+        "inflection@0.5.1",
+        "packaging@24.2",
+        "pyyaml@6.0.2",
+        "uritemplate@4.1.1"
+      ],
+      "ref": "drf-yasg@1.21.8"
+    },
+    {
+      "ref": "idna@3.10"
+    },
+    {
+      "ref": "inflection@0.5.1"
+    },
+    {
+      "ref": "itypes@1.2.0"
+    },
+    {
+      "dependsOn": [
+        "markupsafe@3.0.2"
+      ],
+      "ref": "jinja2@3.1.6"
+    },
+    {
+      "ref": "markdown@3.7"
+    },
+    {
+      "ref": "markupsafe@3.0.2"
+    },
+    {
+      "ref": "packaging@24.2"
+    },
+    {
+      "ref": "psycopg2@2.9.10"
+    },
+    {
+      "ref": "pyjwt@2.9.0"
+    },
+    {
+      "ref": "pyyaml@6.0.2"
+    },
+    {
+      "dependsOn": [
+        "coreapi@2.3.3",
+        "django-filter@24.3",
+        "django-taggit@6.1.0",
+        "django@5.2.0",
+        "djangorestframework-simplejwt@5.4.0",
+        "djangorestframework@3.16.0",
+        "drf-yasg@1.21.8",
+        "markdown@3.7",
+        "psycopg2@2.9.10",
+        "whitenoise@6.8.2"
+      ],
+      "ref": "realworlddrf"
+    },
+    {
+      "dependsOn": [
+        "certifi@2024.12.14",
+        "charset-normalizer@3.4.1",
+        "idna@3.10",
+        "urllib3@2.3.0"
+      ],
+      "ref": "requests@2.32.3"
+    },
+    {
+      "ref": "sqlparse@0.5.3"
+    },
+    {
+      "ref": "typing-extensions@4.12.2"
+    },
+    {
+      "ref": "tzdata@2025.1"
+    },
+    {
+      "ref": "uritemplate@4.1.1"
+    },
+    {
+      "ref": "urllib3@2.3.0"
+    },
+    {
+      "ref": "whitenoise@6.8.2"
+    }
+  ]
+}

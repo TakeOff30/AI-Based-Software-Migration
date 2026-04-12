@@ -1,8 +1,33 @@
 from pathlib import Path
+import json
 import os
 import ast
 import re
 import fnmatch
+
+
+def _coerce_list(value) -> list[str] | None:
+    """Normalise a tool argument that should be a list but may arrive as a
+    JSON-encoded string (common with smaller LLMs).
+    Also strips glob wildcards from extension entries so '*.py' becomes '.py'.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (json.JSONDecodeError, ValueError):
+            value = [value]
+    result = []
+    for item in value:
+        # normalise extension entries: '*.py' -> '.py', 'py' -> '.py'
+        if re.match(r'^\*?\*?\.[a-zA-Z0-9]+$', item):
+            item = item.lstrip('*')
+            if not item.startswith('.'):
+                item = '.' + item
+        result.append(item)
+    return result
+
 
 def is_excluded(path: Path, root: Path, exclude_patterns: list[str] | None = None) -> bool:
     rel = str(path.relative_to(root))
@@ -38,6 +63,9 @@ def list_files(
           "directory": "/repo/target"
         }
     """
+
+    extensions = _coerce_list(extensions)
+    exclude_patterns = _coerce_list(exclude_patterns)
 
     root = Path(directory)
     if not root.exists():
