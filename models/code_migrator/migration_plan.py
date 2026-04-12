@@ -1,4 +1,3 @@
-from pathlib import Path
 from pydantic import BaseModel, Field, computed_field
 from .file_patch import FilePatch
 
@@ -10,7 +9,7 @@ class MigrationPlan(BaseModel):
 
     @computed_field
     @property
-    def files_patched(self) -> list[Path]:
+    def files_patched(self) -> list[str]:
         return [p.file_path for p in self.patches]
 
     @computed_field

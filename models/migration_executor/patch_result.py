@@ -3,14 +3,17 @@ from pathlib import Path
 from typing import Literal
 
 class PatchResult(BaseModel):
-    file_path: Path
+    # None is allowed for the "no patches" sentinel result (status="skipped", no file written)
+    file_path: Path | None = None
     status: Literal["applied", "skipped", "failed"]
     error: str | None = None
     bytes_written: int | None = None
-    
+
     @model_validator(mode="after")
     def check_not_test_file(self) -> "PatchResult":
         """Defensive check — path guard should have fired before this model is created."""
+        if self.file_path is None:
+            return self
         name = self.file_path.name
         if name.startswith("test_") or name.endswith("_test.py"):
             raise ValueError(

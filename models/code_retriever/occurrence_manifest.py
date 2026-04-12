@@ -1,4 +1,3 @@
-from pathlib import Path
 from pydantic import BaseModel
 from .code_occurence import CodeOccurrence
 
@@ -6,14 +5,14 @@ class OccurrenceManifest(BaseModel):
     occurrences: list[CodeOccurrence]
     search_summary: str
     empty: bool
-    
+
     @property
-    def files_affected(self) -> list[Path]:
+    def files_affected(self) -> list[str]:
         affected = []
-        
+
         for occurrence in self.occurrences:
             affected.append(occurrence.file_path)
-        
+
         return list(dict.fromkeys(affected))
     
     @property
@@ -27,7 +26,7 @@ class OccurrenceManifest(BaseModel):
         return counts
         
     @property
-    def occurrences_by_file(self) -> dict[Path, list[CodeOccurrence]]:
+    def occurrences_by_file(self) -> dict[str, list[CodeOccurrence]]:
         """Group occurrences by file path for efficient per-file processing."""
         result = {}
         

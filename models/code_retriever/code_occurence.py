@@ -1,8 +1,7 @@
-from pathlib import Path
 from pydantic import BaseModel
 
 class CodeOccurrence(BaseModel):
-    file_path: Path
+    file_path: str
     line_start: int
     line_end: int
     snippet: str

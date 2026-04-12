@@ -1,5 +1,5 @@
-from pydantic import BaseModel, model_validator
 from pathlib import Path
+from pydantic import BaseModel, model_validator
 import re
 
 class TestFailure(BaseModel):
@@ -7,9 +7,9 @@ class TestFailure(BaseModel):
     error_type: str
     error_message: str
     traceback: str
-    file_path: Path | None = None
+    file_path: str | None = None
     line_number: int | None = None
-    
+
     @model_validator(mode="after")
     def extract_location_from_traceback(self) -> "TestFailure":
         """
@@ -17,16 +17,14 @@ class TestFailure(BaseModel):
         Extracts the last non-test-file frame, which is the application
         code that actually raised the exception.
         """
-        import re
         # Match lines like: '  File "src/client.py", line 42, in some_func'
         pattern = r'File "([^"]+)", line (\d+)'
         matches = re.findall(pattern, self.traceback)
         for path_str, line_str in reversed(matches):
-            path = Path(path_str)
-            name = path.name
+            name = Path(path_str).name
             # Skip test files — we want the source file that raised
             if not (name.startswith("test_") or name.endswith("_test.py")):
-                self.file_path = path
+                self.file_path = path_str
                 self.line_number = int(line_str)
                 break
         return self
