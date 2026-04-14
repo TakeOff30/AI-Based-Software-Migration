@@ -1,7 +1,44 @@
 import json
-import textwrap
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import IO, Optional
 
 from google.adk.events import Event
+
+_log_file: Optional[IO[str]] = None
+
+
+def configure_log_file(log_dir: str = "logs") -> Path:
+    """
+    Open a timestamped log file in `log_dir` and configure this module to
+    mirror every write() call to it.  Returns the path of the opened file.
+    """
+    global _log_file
+    directory = Path(log_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_path = directory / f"run_{timestamp}.log"
+    _log_file = log_path.open("w", encoding="utf-8")
+    return log_path
+
+
+def close_log_file() -> None:
+    """Flush and close the active log file, if any."""
+    global _log_file
+    if _log_file:
+        _log_file.flush()
+        _log_file.close()
+        _log_file = None
+
+
+def write(line: str) -> None:
+    """Print to stdout and, when a log file is active, write there too."""
+    print(line)
+    if _log_file:
+        _log_file.write(line + "\n")
+        _log_file.flush()
+
 
 def log_event(event: Event) -> None:
     author = event.author or "unknown"
@@ -14,7 +51,7 @@ def log_event(event: Event) -> None:
 def _log_tool_calls(author: str, event: Event) -> None:
     for call in event.get_function_calls():
         args_preview = json.dumps(call.args, ensure_ascii=False)
-        print(f"  [{author}] TOOL CALL  {call.name}({args_preview})")
+        write(f"  [{author}] TOOL CALL  {call.name}({args_preview})")
 
 
 def _log_tool_responses(author: str, event: Event) -> None:
@@ -24,15 +61,14 @@ def _log_tool_responses(author: str, event: Event) -> None:
             result_str = json.dumps(result, ensure_ascii=False)
         except Exception:
             result_str = str(resp.response)
-        print(f"  [{author}] TOOL RESP  {resp.name}: {result_str}")
+        write(f"  [{author}] TOOL RESP  {resp.name}: {result_str}")
 
 
 def _log_state_delta(author: str, event: Event) -> None:
     if not (event.actions and event.actions.state_delta):
         return
     for key, value in event.actions.state_delta.items():
-        value_str = str(value)
-        print(f"  [{author}] STATE  {key} = {value_str}")
+        write(f"  [{author}] STATE  {key} = {value}")
 
 
 def _log_final_response(author: str, event: Event) -> None:
@@ -40,4 +76,4 @@ def _log_final_response(author: str, event: Event) -> None:
         return
     text = "".join(p.text for p in event.content.parts if hasattr(p, "text") and p.text)
     if text.strip():
-        print(f"  [{author}] FINAL RESP  {text}")
+        write(f"  [{author}] FINAL RESP  {text}")
