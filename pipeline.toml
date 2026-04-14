@@ -1,0 +1,29 @@
+# Migration pipeline configuration.
+# Paths are resolved relative to the workspace root (the parent of this file's directory).
+
+[project]
+# Name of the source repository folder inside the workspace root.
+source_repo = "insurapy"
+# Name of the output folder where the migrated code will be written.
+target_repo = "migration_output"
+
+[sbom]
+# Paths to the CycloneDX SBOM files, relative to this config file's directory.
+source = "resources/sbom-source.json"
+target = "resources/sbom-target.json"
+
+[migration]
+type = "version"         # "version" | "substitution"
+python_version = "3.12"
+max_retries = 5
+# Command run from the target repo root to validate the migration.
+# {python} is replaced at runtime with the absolute path to the venv interpreter.
+test_command = "{python} -m unittest tests.test_mortality"
+
+[venv]
+# Packages that cannot be built from source and must be swapped for
+# binary-compatible wheels (e.g. psycopg2 -> psycopg2-binary).
+# Format: original_name = "replacement_name"
+binary_substitutions = {}
+# Extra packages always injected during venv setup.
+extra_packages = []
