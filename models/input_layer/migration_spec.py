@@ -1,22 +1,27 @@
 from pydantic import BaseModel, model_validator
-from typing import Literal
+from typing import Literal, Optional
 from .sbom import SBOM
 from .sbom_diff import SBOMDiff
 from pathlib import Path
 
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
-    
+
     # source_sbom: SBOM
     # target_sbom: SBOM
     sbom_diff: SBOMDiff
-    
+
     source_repo_path: Path
     target_repo_path: Path
-    
+
+    # Path to the Python interpreter inside the target project's venv.
+    # Pre-built by pipeline_setup before the pipeline starts so agents never
+    # need to install packages themselves.
+    python_executable: Optional[Path] = None
+
     test_command: str
     python_version: str
-    
+
     max_retries: int = 5
 
     # library-substitution fields (type='substitution')

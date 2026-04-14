@@ -3,7 +3,8 @@ from pydantic import BaseModel, model_validator
 import re
 
 class TestFailure(BaseModel):
-    test_id: str
+    # None when Django crashes at startup before any individual test is collected
+    test_id: str | None = None
     error_type: str
     error_message: str
     traceback: str
