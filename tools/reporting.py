@@ -1,6 +1,8 @@
 from pathlib import Path
+from utils.tool_guard import tool_guard
 
 
+@tool_guard
 def save_report(report_path: str, content: str) -> dict:
     """
     Write the final migration report to a Markdown file, replacing any
@@ -30,6 +32,7 @@ def save_report(report_path: str, content: str) -> dict:
     }
 
 
+@tool_guard
 def append_report_section(
     report_path: str,
     section_title: str,

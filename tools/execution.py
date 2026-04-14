@@ -1,7 +1,9 @@
 import subprocess
 from pathlib import Path
+from utils.tool_guard import tool_guard
 
 
+@tool_guard
 def run_tests(
     test_command: str,
     working_directory: str,
@@ -65,6 +67,7 @@ def run_tests(
     }
 
 
+@tool_guard
 def run_command(
     command: str,
     working_directory: str,

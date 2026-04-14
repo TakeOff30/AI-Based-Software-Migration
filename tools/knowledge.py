@@ -1,6 +1,7 @@
 import httpx
 from bs4 import BeautifulSoup
-from duckduckgo_search import DDGS
+from ddgs import DDGS
+from utils.tool_guard import tool_guard
 
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
@@ -16,6 +17,7 @@ _CHANGELOG_URL_KEYS = [
 ]
 
 
+@tool_guard
 def fetch_changelog(
     package_name: str,
     from_version: str,
@@ -85,6 +87,7 @@ def fetch_changelog(
     }
 
 
+@tool_guard
 def web_search(query: str, max_results: int = 5) -> dict:
     """
     Search the web for information about API changes, deprecations, and

@@ -4,6 +4,7 @@ import os
 import ast
 import re
 import fnmatch
+from utils.tool_guard import tool_guard
 
 
 def _coerce_list(value) -> list[str] | None:
@@ -29,10 +30,25 @@ def _coerce_list(value) -> list[str] | None:
     return result
 
 
-def is_excluded(path: Path, root: Path, exclude_patterns: list[str] | None = None) -> bool:
-    rel = str(path.relative_to(root))
-    return any(fnmatch.fnmatch(rel, pat) for pat in exclude_patterns)
+def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
+    """
+    Return True if the path matches any of the exclude patterns.
 
+    fnmatch supports * and ** but treats **/ as requiring a literal separator
+    before the next segment, so a pattern like "**/.venv/**" never matches
+    ".venv/..." when .venv sits at the root of the scanned directory.
+    The fix: for any pattern starting with **/, also try without that prefix.
+    """
+    rel = path.relative_to(root).as_posix()
+    for pat in exclude_patterns:
+        if fnmatch.fnmatch(rel, pat):
+            return True
+        # **/.venv/** won't match .venv/ at root — strip **/ and retry
+        if pat.startswith('**/') and fnmatch.fnmatch(rel, pat[3:]):
+            return True
+    return False
+
+@tool_guard
 def list_files(
     directory: str,
     extensions: list[str] | None = None,
@@ -91,6 +107,7 @@ def list_files(
         "directory": str(root),
     }
     
+@tool_guard
 def read_file(
     file_path: str,
     start_line: int | None = None,
@@ -144,6 +161,7 @@ def read_file(
         "file_path": str(path),
     }
     
+@tool_guard
 def grep_pattern(
     pattern: str,
     directory: str,
@@ -157,7 +175,7 @@ def grep_pattern(
 
     Use this to find all usages of a deprecated API call across the codebase.
     For example, to find all uses of 'DataFrame.append', search for
-    ``r'\.append\s*\('`` in .py files.
+    '[.]append[(]' in .py files.
 
     Args:
         pattern: Python regex pattern to search for.
@@ -230,6 +248,7 @@ def grep_pattern(
         "truncated": truncated
     }
                 
+@tool_guard
 def get_imports(file_path: str) -> dict:
     """
     Extract all import statements from a Python file, returning both the
@@ -295,6 +314,7 @@ def get_imports(file_path: str) -> dict:
         "file_path": str(path),
     }
 
+@tool_guard
 def parse_ast_calls(
     file_path: str,
     target_attribute: str,

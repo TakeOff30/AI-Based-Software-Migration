@@ -9,11 +9,11 @@ root_agent = SequentialAgent(
     description='Orchestrator agent for the software variant generation pipeline.',
     sub_agents=[
         code_retriever_agent,
-        code_migrator_agent,
         LoopAgent(
             name="migration_loop",
             max_iterations=5,
             sub_agents=[
+                code_migrator_agent,
                 migration_executor_agent,
                 migration_validator_agent,
             ]

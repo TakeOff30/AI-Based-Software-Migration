@@ -1,14 +1,13 @@
 from google.adk.agents.llm_agent import Agent
-from google.adk.models.lite_llm import LiteLlm
 from google.genai import types as genai_types
 from system_prompts import migration_validator_system_prompt
 from models import ValidationReport
 from tools import execution, reporting
-from utils.callbacks import repair_json_output
-import os
+from utils.callbacks import escalate_on_terminal_validation, repair_json_output
+from utils.llm_factory import make_llm
 
 migration_validator_agent = Agent(
-    model=LiteLlm(model=os.getenv("MODEL")),
+    model=make_llm(),
     name='migration_validator_agent',
     description='''
     Runs the target repository's test suite, parses failures into structured TestFailure items
@@ -24,6 +23,7 @@ migration_validator_agent = Agent(
     output_schema=ValidationReport,
     output_key='validation_report',
     after_model_callback=repair_json_output,
+    after_agent_callback=escalate_on_terminal_validation,
     include_contents='none',
     generate_content_config=genai_types.GenerateContentConfig(temperature=0.0),
 )

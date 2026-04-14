@@ -1,15 +1,14 @@
 from google.adk.agents.llm_agent import Agent
-from google.adk.models.lite_llm import LiteLlm
 from google.genai import types as genai_types
+from google.adk.tools.agent_tool import AgentTool
 from system_prompts import migration_executor_system_prompt, execution_report_formatter_system_prompt
 from models import ExecutionReport
 from tools import write_tools, diff_tools, reporting
 from utils.callbacks import repair_json_output
-from google.adk.tools.agent_tool import AgentTool
-import os
+from utils.llm_factory import make_llm
 
 execution_report_formatter_agent = Agent(
-    model=LiteLlm(model=os.getenv("MODEL")),
+    model=make_llm(),
     name='execution_report_formatter_agent',
     description='Converts MigrationExecutor write results into a structured ExecutionReport saved to session state.',
     instruction=execution_report_formatter_system_prompt,
@@ -20,7 +19,7 @@ execution_report_formatter_agent = Agent(
 )
 
 migration_executor_agent = Agent(
-    model=LiteLlm(model=os.getenv("MODEL")),
+    model=make_llm(),
     name='migration_executor_agent',
     description='''
     Writes migrated file contents from a MigrationPlan to disk, enforcing source-repo and

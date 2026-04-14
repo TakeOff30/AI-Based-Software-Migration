@@ -1,6 +1,9 @@
 from pathlib import Path
 import shutil
+from utils.tool_guard import tool_guard
 
+
+@tool_guard
 def write_file(
     file_path: str,
     content: str,
@@ -68,6 +71,7 @@ def write_file(
         "bytes_written": len(encoded),
     }
     
+@tool_guard
 def copy_file(
     source_path: str,
     destination_path: str,
@@ -132,6 +136,7 @@ def copy_file(
     }
 
 
+@tool_guard
 def ensure_directory(directory_path: str) -> dict:
     """
     Create a directory and all intermediate parent directories if they do

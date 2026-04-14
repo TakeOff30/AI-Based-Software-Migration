@@ -2,7 +2,10 @@ import difflib
 import subprocess
 import tempfile
 from pathlib import Path
+from utils.tool_guard import tool_guard
 
+
+@tool_guard
 def compute_diff(
     original_content: str,
     modified_content: str,
@@ -57,6 +60,7 @@ def compute_diff(
     }
     
     
+@tool_guard
 def apply_diff(
     file_path: str,
     unified_diff: str,
