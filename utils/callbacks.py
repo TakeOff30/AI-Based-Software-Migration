@@ -1,20 +1,47 @@
 """
-after_model_callback that strips markdown code fences from LLM output before
-Google ADK passes the text to pydantic for output_schema validation.
+Callbacks for the Google ADK agent pipeline.
 
-When an agent has output_schema set, ADK calls model_validate_json() on the
-raw LLM response text. If the model wraps its JSON in ```json ... ``` fences,
-Pydantic raises 'expected value at line 1 column 1' and crashes the pipeline.
+repair_json_output:
+    after_model_callback that strips markdown code fences from LLM output before
+    Google ADK passes the text to pydantic for output_schema validation.
 
-This callback is a safety net: the prompts already instruct every agent to
-output raw JSON, but if the model ignores the instruction this will save the run.
+    When an agent has output_schema set, ADK calls model_validate_json() on the
+    raw LLM response text. If the model wraps its JSON in ```json ... ``` fences,
+    Pydantic raises 'expected value at line 1 column 1' and crashes the pipeline.
+
+    This callback is a safety net: the prompts already instruct every agent to
+    output raw JSON, but if the model ignores the instruction this will save the run.
+
+on_tool_not_found:
+    on_tool_error_callback that intercepts hallucinated tool names and returns a
+    structured error message back to the LLM instead of crashing the pipeline.
+
+    ADK raises ValueError when a function call names a tool not in the agent's
+    tools list, then checks if any on_tool_error_callback returns a non-None
+    response. If so, that response is sent to the LLM as the function result,
+    allowing the agent to recover. If the callback returns None, the error
+    propagates and crashes the runner.
+
+escalate_on_terminal_validation:
+    after_agent_callback for migration_validator_agent.
+
+    After the validator writes its ValidationReport to session state, this
+    callback reads next_action and sets actions.escalate = True when the value
+    is "success" or "abort". That signal causes the LoopAgent to stop iterating
+    instead of burning through all max_iterations regardless of outcome.
+
+    When next_action is "retry" the callback returns None so the loop
+    continues to the next iteration.
 """
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.llm_response import LlmResponse
+from google.adk.tools.base_tool import BaseTool
+from google.adk.tools.tool_context import ToolContext
 from google.genai import types
+from models import ValidationReport
 
 
 def _extract_json(text: str) -> str:
@@ -72,6 +99,57 @@ def _extract_balanced(text: str, open_ch: str, close_ch: str) -> Optional[str]:
             depth -= 1
             if depth == 0:
                 return text[start:i + 1]
+    return None
+
+
+def on_tool_not_found(
+    tool: BaseTool,
+    args: dict[str, Any],  # ADK passes this as keyword arg 'args', not 'tool_args'
+    tool_context: ToolContext,  # noqa: ARG001 — required by OnToolErrorCallback signature
+    error: Exception,
+) -> Optional[dict]:
+    """
+    Catches unknown tool calls (LLM hallucinations) and returns an error dict
+    to the agent so it can recover without crashing the pipeline.
+    """
+    return {
+        "status": "error",
+        "tool": tool.name,
+        "message": str(error),
+    }
+
+
+def escalate_on_terminal_validation(
+    callback_context: CallbackContext,
+) -> Optional[types.Content]:
+    """
+    Reads the ValidationReport written to session state by migration_validator_agent
+    and escalates the enclosing LoopAgent when next_action is "success" or "abort".
+
+    Returning a Content object (with escalate=True on the event actions) causes the
+    LoopAgent to stop. Returning None lets the loop continue to the next iteration.
+    """
+    report_json = callback_context.state.get("validation_report")
+    if not report_json or report_json == "null":
+        return None
+
+    try:
+        # ADK stores output_schema results as dicts (already deserialized) when
+        # the agent uses output_key. Handle both dict and JSON-string forms.
+        if isinstance(report_json, dict):
+            report = ValidationReport.model_validate(report_json)
+        else:
+            report = ValidationReport.model_validate_json(report_json)
+    except Exception:
+        return None
+
+    if report.next_action in ("success", "abort"):
+        callback_context.actions.escalate = True
+        return types.Content(
+            role="model",
+            parts=[types.Part(text=f"Pipeline terminal: next_action={report.next_action}")],
+        )
+
     return None
 
 
