@@ -78,10 +78,17 @@ def _reset_target_repo(source: Path, target: Path) -> None:
     snapshot of the original code.
     """
     if target.exists():
-        print(f"[pipeline_setup] Removing existing target repo at {target}")
-        shutil.rmtree(target)
+        print(f"[pipeline_setup] Clearing existing target repo at {target}")
+        for child in target.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+    else:
+        target.mkdir(parents=True)
+
     print(f"[pipeline_setup] Copying {source} -> {target}")
-    shutil.copytree(source, target, ignore=_COPY_IGNORE)
+    shutil.copytree(source, target, ignore=_COPY_IGNORE, dirs_exist_ok=True)
 
 
 def build_migration_spec() -> MigrationSpec:

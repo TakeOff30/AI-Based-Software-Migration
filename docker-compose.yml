@@ -1,0 +1,21 @@
+services:
+  agentic-pipeline:
+    build: .
+    env_file:
+      - .env
+    # Run as the host user so files written to mounted volumes (e.g. migration_output)
+    # are owned by you, not root. Without this, host-side cleanup fails with PermissionError.
+    user: "${UID}:${GID}"
+    # Shares the host network stack so the container reaches Ollama on localhost:11434
+    network_mode: host
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+    # environment:
+    #   - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    volumes:
+      # Source repo is read-only — matches pipeline_setup.py path guard
+      - ../insurapy:/workspace/insurapy:ro
+      # Target repo is writable — pipeline resets and writes migrated files here
+      - ../migration_output:/workspace/migration_output
+      # SBOMs are already baked into the image via COPY, but can be overridden here
+      # - ./resources:/workspace/agentic_variant_generation/resources:ro

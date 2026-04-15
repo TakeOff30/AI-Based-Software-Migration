@@ -19,4 +19,5 @@ def make_llm(model: str | None = None, **kwargs) -> LiteLlm:
     model = model or os.getenv("MODEL")
     if model and model.startswith("ollama"):
         kwargs.setdefault("timeout", _OLLAMA_TIMEOUT)
+        kwargs.setdefault("api_base", os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
     return LiteLlm(model=model, **kwargs)
