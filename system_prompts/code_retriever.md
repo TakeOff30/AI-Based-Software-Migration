@@ -26,11 +26,27 @@ Read `migration_spec.sbom_diff` and use your knowledge of each library to enumer
 APIs with breaking changes in the version range `from_version → to_version`.
 Keep this list in your internal reasoning — do NOT emit it as a response.
 
+**Also check the Python version in `migration_spec.python_version`.** If the version
+is ≥ 3.10, add stdlib compatibility patterns to your checklist even if they are NOT
+in the SBOM diff — these are silent Python version breaks that affect any codebase:
+
+| Pattern to grep | Break introduced | Replacement |
+|---|---|---|
+| `from collections import` (then: Callable, Mapping, MutableMapping, Sequence, etc.) | Python 3.10 | `from collections.abc import ...` |
+| `collections.Callable`, `collections.Mapping`, etc. (attribute access) | Python 3.10 | `collections.abc.Callable` |
+| `re._pattern_type` | Python 3.7 | `re.Pattern` |
+| `asyncio.coroutine` | Python 3.11 | `async def` |
+| `loop.create_task` with non-coroutine | Python 3.10 | coroutines only |
+| `typing.` (List, Dict, Tuple, Set, Optional, Union) used at runtime | Python 3.9+ | built-in generics preferred |
+
+Only include stdlib patterns whose break falls within the Python version being targeted.
+
 Example internal plan (never output as text):
 
 ```
 django-taggit 4.0→6.1: grep for "TagListSerializerField", "TaggitSerializer", "TaggableManager"
 django 4.2→5.2:         grep for "force_str", "smart_str", "CONN_MAX_AGE"
+stdlib Python 3.10:     grep for "from collections import" (Callable/Mapping family)
 ```
 
 Only include patterns plausible for the specific version range.
@@ -47,7 +63,7 @@ list_files(
     directory  = <target_repo_path>,
     extensions = [".py"],
     exclude_patterns = [
-        "**/test_*.py", "**/*_test.py",
+        "**/test_*.py", "**/*_test.py", "**/tests/**",
         "**/.venv/**", "**/venv/**",
         "**/migrations/**", "**/__pycache__/**",
         "**/node_modules/**"
@@ -58,11 +74,17 @@ list_files(
 
 ---
 
-## Step 3 — Filter files by imports
+## Step 3 — Identify candidate files
 
 Call `get_imports(file_path)` for each file returned by Step 2.
-Keep only the files whose `packages` list contains at least one package
-from your Step 1 checklist.
+
+**Include a file if ANY of the following is true:**
+1. Its `packages` list contains at least one package from your Step 1 SBOM checklist, OR
+2. Your Step 1 analysis identified stdlib compatibility patterns (e.g. `collections.Callable`)
+   that could appear in *any* file regardless of what third-party packages it imports.
+
+**Never discard a file from consideration solely because it does not import an SBOM package.**
+A file may use a compatibility-broken stdlib pattern while importing only standard library modules.
 
 ---
 
@@ -168,22 +190,14 @@ that lists every package and pattern you tried.
 
 Before finishing, confirm ALL of the following:
 - [ ] Reasoned about breaking API patterns for every upgraded package in the SBOM diff
+- [ ] Checked `migration_spec.python_version` and added stdlib compatibility patterns where applicable
 - [ ] Called `list_files` on the target repository
 - [ ] Called `get_imports` on every listed file
-- [ ] Called `grep_pattern` or `parse_ast_calls` for every pattern from the checklist
+- [ ] Included ALL files (not only SBOM-importing ones) when stdlib patterns apply
+- [ ] Called `grep_pattern` or `parse_ast_calls` for every pattern (SBOM + stdlib)
 - [ ] Called `manifest_formatter_agent` with the full results
 
 **If any item is unchecked, continue working — do not stop.**
-
----
-
-## Step 7 — On retry (validation_report present)
-
-If `validation_report.failures` is provided in the session state:
-1. For each failure, read `file_path` and `line_number` directly with `read_file`.
-2. Add the failing lines as occurrences even if the import filter did not catch them.
-3. Include `retry_reason` in your `manifest_formatter_agent` request so the
-   migrator understands why these sites are being re-examined.
 
 ---
 

@@ -11,6 +11,7 @@ COPY tools/ ./tools/
 COPY utils/ ./utils/
 COPY system_prompts/ ./system_prompts/
 COPY resources/ ./resources/
+COPY evaluation/ ./evaluation/
 COPY pipeline.toml main.py ./
 
 CMD ["uv", "run", "python", "main.py"]

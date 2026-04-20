@@ -25,3 +25,10 @@ htmlcov/
 
 PLAN.md
 *.log
+
+# evaluation results
+evaluation/results/*
+
+# cloned benchmark repos
+workspace/repos/
+

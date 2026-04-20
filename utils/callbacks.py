@@ -2,15 +2,20 @@
 Callbacks for the Google ADK agent pipeline.
 
 repair_json_output:
-    after_model_callback that strips markdown code fences from LLM output before
-    Google ADK passes the text to pydantic for output_schema validation.
+    after_model_callback for formatter agents that have output_schema set.
 
-    When an agent has output_schema set, ADK calls model_validate_json() on the
-    raw LLM response text. If the model wraps its JSON in ```json ... ``` fences,
-    Pydantic raises 'expected value at line 1 column 1' and crashes the pipeline.
+    Thinking models (Qwen3, etc.) often emit multiple response parts: one or more
+    prose/thinking parts followed by a final JSON part.  ADK validates the raw text
+    of all parts concatenated against output_schema, which fails as soon as any
+    non-JSON text appears.
 
-    This callback is a safety net: the prompts already instruct every agent to
-    output raw JSON, but if the model ignores the instruction this will save the run.
+    This callback iterates over every text part independently, strips markdown
+    fences and <think>...</think> blocks from each, and picks the LAST part whose
+    stripped content is valid JSON.  All other parts (thinking prose, tool-call
+    artifacts) are discarded.
+
+    Returns None when no part needs changing so the original response passes through
+    untouched.
 
 on_tool_not_found:
     on_tool_error_callback that intercepts hallucinated tool names and returns a
@@ -33,6 +38,7 @@ escalate_on_terminal_validation:
     When next_action is "retry" the callback returns None so the loop
     continues to the next iteration.
 """
+import json
 import re
 from typing import Any, Optional
 
@@ -44,68 +50,27 @@ from google.genai import types
 from models import ValidationReport
 
 
-def _extract_json(text: str) -> str:
+def _strip_wrapping(text: str) -> str:
     """
-    Return the innermost JSON string from text that may contain markdown fences,
-    prose, or other wrapping. Tries strategies in order:
-      1. Text already starts/ends with a JSON delimiter — return as-is.
-      2. Strip a ```json ... ``` or ``` ... ``` fence block.
-      3. Find the first { ... } or [ ... ] span using bracket matching.
-    Returns the original text unchanged if nothing cleaner is found.
+    Remove <think>...</think> blocks and markdown code fences, returning the
+    inner content.  If none of these wrappers are present the text is returned
+    as-is (stripped of leading/trailing whitespace).
     """
-    stripped = text.strip()
+    cleaned = re.sub(r'<think>.*?</think>', '', text.strip(), flags=re.DOTALL).strip()
+    if not cleaned:
+        cleaned = text.strip()
 
-    # Strategy 1: already looks like raw JSON
-    if stripped.startswith(('{', '[')):
-        return stripped
-
-    # Strategy 2: markdown fence
-    fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', stripped, re.DOTALL)
+    fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', cleaned, re.DOTALL)
     if fence_match:
         return fence_match.group(1).strip()
 
-    # Strategy 3: bracket extraction (handles prose + JSON)
-    for open_ch, close_ch in ('{', '}'), ('[', ']'):
-        candidate = _extract_balanced(stripped, open_ch, close_ch)
-        if candidate:
-            return candidate
-
-    return stripped
-
-
-def _extract_balanced(text: str, open_ch: str, close_ch: str) -> Optional[str]:
-    """Extract the first outermost balanced bracket span from text."""
-    start = text.find(open_ch)
-    if start == -1:
-        return None
-    depth = 0
-    in_string = False
-    escape = False
-    for i, ch in enumerate(text[start:], start):
-        if escape:
-            escape = False
-            continue
-        if ch == '\\' and in_string:
-            escape = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-        if ch == open_ch:
-            depth += 1
-        elif ch == close_ch:
-            depth -= 1
-            if depth == 0:
-                return text[start:i + 1]
-    return None
+    return cleaned
 
 
 def on_tool_not_found(
     tool: BaseTool,
-    args: dict[str, Any],  # ADK passes this as keyword arg 'args', not 'tool_args'
-    tool_context: ToolContext,  # noqa: ARG001 — required by OnToolErrorCallback signature
+    args: dict[str, Any],
+    tool_context: ToolContext,
     error: Exception,
 ) -> Optional[dict]:
     """
@@ -125,17 +90,12 @@ def escalate_on_terminal_validation(
     """
     Reads the ValidationReport written to session state by migration_validator_agent
     and escalates the enclosing LoopAgent when next_action is "success" or "abort".
-
-    Returning a Content object (with escalate=True on the event actions) causes the
-    LoopAgent to stop. Returning None lets the loop continue to the next iteration.
     """
     report_json = callback_context.state.get("validation_report")
     if not report_json or report_json == "null":
         return None
 
     try:
-        # ADK stores output_schema results as dicts (already deserialized) when
-        # the agent uses output_key. Handle both dict and JSON-string forms.
         if isinstance(report_json, dict):
             report = ValidationReport.model_validate(report_json)
         else:
@@ -158,37 +118,45 @@ def repair_json_output(
     llm_response: LlmResponse,
 ) -> Optional[LlmResponse]:
     """
-    Strips markdown fences and extracts JSON from any LLM output format.
-    Only modifies the response when the text is actually changed; returns None
-    (leaving the original untouched) otherwise.
+    Finds the last response part that contains valid JSON and returns a new
+    LlmResponse containing only that part (plus any non-text parts).
+
+    Thinking models emit prose parts before the final JSON answer.  Keeping all
+    parts causes ADK's output_schema validation to fail on the prose.  Discarding
+    every part except the last valid-JSON one is safe because the final answer is
+    always the authoritative output.
+
+    Returns None when every text part is already valid JSON (nothing to fix).
     """
-    # Skip streaming partial chunks — only process the final complete response
     if llm_response.partial:
         return None
 
     if not llm_response.content or not llm_response.content.parts:
         return None
 
-    new_parts = []
-    modified = False
+    non_text_parts = [p for p in llm_response.content.parts if not p.text]
+    text_parts = [p.text for p in llm_response.content.parts if p.text]
 
-    for part in llm_response.content.parts:
-        if not part.text:
-            new_parts.append(part)
-            continue
-
-        cleaned = _extract_json(part.text)
-
-        if cleaned == part.text:
-            new_parts.append(part)
-            continue
-
-        new_parts.append(types.Part(text=cleaned))
-        modified = True
-
-    if not modified:
+    if not text_parts:
         return None
 
+    last_json: Optional[str] = None
+    for text in text_parts:
+        candidate = _strip_wrapping(text)
+        try:
+            json.loads(candidate)
+            last_json = candidate
+        except json.JSONDecodeError:
+            pass
+
+    if last_json is None:
+        return None
+
+    # No change needed when there is only one text part and it already is valid JSON
+    if len(text_parts) == 1 and last_json == text_parts[0] and not non_text_parts:
+        return None
+
+    new_parts = non_text_parts + [types.Part(text=last_json)]
     return LlmResponse(
         content=types.Content(role=llm_response.content.role, parts=new_parts),
         model_version=llm_response.model_version,

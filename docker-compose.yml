@@ -1,21 +1,78 @@
 services:
+
+  # Frozen PyPI proxy — serves packages pinned to specific snapshot dates.
+  # Task Dockerfiles use PIP_INDEX_URL=http://localhost:5000/snapshot/<date>.
+  # Docker builds use --network=host so localhost:5000 resolves to the host.
+  pypi-timemachine:
+    build:
+      context: ../benchmark/timemachine-bench/services
+      dockerfile: Dockerfile
+    container_name: pypi-timemachine
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    command: ["--port", "5000", "2025-07-31"]
+
+  # Local LLM server. The pipeline reaches it at localhost:11434 via host networking.
+  # Model weights are persisted in the ollama_models named volume.
+  #
+  # GPU support (uncomment on servers with NVIDIA GPU):
+  # deploy:
+  #   resources:
+  #     reservations:
+  #       devices:
+  #         - driver: nvidia
+  #           count: all
+  #           capabilities: [gpu]
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # One-shot container that pulls the required model before the pipeline starts.
+  # Runs once and exits — restart: "no" prevents Compose from restarting it.
+  ollama-pull:
+    image: ollama/ollama
+    container_name: ollama-pull
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3.5:cloud}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  # Agentic migration pipeline + TimeMachine-bench evaluation harness.
+  # Uses host networking to reach both ollama (localhost:11434) and
+  # pypi-timemachine (localhost:5000) without service-name DNS resolution.
+  # Mounts the Docker socket to spawn per-task benchmark containers.
   agentic-pipeline:
     build: .
     env_file:
       - .env
-    # Run as the host user so files written to mounted volumes (e.g. migration_output)
-    # are owned by you, not root. Without this, host-side cleanup fails with PermissionError.
+    # Run as the host user so files written to mounted volumes are owned by you,
+    # not root. Export UID/GID before running: export UID GID
     user: "${UID}:${GID}"
-    # Shares the host network stack so the container reaches Ollama on localhost:11434
     network_mode: host
-    # extra_hosts:
-    #   - "host.docker.internal:host-gateway"
-    # environment:
-    #   - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     volumes:
-      # Source repo is read-only — matches pipeline_setup.py path guard
-      - ../insurapy:/workspace/insurapy:ro
-      # Target repo is writable — pipeline resets and writes migrated files here
-      - ../migration_output:/workspace/migration_output
-      # SBOMs are already baked into the image via COPY, but can be overridden here
-      # - ./resources:/workspace/agentic_variant_generation/resources:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Cloned benchmark repos and agent-modified targets (large, must persist)
+      - ./workspace:/workspace/agentic_variant_generation/workspace
+      # Evaluation results JSONL files
+      - ./evaluation/results:/workspace/agentic_variant_generation/evaluation/results
+    depends_on:
+      - pypi-timemachine
+      - ollama-pull
+
+volumes:
+  ollama_models:

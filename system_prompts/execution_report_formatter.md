@@ -46,6 +46,24 @@ For every file write attempt described in the input, produce one `PatchResult`:
 
 ---
 
+# Zero-patches case
+
+When the input contains no file write attempts (empty patches list, or
+`total_patches`/`applied`/`patches_summary` all equal zero or empty), output:
+
+```json
+{
+  "results": [],
+  "iteration": 1
+}
+```
+
+Copy `iteration` from the input.  **Never invent field names** — the schema only
+accepts `results` and `iteration`; any other key (e.g. `patches_summary`,
+`total_files_processed`) will cause a validation failure.
+
+---
+
 # Example
 
 Input from MigrationExecutor:
