@@ -1,0 +1,182 @@
+import asyncio
+import json
+import os
+import re
+import subprocess
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+_CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
+
+from evaluation import task_loader, sbom_adapter
+from evaluation.metrics import save_metrics
+from models import MigrationSpec
+from main import run_pipeline
+
+TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
+WORKSPACE_DIR = Path("workspace/repos")
+RESULTS_DIR = Path("evaluation/results")
+
+DEFAULT_PYTHON_VERSION = "3.12"
+
+
+def _commit_baseline(target_path: Path) -> None:
+    """Snapshot the benchmark-patched state so the agent's changes can be diffed cleanly."""
+    subprocess.run(["git", "add", "-A"], cwd=target_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.email=benchmark@local", "-c", "user.name=benchmark",
+         "-c", "commit.gpgsign=false",
+         "commit", "--allow-empty", "-m", "benchmark-patch baseline"],
+        cwd=target_path, check=True, capture_output=True,
+    )
+
+
+def _parse_workdir(dockerfile_text: str) -> str:
+    """Return the last WORKDIR declared in the Dockerfile, defaulting to /app."""
+    matches = re.findall(r"^\s*WORKDIR\s+(\S+)", dockerfile_text, re.MULTILINE | re.IGNORECASE)
+    return matches[-1] if matches else "/app"
+
+
+def _build_docker_image(task: dict, target_path: Path) -> tuple[str, str]:
+    """Build the task's Docker image with dependencies installed. Returns (image_tag, workdir)."""
+    escaped = task["repo_name"].replace("/", "__")
+    image_tag = f"timemachine_{escaped}".lower()
+    workdir = _parse_workdir(task["dockerfile"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        dockerfile_path = task_loader.build_task_dockerfile(task, Path(tmp))
+        build_context = str(target_path.parent.resolve())
+        subprocess.run(
+            ["docker", "build", "--network=host", "-f", str(dockerfile_path), "-t", image_tag, build_context],
+            check=True, capture_output=True, text=True,
+        )
+
+    return image_tag, workdir
+
+
+def _run_docker_verification(image_tag: str, target_path: Path, workdir: str) -> tuple[bool, str]:
+    """Run the test suite by mounting the agent-modified source into the pre-built image."""
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--user", _CURRENT_UID_GID,
+             "-v", f"{target_path.resolve()}:{workdir}", image_tag],
+            capture_output=True, text=True,
+        )
+        return result.returncode == 0, result.stdout + result.stderr
+    finally:
+        subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
+
+
+def _capture_agent_diff(target_path: Path) -> str:
+    """Return a unified diff of only the .py non-test files the agent changed."""
+    result = subprocess.run(
+        ["git", "diff", "HEAD", "--",
+         "*.py", ":(exclude)**/test_*.py", ":(exclude)**/*_test.py"],
+        cwd=target_path, capture_output=True, text=True,
+    )
+    return result.stdout
+
+
+def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
+                          image_tag: str, workdir: str) -> MigrationSpec:
+    # run_tests executes this command — mount target_path over the COPY'd source
+    # so the agent's modified files are tested against the pre-installed deps.
+    # No command override: let the Dockerfile's ENTRYPOINT+CMD handle test execution,
+    # matching _run_docker_verification exactly.
+    test_command = (
+        f"docker run --rm --user {_CURRENT_UID_GID} "
+        f"-v {target_path.resolve()}:{workdir} "
+        f"{image_tag}"
+    )
+    return MigrationSpec(
+        migration_type="version",
+        sbom_diff=sbom_adapter.build_sbom_diff_from_task(task),
+        source_repo_path=source_path,
+        target_repo_path=target_path,
+        test_command=test_command,
+        python_version=DEFAULT_PYTHON_VERSION,
+    )
+
+
+def _load_completed(results_path: Path) -> set[str]:
+    if not results_path.exists():
+        return set()
+    completed = set()
+    with results_path.open() as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                completed.add(json.loads(line)["repo_name"])
+    return completed
+
+
+def run_benchmark(limit: int | None = None) -> None:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    model = os.getenv("MODEL", "unknown")
+    model_tag = model.replace("/", "_")
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+    results_path = RESULTS_DIR / f"run_{run_id}_{model_tag}.jsonl"
+
+    tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
+    completed = _load_completed(results_path)
+    print(f"Loaded {len(tasks)} tasks — {len(completed)} already completed")
+
+    with results_path.open("a") as results_file:
+        for task in tasks:
+            repo_name = task["repo_name"]
+
+            if repo_name in completed:
+                print(f"[SKIP] {repo_name}")
+                continue
+
+            print(f"[RUN] {repo_name}")
+            result = {
+                "repo_name": repo_name,
+                "model": model,
+                "difficulty": task.get("difficulty"),
+                "related_modules": task.get("related_modules"),
+                "passed": False,
+                "error": None,
+            }
+
+            try:
+                source_path, target_path = task_loader.prepare_task_repo(task, WORKSPACE_DIR)
+                _commit_baseline(target_path)
+                image_tag, workdir = _build_docker_image(task, target_path)
+                spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
+                validation_report = asyncio.run(run_pipeline(spec))
+                pipeline_succeeded = (
+                    validation_report is not None
+                    and validation_report.next_action == "success"
+                )
+                if pipeline_succeeded:
+                    passed, _ = _run_docker_verification(image_tag, target_path, workdir)
+                    result["passed"] = passed
+                else:
+                    subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
+                    result["passed"] = False
+                    if validation_report:
+                        result["pipeline_status"] = validation_report.next_action
+                        result["abort_reason"] = validation_report.abort_reason
+                result["agent_diff"] = _capture_agent_diff(target_path)
+                result["gold_patch"] = task.get("gold_patch", "")
+            except Exception as e:
+                result["error"] = str(e)
+                print(f"  ERROR: {e}")
+
+            results_file.write(json.dumps(result) + "\n")
+            results_file.flush()
+            print(f"  -> passed={result['passed']}")
+
+    metrics_path = results_path.with_suffix(".metrics.json")
+    save_metrics(results_path, metrics_path)
+    print(f"\nMetrics saved to {metrics_path}")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--limit", type=int, default=None, help="Max number of tasks to run")
+    args = parser.parse_args()
+    run_benchmark(limit=args.limit)
