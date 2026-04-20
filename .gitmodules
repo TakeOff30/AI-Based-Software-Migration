@@ -1,0 +1,3 @@
+[submodule "benchmark/timemachine-bench"]
+	path = benchmark/timemachine-bench
+	url = git@github.com:tohoku-nlp/timemachine-bench.git

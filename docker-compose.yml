@@ -5,7 +5,7 @@ services:
   # Docker builds use --network=host so localhost:5000 resolves to the host.
   pypi-timemachine:
     build:
-      context: ../benchmark/timemachine-bench/services
+      context: ./benchmark/timemachine-bench/services
       dockerfile: Dockerfile
     container_name: pypi-timemachine
     ports:
