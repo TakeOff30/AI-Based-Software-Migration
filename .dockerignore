@@ -6,4 +6,5 @@ venv/
 .git/
 *.log
 tests/
-evaluation/
+evaluation/results/
+evaluation/data/

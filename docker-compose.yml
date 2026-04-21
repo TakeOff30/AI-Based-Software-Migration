@@ -54,7 +54,7 @@ services:
       - .env
     # Run as the host user so files written to mounted volumes are owned by you,
     # not root. Export UID/GID before running: export UID=$(id -u) GID=$(id -g)
-    user: "${UID}:${GID}"
+    user: "${PIPELINE_UID}:${PIPELINE_GID}"
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
