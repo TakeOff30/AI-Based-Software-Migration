@@ -13,46 +13,41 @@ services:
     restart: unless-stopped
     command: ["--port", "5000", "2025-07-31"]
 
-  #
-  # Uncomment to run a dedicated Ollama instance (e.g. local dev without shared server):
-  # ollama:
-  #   image: ollama/ollama
-  #   container_name: ollama
-  #   ports:
-  #     - "127.0.0.1:11434:11434"
-  #   volumes:
-  #     - ollama_models:/root/.ollama
-  #   restart: unless-stopped
-  #   healthcheck:
-  #     test: ["CMD", "ollama", "list"]
-  #     interval: 10s
-  #     timeout: 5s
-  #     retries: 10
-  #     start_period: 20s
-  #   # GPU support:
-  #   # deploy:
-  #   #   resources:
-  #   #     reservations:
-  #   #       devices:
-  #   #         - driver: nvidia
-  #   #           count: all
-  #   #           capabilities: [gpu]
-  #
-  # ollama-pull:
-  #   image: ollama/ollama
-  #   container_name: ollama-pull
-  #   restart: "no"
-  #   environment:
-  #     OLLAMA_HOST: http://ollama:11434
-  #   entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3.5:cloud}"]
-  #   depends_on:
-  #     ollama:
-  #       condition: service_healthy
+  ollama:
+    image: ollama/ollama
+    container_name: ollama-migration
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # One-shot container that pulls the required model before the pipeline starts.
+  ollama-pull:
+    image: ollama/ollama
+    container_name: ollama-migration-pull
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3.5:cloud}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   # Agentic migration pipeline + TimeMachine-bench evaluation harness.
-  # Uses host networking to reach ollama (localhost:11434) and
-  # pypi-timemachine (localhost:5000) without service-name DNS resolution.
-  # Mounts the Docker socket to spawn per-task benchmark containers.
   agentic-pipeline:
     build: .
     env_file:
@@ -69,7 +64,7 @@ services:
       - ./evaluation/results:/workspace/agentic_variant_generation/evaluation/results
     depends_on:
       - pypi-timemachine
+      - ollama-pull
 
-# Uncomment when using the dedicated ollama service above:
-# volumes:
-#   ollama_models:
+volumes:
+  ollama_models:
