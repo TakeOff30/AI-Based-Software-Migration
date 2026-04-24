@@ -57,6 +57,9 @@ services:
     # Run as the host user so files written to mounted volumes are owned by you,
     # not root. Export UID/GID before running: export UID=$(id -u) GID=$(id -g)
     user: "${PIPELINE_UID}:${PIPELINE_GID}"
+    # Add the host docker group so the non-root user can access /var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID}"
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

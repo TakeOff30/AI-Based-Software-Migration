@@ -2,6 +2,9 @@ FROM python:3.12-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
+# Docker CLI for DooD (Docker-outside-of-Docker) via mounted host socket
+COPY --from=docker:latest /usr/local/bin/docker /usr/local/bin/docker
+
 WORKDIR /workspace/agentic_variant_generation
 
 COPY pyproject.toml uv.lock ./
