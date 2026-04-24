@@ -3,7 +3,7 @@ FROM python:3.12-slim
 WORKDIR /workspace/agentic_variant_generation
 
 COPY pyproject.toml uv.lock ./
-RUN pip install uv && uv sync --frozen --no-dev
+RUN pip install uv && uv sync --frozen --no-dev && chmod -R a+rw .venv
 
 COPY agents/ ./agents/
 COPY models/ ./models/
