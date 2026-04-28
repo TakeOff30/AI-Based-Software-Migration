@@ -1,8 +1,6 @@
 import os
 from google.adk.models.lite_llm import LiteLlm
 
-# Ollama runs locally and can be slow on large contexts.
-# Give it a generous ceiling so the pipeline never times out mid-generation.
 _OLLAMA_TIMEOUT = 3600  # 1 hour
 
 

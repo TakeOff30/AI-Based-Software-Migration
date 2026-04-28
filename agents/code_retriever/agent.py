@@ -1,4 +1,5 @@
 from google.adk.agents.llm_agent import Agent
+from google.genai import types as genai_types
 from google.adk.tools.agent_tool import AgentTool
 from system_prompts import code_retriever_system_prompt, manifest_formatter_system_prompt
 from tools import filesystem, reporting
@@ -14,6 +15,7 @@ manifest_formatter_agent = Agent(
     output_schema=OccurrenceManifest,
     output_key='occurrence_manifest',
     after_model_callback=repair_json_output,
+    generate_content_config=genai_types.GenerateContentConfig(temperature=0.1),
 )
 
 code_retriever_agent = Agent(
@@ -34,5 +36,6 @@ code_retriever_agent = Agent(
         AgentTool(agent=manifest_formatter_agent, skip_summarization=True)
     ],
     include_contents='none',
+    generate_content_config=genai_types.GenerateContentConfig(temperature=0.1),
     on_tool_error_callback=on_tool_not_found,
 )

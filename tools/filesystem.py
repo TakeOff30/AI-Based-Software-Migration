@@ -7,29 +7,6 @@ import fnmatch
 from utils.tool_guard import tool_guard
 
 
-def _coerce_list(value) -> list[str] | None:
-    """Normalise a tool argument that should be a list but may arrive as a
-    JSON-encoded string (common with smaller LLMs).
-    Also strips glob wildcards from extension entries so '*.py' becomes '.py'.
-    """
-    if value is None:
-        return None
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (json.JSONDecodeError, ValueError):
-            value = [value]
-    result = []
-    for item in value:
-        # normalise extension entries: '*.py' -> '.py', 'py' -> '.py'
-        if re.match(r'^\*?\*?\.[a-zA-Z0-9]+$', item):
-            item = item.lstrip('*')
-            if not item.startswith('.'):
-                item = '.' + item
-        result.append(item)
-    return result
-
-
 def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
     """
     Return True if the path matches any of the exclude patterns.
@@ -51,37 +28,27 @@ def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
 @tool_guard
 def list_files(
     directory: str,
-    extensions: list[str] | None = None,
-    exclude_patterns: list[str] | None = None,
-    recursive: bool = True,
 ) -> dict:
     """
-    List all files in a directory, optionally filtered by extension and
-    excluding paths that match any of the given glob patterns.
+    List the immediate contents of a directory: files and subdirectory names.
+    Subdirectory names are returned with a trailing slash so the caller can
+    distinguish them from files.
 
     Use this to understand the structure of a repository before reading
-    individual files, or to find all Python files that may contain usages
-    of a deprecated API.
+    individual files, or to descend into subdirectories one level at a time.
 
     Args:
         directory: Absolute path to the directory to list.
-        extensions: If provided, only include files with these extensions.
-            Example: ['.py', '.pyi']. Include the leading dot.
-        exclude_patterns: Glob patterns for paths to exclude.
-            Example: ['**/test_*.py', '**/__pycache__/**', '**/migrations/**'].
-        recursive: If True (default), walk all subdirectories.
 
     Returns:
         {
           "status": "success",
-          "files": ["src/client.py", "src/models.py", ...],
+          "files": ["client.py", "models.py", ...],
+          "directories": ["src/", "tests/", ...],
           "total": 42,
           "directory": "/repo/target"
         }
     """
-
-    extensions = _coerce_list(extensions)
-    exclude_patterns = _coerce_list(exclude_patterns)
 
     root = Path(directory)
     if not root.exists():
@@ -89,21 +56,15 @@ def list_files(
     if not root.is_dir():
         return {"status": "error", "message": f"Not a directory: {directory}"}
 
-    pattern = "**/*" if recursive else "*"
-    all_files = [p for p in root.glob(pattern) if p.is_file()]
+    entries = list(root.glob("*"))
+    files = sorted(str(p.relative_to(root)) for p in entries if p.is_file())
+    directories = sorted(str(p.relative_to(root)) + "/" for p in entries if p.is_dir())
 
-    if extensions:
-        all_files = [p for p in all_files if p.suffix in extensions]
-
-    if exclude_patterns:
-        
-        all_files = [p for p in all_files if not is_excluded(p, root, exclude_patterns)]
-
-    relative_paths = sorted(str(p.relative_to(root)) for p in all_files)
     return {
         "status": "success",
-        "files": relative_paths,
-        "total": len(relative_paths),
+        "files": files,
+        "directories": directories,
+        "total": len(files) + len(directories),
         "directory": str(root),
     }
     
@@ -165,7 +126,7 @@ def read_file(
 def grep_pattern(
     pattern: str,
     directory: str,
-    file_extensions: list[str] | None = None,
+    file_extensions: list[str] = [],
     context_lines: int = 3,
     max_results: int = 200,
 ) -> dict:
@@ -204,26 +165,30 @@ def grep_pattern(
         }
     """
     
-    directory_listing = list_files(directory, file_extensions)
-    
-    if directory_listing.get("status") != "success":
-        return directory_listing
-    
-    relative_paths = directory_listing["files"]
+    root = Path(directory)
+    if not root.exists():
+        return {"status": "error", "message": f"Directory not found: {directory}"}
+    if not root.is_dir():
+        return {"status": "error", "message": f"Not a directory: {directory}"}
+
+    extensions = set(file_extensions) if file_extensions else None
+    candidate_paths = [p for p in root.rglob("*") if p.is_file()]
+    if extensions:
+        candidate_paths = [p for p in candidate_paths if p.suffix in extensions]
+
     matches = []
     total_matches = 0
     truncated = False
-    root = Path(directory)
-    
+
     try:
         compiled_regex = re.compile(pattern)
     except re.error as e:
         return {"status": "error", "message": f"Invalid regex pattern: {e}"}
-    
-    for relative_path in relative_paths:
+
+    for abs_path in candidate_paths:
         if truncated:
             break
-        abs_path = root / relative_path
+        relative_path = str(abs_path.relative_to(root))
         lines = abs_path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
         for line_number, line in enumerate(lines):
             if total_matches >= max_results:
