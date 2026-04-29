@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import re
@@ -145,7 +144,7 @@ def run_benchmark(limit: int | None = None) -> None:
                 _commit_baseline(target_path)
                 image_tag, workdir = _build_docker_image(task, target_path)
                 spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
-                validation_report = asyncio.run(run_pipeline(spec))
+                validation_report = run_pipeline(spec)
                 pipeline_succeeded = (
                     validation_report is not None
                     and validation_report.next_action == "success"
