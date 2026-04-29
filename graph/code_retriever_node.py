@@ -11,6 +11,7 @@ from models import OccurrenceManifest
 from models.pipeline_state import PipelineState
 from system_prompts import code_retriever_system_prompt, manifest_formatter_system_prompt
 from tools import filesystem, reporting
+from utils import log_agent_actions
 
 from .json_utils import extract_last_valid_json
 
@@ -108,6 +109,7 @@ def code_retriever_node(state: PipelineState) -> dict[str, Any]:
         {"messages": [{"role": "user", "content": user_message}]}
     )
     messages: list[BaseMessage] = result.get("messages", [])
+    log_agent_actions("code_retriever_agent", messages)
 
     manifest: OccurrenceManifest | None = None
     for message in reversed(messages):

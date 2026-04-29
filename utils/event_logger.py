@@ -85,3 +85,37 @@ def log_graph_node_update(node_name: str, update: Any) -> None:
     except Exception:
         rendered = str(update)
     write(f"  [graph:{node_name}] STATE  {rendered}")
+
+
+def log_agent_actions(agent_name: str, messages: list[Any]) -> None:
+    """
+    Log LangChain/LangGraph agent actions from a message list.
+
+    Captures:
+    - tool calls emitted by AI messages
+    - tool responses from ToolMessage entries
+    - final assistant text snippets
+    """
+    write(f"\n{'=' * 60}\n  AGENT: {agent_name}\n{'=' * 60}")
+    for message in messages:
+        msg_type = getattr(message, "__class__", type(message)).__name__
+        if msg_type == "AIMessage":
+            tool_calls = getattr(message, "tool_calls", None) or []
+            for call in tool_calls:
+                name = call.get("name", "unknown_tool")
+                args = call.get("args", {})
+                try:
+                    args_preview = json.dumps(args, ensure_ascii=False)
+                except Exception:
+                    args_preview = str(args)
+                write(f"  [{agent_name}] TOOL CALL  {name}({args_preview})")
+
+            content = getattr(message, "content", None)
+            if isinstance(content, str) and content.strip():
+                write(f"  [{agent_name}] FINAL RESP  {content.strip()}")
+        elif msg_type == "ToolMessage":
+            name = getattr(message, "name", "unknown_tool")
+            content = getattr(message, "content", "")
+            if isinstance(content, list):
+                content = json.dumps(content, ensure_ascii=False, default=str)
+            write(f"  [{agent_name}] TOOL RESP  {name}: {str(content)}")

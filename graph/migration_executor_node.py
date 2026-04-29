@@ -14,6 +14,7 @@ from system_prompts import (
     migration_executor_system_prompt,
 )
 from tools import diff_tools, reporting, write_tools
+from utils import log_agent_actions
 
 from .json_utils import extract_last_valid_json
 
@@ -118,6 +119,7 @@ def execute_migration_node(state: PipelineState) -> dict[str, Any]:
 
     result = _EXECUTOR_AGENT.invoke({"messages": [{"role": "user", "content": user_message}]})
     messages: list[BaseMessage] = result.get("messages", [])
+    log_agent_actions("migration_executor_agent", messages)
 
     execution_report: ExecutionReport | None = None
     for message in reversed(messages):

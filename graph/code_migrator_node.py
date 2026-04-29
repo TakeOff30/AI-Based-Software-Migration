@@ -12,6 +12,7 @@ from models.pipeline_state import PipelineState
 from .json_utils import extract_last_valid_json
 from tools import filesystem, knowledge, diff_tools, reporting
 from system_prompts import code_migrator_system_prompt, migration_plan_formatter_system_prompt
+from utils import log_agent_actions
 
 
 
@@ -111,6 +112,7 @@ def migrate_code_node(state: PipelineState):
     )
     
     messages = result.get("messages", [])
+    log_agent_actions("code_migrator_agent", messages)
     plan: MigrationPlan | None = None
 
     for message in reversed(messages):

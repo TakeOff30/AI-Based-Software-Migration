@@ -1,6 +1,7 @@
 from .pipeline_setup import build_migration_spec, build_user_prompt
 from .event_logger import (
     log_event,
+    log_agent_actions,
     log_graph_node_update,
     configure_log_file,
     close_log_file,

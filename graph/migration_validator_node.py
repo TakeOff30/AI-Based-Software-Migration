@@ -11,6 +11,7 @@ from models import ValidationReport
 from models.pipeline_state import PipelineState
 from system_prompts import migration_validator_system_prompt
 from tools import execution, reporting
+from utils import log_agent_actions
 
 from .json_utils import extract_last_valid_json
 
@@ -89,6 +90,7 @@ def validate_migration_node(state: PipelineState) -> dict[str, Any]:
 
     result = _VALIDATOR_AGENT.invoke({"messages": [{"role": "user", "content": user_message}]})
     messages: list[BaseMessage] = result.get("messages", [])
+    log_agent_actions("migration_validator_agent", messages)
 
     report: ValidationReport | None = None
     for message in reversed(messages):
