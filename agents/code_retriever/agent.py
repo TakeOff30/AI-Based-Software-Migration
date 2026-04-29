@@ -7,6 +7,7 @@ from models import OccurrenceManifest
 from utils.callbacks import on_tool_not_found, repair_json_output
 from utils.llm_factory import make_llm
 
+
 manifest_formatter_agent = Agent(
     model=make_llm(),
     name='manifest_formatter_agent',

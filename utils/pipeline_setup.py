@@ -1,8 +1,10 @@
 import json
 import os
+import stat
 import shutil
 import subprocess
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 from models.input_layer import MigrationSpec, SBOM, SBOMDiff
@@ -80,15 +82,30 @@ def _reset_target_repo(source: Path, target: Path) -> None:
     if target.exists():
         print(f"[pipeline_setup] Clearing existing target repo at {target}")
         for child in target.iterdir():
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child, onexc=_handle_remove_readonly)
+                else:
+                    child.unlink()
+            except PermissionError as exc:
+                print(f"[pipeline_setup] Warning: could not remove {child}: {exc}")
     else:
         target.mkdir(parents=True)
 
     print(f"[pipeline_setup] Copying {source} -> {target}")
     shutil.copytree(source, target, ignore=_COPY_IGNORE, dirs_exist_ok=True)
+
+
+def _handle_remove_readonly(func, path, exc_info):
+    """
+    Retry deletions after adding user write permission.
+    """
+    _exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+    if isinstance(_exc, PermissionError):
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        func(path)
+    else:
+        raise _exc
 
 
 def build_migration_spec() -> MigrationSpec:
@@ -97,7 +114,17 @@ def build_migration_spec() -> MigrationSpec:
     source_repo_path = _WORKSPACE / cfg["project"]["source_repo"]
     target_repo_path = _WORKSPACE / cfg["project"]["target_repo"]
 
-    _reset_target_repo(source_repo_path, target_repo_path)
+    try:
+        _reset_target_repo(source_repo_path, target_repo_path)
+    except Exception as exc:
+        fallback_name = f"{target_repo_path.name}_run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        fallback_target = target_repo_path.parent / fallback_name
+        print(
+            "[pipeline_setup] Target reset failed for "
+            f"{target_repo_path}: {exc}. Falling back to {fallback_target}"
+        )
+        _reset_target_repo(source_repo_path, fallback_target)
+        target_repo_path = fallback_target
 
     sbom_cfg = cfg["sbom"]
     source_sbom = SBOM.from_cyclonedx_json(_PIPELINE_DIR / sbom_cfg["source"])
