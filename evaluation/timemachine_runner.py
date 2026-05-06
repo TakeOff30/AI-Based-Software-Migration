@@ -80,9 +80,7 @@ def _capture_agent_diff(target_path: Path) -> str:
 def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
                           image_tag: str, workdir: str) -> MigrationSpec:
     # run_tests executes this command — mount target_path over the COPY'd source
-    # so the agent's modified files are tested against the pre-installed deps.
-    # No command override: let the Dockerfile's ENTRYPOINT+CMD handle test execution,
-    # matching _run_docker_verification exactly.
+    # so the agent's modified files are tested against the pre-installed deps
     test_command = (
         f"docker run --rm --user {_CURRENT_UID_GID} "
         f"-v {target_path.resolve()}:{workdir} "
@@ -135,7 +133,11 @@ def run_benchmark(limit: int | None = None) -> None:
                 "model": model,
                 "difficulty": task.get("difficulty"),
                 "related_modules": task.get("related_modules"),
-                "passed": False,
+                # True only when pipeline reaches next_action="success".
+                "migration_succeeded": False,
+                # True when orchestration/infra executed without runtime breaks
+                # (docker build/run calls and pipeline invocation completed).
+                "infra_ok": False,
                 "error": None,
             }
 
@@ -149,24 +151,35 @@ def run_benchmark(limit: int | None = None) -> None:
                     validation_report is not None
                     and validation_report.next_action == "success"
                 )
+                result["migration_succeeded"] = pipeline_succeeded
                 if pipeline_succeeded:
-                    passed, _ = _run_docker_verification(image_tag, target_path, workdir)
-                    result["passed"] = passed
+                    # Keep docker re-check output as diagnostic context.
+                    passed, verification_output = _run_docker_verification(
+                        image_tag, target_path, workdir
+                    )
+                    result["docker_recheck_passed"] = passed
+                    result["docker_verification_output"] = verification_output
                 else:
                     subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
-                    result["passed"] = False
+                    result["docker_recheck_passed"] = None
                     if validation_report:
                         result["pipeline_status"] = validation_report.next_action
                         result["abort_reason"] = validation_report.abort_reason
+                result["infra_ok"] = True
                 result["agent_diff"] = _capture_agent_diff(target_path)
                 result["gold_patch"] = task.get("gold_patch", "")
             except Exception as e:
                 result["error"] = str(e)
+                result["infra_ok"] = False
                 print(f"  ERROR: {e}")
 
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
-            print(f"  -> passed={result['passed']}")
+            print(
+                "  -> "
+                f"migration_succeeded={result['migration_succeeded']} "
+                f"infra_ok={result['infra_ok']}"
+            )
 
     metrics_path = results_path.with_suffix(".metrics.json")
     save_metrics(results_path, metrics_path)

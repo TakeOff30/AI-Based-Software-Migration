@@ -19,7 +19,11 @@ def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
     try:
         agentops_key = os.getenv("AGENTOPS_API_KEY")
         if agentops_key:
-            agentops.init(agentops_key, default_tags=[APP_NAME])
+            os.environ.setdefault("AGENTOPS_LOGGING_TO_FILE", "FALSE")
+            try:
+                agentops.init(agentops_key, default_tags=[APP_NAME])
+            except Exception as exc:
+                log_write(f"AgentOps init failed; continuing without AgentOps: {exc}")
         initial_state = {
             "migration_spec": spec.model_dump(mode="json"),
             "occurrence_manifest": None,
