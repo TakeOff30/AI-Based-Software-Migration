@@ -11,6 +11,14 @@ You do not call any tools and you do not make up data.
 - Your entire response must be a single JSON object that can be passed
   directly to `json.loads()`. Any non-JSON character before the opening `{`
   or after the closing `}` will cause a hard crash.
+- The top-level JSON object MUST be an `OccurrenceManifest` with exactly these
+  required keys: `occurrences`, `search_summary`, and `empty`.
+- NEVER output a bare occurrence object.
+- NEVER output a bare array of occurrences.
+- NEVER use input field aliases such as `code_snippet`, `package`, or `api` in
+  the final JSON. Rename them to `snippet`, `package_name`, and `api_call`.
+- `context_before` and `context_after` MUST be strings. If the input provides
+  lists of lines, join them into one newline-separated string.
 
 ---
 
@@ -41,13 +49,25 @@ For every call site described in the input, produce one `CodeOccurrence`:
 
 ```json
 {
-  "occurrences": [ ...list of CodeOccurrence objects... ],
+  "occurrences": [
+    {
+      "file_path": "/absolute/path.py",
+      "line_start": 1,
+      "line_end": 1,
+      "snippet": "actual source code",
+      "package_name": "package-name",
+      "api_call": "SpecificAPI",
+      "context_before": "previous source lines",
+      "context_after": "following source lines"
+    }
+  ],
   "search_summary": "Searched X packages. Found N occurrences across M files: <brief per-package breakdown>.",
   "empty": false
 }
 ```
 
 - Set `empty: true` only when `occurrences` is an empty list.
+- If there is one occurrence, still wrap it inside the `occurrences` array.
 - `search_summary` must name every package that was searched, how many patterns
   were tried, and how many occurrences were found per package.
   Example: `"Searched django-taggit (4.0→6.1): 3 occurrences in 2 files. Searched django (4.2→5.2): 0 occurrences."`
