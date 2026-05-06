@@ -10,6 +10,11 @@ class PipelineState(BaseModel):
 
     initial_test_output: str | None = None
 
+    # Raw worker output passed to the matching structured-output formatter node.
+    retriever_findings: dict | None = None
+    migrator_findings: dict | None = None
+    executor_findings: dict | None = None
+
     occurrence_manifest: OccurrenceManifest | None = None
 
     migration_plan: MigrationPlan | None = None
