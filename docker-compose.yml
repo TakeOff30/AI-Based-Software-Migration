@@ -27,13 +27,13 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   # One-shot container that pulls the required model before the pipeline starts.
   ollama-pull:
@@ -54,11 +54,15 @@ services:
       - .env
     environment:
       UV_CACHE_DIR: /tmp/uv-cache
+      PIPELINE_UID: ${LOCAL_UID:-1000}
+      PIPELINE_GID: ${LOCAL_GID:-1000}
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Cloned benchmark repos and agent-modified targets (large, must persist)
       - ./workspace:/workspace/agentic_variant_generation/workspace
+      # Pipeline execution logs (tool calls/responses, node updates)
+      - ./logs:/workspace/agentic_variant_generation/logs
       # Evaluation results JSONL files
       - ./evaluation/results:/workspace/agentic_variant_generation/evaluation/results
     depends_on:

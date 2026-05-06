@@ -11,6 +11,7 @@ COPY pyproject.toml uv.lock ./
 RUN pip install uv && uv sync --frozen --no-dev && chmod -R a+rw .venv
 
 COPY agents/ ./agents/
+COPY graph/ ./graph/
 COPY models/ ./models/
 COPY tools/ ./tools/
 COPY utils/ ./utils/
