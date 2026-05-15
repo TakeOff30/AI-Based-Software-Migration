@@ -90,48 +90,9 @@ def log_agent_invoke_error(agent_name: str, started_at: float, error: Exception)
     )
 
 
-def log_event(event: Any) -> None:
-    author = event.author or "unknown"
-    _log_tool_calls(author, event)
-    _log_tool_responses(author, event)
-    _log_state_delta(author, event)
-    _log_final_response(author, event)
-
-
-def _log_tool_calls(author: str, event: Any) -> None:
-    for call in event.get_function_calls():
-        args_preview = json.dumps(call.args, ensure_ascii=False)
-        write(f"  [{author}] TOOL CALL  {call.name}({args_preview})")
-
-
-def _log_tool_responses(author: str, event: Any) -> None:
-    for resp in event.get_function_responses():
-        try:
-            result = json.loads(resp.response) if isinstance(resp.response, dict) else resp.response
-            result_str = json.dumps(result, ensure_ascii=False)
-        except Exception:
-            result_str = str(resp.response)
-        write(f"  [{author}] TOOL RESP  {resp.name}: {result_str}")
-
-
-def _log_state_delta(author: str, event: Any) -> None:
-    if not (event.actions and event.actions.state_delta):
-        return
-    for key, value in event.actions.state_delta.items():
-        write(f"  [{author}] STATE  {key} = {value}")
-
-
-def _log_final_response(author: str, event: Any) -> None:
-    if not (event.is_final_response() and event.content and event.content.parts):
-        return
-    text = "".join(p.text for p in event.content.parts if hasattr(p, "text") and p.text)
-    if text.strip():
-        write(f"  [{author}] FINAL RESP  {text}")
-
-
 def log_graph_node_update(node_name: str, update: Any) -> None:
     """
-    Log a LangGraph node update payload in the same log sink used by ADK logs.
+    Log a LangGraph node update payload to the pipeline log sink.
     """
     try:
         rendered = json.dumps(update, ensure_ascii=False, default=str)

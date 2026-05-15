@@ -93,15 +93,12 @@ def _build_docker_image(task: dict, target_path: Path) -> tuple[str, str]:
 
 def _run_docker_verification(image_tag: str, target_path: Path, workdir: str) -> tuple[bool, str]:
     """Run the test suite by mounting the agent-modified source into the pre-built image."""
-    try:
-        result = subprocess.run(
-            ["docker", "run", "--rm", "--user", _CURRENT_UID_GID,
-             "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
-            capture_output=True, text=True,
-        )
-        return result.returncode == 0, result.stdout + result.stderr
-    finally:
-        subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
+    result = subprocess.run(
+        ["docker", "run", "--rm", "--user", _CURRENT_UID_GID,
+         "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
+        capture_output=True, text=True,
+    )
+    return result.returncode == 0, result.stdout + result.stderr
 
 
 def _capture_agent_diff(target_path: Path) -> str:
@@ -176,6 +173,7 @@ def run_benchmark(limit: int | None = None) -> None:
                 "error": None,
             }
 
+            image_tag: str | None = None
             try:
                 source_path, target_path = task_loader.prepare_task_repo(task, WORKSPACE_DIR)
                 _commit_baseline(target_path)
@@ -195,7 +193,6 @@ def run_benchmark(limit: int | None = None) -> None:
                     result["docker_recheck_passed"] = passed
                     result["docker_verification_output"] = verification_output
                 else:
-                    subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
                     result["docker_recheck_passed"] = None
                     if validation_report:
                         result["pipeline_status"] = validation_report.next_action
@@ -207,6 +204,9 @@ def run_benchmark(limit: int | None = None) -> None:
                 result["error"] = str(e)
                 result["infra_ok"] = False
                 print(f"  ERROR: {e}")
+            finally:
+                if image_tag:
+                    subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
 
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()

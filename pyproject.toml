@@ -3,8 +3,6 @@ name = "agentic-variant-generation"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "google-adk==1.28.1",
-    "litellm==1.83.3",
     "pydantic==2.12.5",
     "agentops==0.4.21",
     "python-dotenv==1.0.1",

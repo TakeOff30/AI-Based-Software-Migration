@@ -4,4 +4,12 @@
 
 ### Changed
 
-- **`FilePatch` no longer includes `new_content`.** Patches are applied only via `unified_diff` in `execute_migration_node`, which removes the failure mode where a placeholder string (e.g. literal `"null"`) overwrote entire files. Migration plan and ADK executor prompts were updated; unit tests construct patches with `compute_diff` only.
+- **`FilePatch` no longer includes `new_content`.** Patches are applied only via `unified_diff` in `execute_migration_node`, which removes the failure mode where a placeholder string (e.g. literal `"null"`) overwrote entire files. Migration plan and migration executor prompts were updated; unit tests construct patches with `compute_diff` only.
+
+### Removed
+
+- **Google ADK pipeline:** removed the unused `agents/` package, ADK-only helpers (`utils/callbacks`, `utils/llm_factory`), `google-adk` / direct `litellm` dependencies, and the `root_agent` system prompt. Runtime is LangGraph + LangChain `ChatOllama` only (see README). Docker image no longer copies `agents/`. `.env.example` documents `MODEL` / `OLLAMA_BASE_URL` for graph nodes.
+
+### Fixed
+
+- **Unit tests:** `tests/conftest.py` sets a default `MODEL` so graph modules import during collection; `list_files` tests now match the shallow directory-listing API.

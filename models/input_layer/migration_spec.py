@@ -15,7 +15,7 @@ class MigrationSpec(BaseModel):
     target_repo_path: Path
 
     # Path to the Python interpreter inside the target project's venv.
-    # Pre-built by pipeline_setup before the pipeline starts so agents never
+    # Pre-built by pipeline_setup before the pipeline starts so graph nodes never
     # need to install packages themselves.
     python_executable: Optional[Path] = None
 

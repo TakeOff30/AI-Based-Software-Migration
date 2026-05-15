@@ -1,12 +1,11 @@
 import functools
-import traceback
 
 
 def tool_guard(func):
     """
     Decorator for all tool functions. Catches any unhandled exception and
-    returns a structured error dict instead of propagating the exception into
-    the ADK runner, which would crash the entire pipeline.
+    returns a structured error dict instead of propagating into the LangGraph
+    agent run, which would abort the whole pipeline.
 
     Also coerces common LLM type mistakes at the boundary:
     - int parameters passed as strings (e.g. start_line="62" -> 62)

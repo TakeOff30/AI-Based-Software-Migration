@@ -35,20 +35,25 @@ def repo(tmp_path: Path) -> Path:
 
 
 class TestListFiles:
-    def test_returns_all_py_files_recursively(self, repo: Path):
-        result = list_files(str(repo), extensions=[".py"])
+    def test_lists_immediate_files_and_subdirs(self, repo: Path):
+        result = list_files(str(repo))
         assert result["status"] == "success"
-        assert result["total"] == 3
+        assert result["directories"] == ["src/", "tests/"]
+        assert result["files"] == []
+        assert result["total"] == 2
 
-    def test_non_recursive_skips_subdirectories(self, repo: Path):
-        result = list_files(str(repo), extensions=[".py"], recursive=False)
+    def test_non_recursive_is_only_behavior_supported(self, repo: Path):
+        """list_files lists one level; no separate recursive flag."""
+        result = list_files(str(repo))
         assert result["status"] == "success"
-        assert result["total"] == 0
+        assert "src/" in result["directories"]
 
-    def test_exclude_pattern_removes_matching_files(self, repo: Path):
-        result = list_files(str(repo), extensions=[".py"], exclude_patterns=["tests/*"])
+    def test_subdirectory_has_expected_entries(self, repo: Path):
+        result = list_files(str(repo / "src"))
         assert result["status"] == "success"
-        assert not any("test_client" in f for f in result["files"])
+        assert sorted(result["files"]) == ["client.py", "utils.py"]
+        assert result["directories"] == []
+        assert result["total"] == 2
 
     def test_missing_directory_returns_error(self, tmp_path: Path):
         result = list_files(str(tmp_path / "nonexistent"))
@@ -58,10 +63,14 @@ class TestListFiles:
         result = list_files(str(repo / "src" / "client.py"))
         assert result["status"] == "error"
 
-    def test_no_extension_filter_returns_all_files(self, repo: Path):
-        result = list_files(str(repo))
+    def test_root_level_file_counts_toward_total(self, tmp_path: Path):
+        (tmp_path / "top.txt").write_text("x", encoding="utf-8")
+        (tmp_path / "nest").mkdir()
+        result = list_files(str(tmp_path))
         assert result["status"] == "success"
-        assert result["total"] == 3
+        assert result["files"] == ["top.txt"]
+        assert result["directories"] == ["nest/"]
+        assert result["total"] == 2
 
 
 class TestReadFile:

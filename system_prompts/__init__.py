@@ -7,7 +7,6 @@ def _load(name: str) -> str:
     return (_PROMPT_DIR / f"{name}.md").read_text()
 
 
-root_agent_system_prompt = _load("root_agent")
 code_retriever_system_prompt = _load("code_retriever")
 manifest_formatter_system_prompt = _load("manifest_formatter")
 code_migrator_system_prompt = _load("code_migrator")
