@@ -4,7 +4,6 @@ from pydantic import BaseModel, field_validator
 class FilePatch(BaseModel):
     file_path: str
     unified_diff: str
-    new_content: str
     occurrences_addressed: list[str]
     rationale: str
 
@@ -18,5 +17,3 @@ class FilePatch(BaseModel):
             item.get("snippet", str(item)) if isinstance(item, dict) else str(item)
             for item in v
         ]
-    
-    

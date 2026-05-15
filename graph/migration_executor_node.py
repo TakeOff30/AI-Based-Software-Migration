@@ -109,28 +109,6 @@ def execute_migration_node(state: PipelineState) -> dict[str, Any]:
 
         write_tools.ensure_directory(str(resolved_path.parent))
 
-        if patch.new_content:
-            tool_result = write_tools.write_file(
-                effective_file_path, patch.new_content, source_repo_path
-            )
-            if tool_result.get("status") == "success":
-                results.append(
-                    PatchResult(
-                        file_path=effective_file_path,
-                        status="applied",
-                        bytes_written=tool_result.get("bytes_written"),
-                    )
-                )
-            else:
-                results.append(
-                    PatchResult(
-                        file_path=effective_file_path,
-                        status="failed",
-                        error=tool_result.get("message", "Unknown write_file error."),
-                    )
-                )
-            continue
-
         if patch.unified_diff:
             tool_result = diff_tools.apply_diff(
                 effective_file_path, patch.unified_diff, source_repo_path
@@ -158,7 +136,7 @@ def execute_migration_node(state: PipelineState) -> dict[str, Any]:
             PatchResult(
                 file_path=effective_file_path,
                 status="failed",
-                error="Patch has neither new_content nor unified_diff.",
+                error="Patch has empty unified_diff.",
             )
         )
 

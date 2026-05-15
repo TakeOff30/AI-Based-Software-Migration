@@ -25,14 +25,13 @@ For every file described in the input, produce one `FilePatch`:
 | Field                   | How to fill it                                                                                   |
 |-------------------------|--------------------------------------------------------------------------------------------------|
 | `file_path`             | Absolute path to the file, verbatim (e.g. `/repo/articles/serializers.py`)                      |
-| `unified_diff`          | The unified diff string as returned by `compute_diff`, verbatim                                 |
-| `new_content`           | The **complete** updated file content — never a fragment or a diff                              |
+| `unified_diff`          | The unified diff string as returned by `compute_diff`, verbatim — this is what the executor applies |
 | `occurrences_addressed` | List of occurrence snippets or descriptions that this patch fixes (from OccurrenceManifest)     |
 | `rationale`             | One sentence explaining what changed and why (e.g. "Replaced TagListSerializerField import...") |
 
 **Rules:**
 - One `FilePatch` per unique file path.
-- `new_content` must be the full file — if you only have the diff, do not set a partial content.
+- **Every patch must include a non-empty `unified_diff`.** Downstream applies patches only via unified diffs (no separate full-file body field).
 - Never include test files (`test_*.py`, `*_test.py`).
 
 ---
@@ -63,7 +62,6 @@ Input from CodeMigrator:
 ```
 FILE: /repo/articles/serializers.py  iteration=1
   diff: --- a/articles/serializers.py\n+++ b/articles/serializers.py\n@@ -1,5 +1,5 @@\n-from taggit.serializers import TagListSerializerField, TaggitSerializer\n+from taggit.serializers import TagListSerializerField, TaggitSerializer  # unchanged\n
-  new_content: <complete file text>
   occurrences_addressed: ["from taggit.serializers import TagListSerializerField"]
   rationale: Updated taggit import to use new API path in django-taggit 5.x
 api_mappings: {"taggit.serializers.TagListSerializerField": "taggit.serializers.TagListSerializerField (no change needed)"}
@@ -76,7 +74,6 @@ Expected output:
     {
       "file_path": "/repo/articles/serializers.py",
       "unified_diff": "--- a/articles/serializers.py\n+++ b/articles/serializers.py\n...",
-      "new_content": "from rest_framework import serializers\n...",
       "occurrences_addressed": ["from taggit.serializers import TagListSerializerField"],
       "rationale": "Updated taggit import to use new API path in django-taggit 5.x"
     }

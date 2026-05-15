@@ -26,8 +26,7 @@ def _dummy_plan(iteration: int = 99) -> MigrationPlan:
         patches=[
             FilePatch(
                 file_path="/tmp/t/x.py",
-                unified_diff="",
-                new_content="# x",
+                unified_diff="--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n",
                 occurrences_addressed=[],
                 rationale="r",
             )

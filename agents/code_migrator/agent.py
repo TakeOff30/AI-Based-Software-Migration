@@ -23,8 +23,8 @@ code_migrator_agent = Agent(
     name='code_migrator_agent',
     description='''
     For each file containing a breaking API call site, looks up the correct replacement API
-    via changelogs or web search, and produces a MigrationPlan with fully migrated file content
-    and unified diffs ready for the executor to apply.
+    via changelogs or web search, and produces a MigrationPlan with unified diffs ready
+    for the executor to apply.
     ''',
     instruction=code_migrator_system_prompt,
     tools=[

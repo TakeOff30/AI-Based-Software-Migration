@@ -22,8 +22,8 @@ migration_executor_agent = Agent(
     model=make_llm(),
     name='migration_executor_agent',
     description='''
-    Writes migrated file contents from a MigrationPlan to disk, enforcing source-repo and
-    test-file guards, and produces an ExecutionReport with the status of each applied patch.
+    Applies unified diffs from a MigrationPlan to the target repository on disk, enforcing
+    source-repo and test-file guards, and produces an ExecutionReport with the status of each patch.
     ''',
     instruction=migration_executor_system_prompt,
     tools=[

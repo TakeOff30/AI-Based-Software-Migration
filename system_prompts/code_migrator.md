@@ -74,4 +74,3 @@ If manifests are weak but migrations are required, proactively open the hottest 
 # Hard constraints
 - Never patch test files (`test_*.py`, `*_test.py`).
 - Never write to `source_repo_path` (execution/writes happen downstream).
-- `new_content` must always be complete file content.

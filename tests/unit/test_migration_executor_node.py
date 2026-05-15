@@ -22,7 +22,7 @@ def _build_state(
     return PipelineState(migration_spec=spec, migration_plan=plan)
 
 
-def test_executor_writes_new_content(tmp_path: Path):
+def test_executor_applies_unified_diff(tmp_path: Path):
     source_root = tmp_path / "source"
     target_root = tmp_path / "target"
     source_root.mkdir()
@@ -30,40 +30,8 @@ def test_executor_writes_new_content(tmp_path: Path):
 
     target_file = target_root / "pkg" / "mod.py"
     target_file.parent.mkdir(parents=True)
-    target_file.write_text("old = 1\n", encoding="utf-8")
-
-    plan = MigrationPlan(
-        patches=[
-            FilePatch(
-                file_path=str(target_file),
-                unified_diff="",
-                new_content="new = 2\n",
-                occurrences_addressed=["old = 1"],
-                rationale="replace assignment",
-            )
-        ],
-        iteration=1,
-    )
-    state = _build_state(source_root, target_root, plan)
-
-    out = execute_migration_node(state)
-    report = out["execution_report"]
-
-    assert target_file.read_text(encoding="utf-8") == "new = 2\n"
-    assert report.all_applied is True
-    assert report.results[0].status == "applied"
-
-
-def test_executor_applies_unified_diff_when_new_content_missing(tmp_path: Path):
-    source_root = tmp_path / "source"
-    target_root = tmp_path / "target"
-    source_root.mkdir()
-    target_root.mkdir()
-
-    target_file = target_root / "pkg" / "mod.py"
-    target_file.parent.mkdir(parents=True)
-    original = "x = 1\n"
-    modified = "x = 2\n"
+    original = "old = 1\n"
+    modified = "new = 2\n"
     target_file.write_text(original, encoding="utf-8")
 
     diff = compute_diff(original, modified, str(target_file))
@@ -72,9 +40,8 @@ def test_executor_applies_unified_diff_when_new_content_missing(tmp_path: Path):
             FilePatch(
                 file_path=str(target_file),
                 unified_diff=diff["unified_diff"],
-                new_content="",
-                occurrences_addressed=["x = 1"],
-                rationale="increment value",
+                occurrences_addressed=["old = 1"],
+                rationale="replace assignment",
             )
         ],
         iteration=1,
@@ -89,6 +56,37 @@ def test_executor_applies_unified_diff_when_new_content_missing(tmp_path: Path):
     assert report.results[0].status == "applied"
 
 
+def test_executor_fails_on_empty_unified_diff(tmp_path: Path):
+    source_root = tmp_path / "source"
+    target_root = tmp_path / "target"
+    source_root.mkdir()
+    target_root.mkdir()
+
+    target_file = target_root / "pkg" / "mod.py"
+    target_file.parent.mkdir(parents=True)
+    target_file.write_text("x = 1\n", encoding="utf-8")
+
+    plan = MigrationPlan(
+        patches=[
+            FilePatch(
+                file_path=str(target_file),
+                unified_diff="",
+                occurrences_addressed=[],
+                rationale="noop",
+            )
+        ],
+        iteration=1,
+    )
+    state = _build_state(source_root, target_root, plan)
+
+    out = execute_migration_node(state)
+    report = out["execution_report"]
+
+    assert report.all_applied is False
+    assert report.results[0].status == "failed"
+    assert "empty unified_diff" in (report.results[0].error or "")
+
+
 def test_executor_remaps_benchmark_style_target_paths(tmp_path: Path):
     source_root = tmp_path / "workspace" / "repos" / "source" / "demo_repo"
     target_root = tmp_path / "workspace" / "repos" / "target" / "demo_repo"
@@ -97,14 +95,16 @@ def test_executor_remaps_benchmark_style_target_paths(tmp_path: Path):
 
     target_file = target_root / "pkg" / "mod.py"
     target_file.parent.mkdir(parents=True)
-    target_file.write_text("old = 1\n", encoding="utf-8")
+    original = "old = 1\n"
+    modified = "new = 2\n"
+    target_file.write_text(original, encoding="utf-8")
+    diff = compute_diff(original, modified, str(target_file))
 
     plan = MigrationPlan(
         patches=[
             FilePatch(
                 file_path="/workspace/repos/target/demo_repo/pkg/mod.py",
-                unified_diff="",
-                new_content="new = 2\n",
+                unified_diff=diff["unified_diff"],
                 occurrences_addressed=["old = 1"],
                 rationale="replace assignment",
             )
@@ -116,7 +116,7 @@ def test_executor_remaps_benchmark_style_target_paths(tmp_path: Path):
     out = execute_migration_node(state)
     report = out["execution_report"]
 
-    assert target_file.read_text(encoding="utf-8") == "new = 2\n"
+    assert target_file.read_text(encoding="utf-8") == modified
     assert report.all_applied is True
     assert report.results[0].status == "applied"
     assert report.results[0].file_path == str(target_file.resolve())
@@ -131,14 +131,16 @@ def test_executor_remaps_relative_benchmark_style_target_paths(tmp_path: Path):
 
     target_file = target_root / "pkg" / "mod.py"
     target_file.parent.mkdir(parents=True)
-    target_file.write_text("old = 1\n", encoding="utf-8")
+    original = "old = 1\n"
+    modified = "new = 2\n"
+    target_file.write_text(original, encoding="utf-8")
+    diff = compute_diff(original, modified, str(target_file))
 
     plan = MigrationPlan(
         patches=[
             FilePatch(
                 file_path="workspace/repos/target/demo_repo/pkg/mod.py",
-                unified_diff="",
-                new_content="new = 2\n",
+                unified_diff=diff["unified_diff"],
                 occurrences_addressed=["old = 1"],
                 rationale="replace assignment",
             )
@@ -150,7 +152,7 @@ def test_executor_remaps_relative_benchmark_style_target_paths(tmp_path: Path):
     out = execute_migration_node(state)
     report = out["execution_report"]
 
-    assert target_file.read_text(encoding="utf-8") == "new = 2\n"
+    assert target_file.read_text(encoding="utf-8") == modified
     assert report.all_applied is True
     assert report.results[0].status == "applied"
     assert report.results[0].file_path == str(target_file.resolve())
