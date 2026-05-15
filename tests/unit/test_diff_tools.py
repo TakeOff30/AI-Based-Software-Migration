@@ -44,6 +44,7 @@ class TestComputeDiff:
     def test_diff_header_contains_file_path(self):
         result = compute_diff(ORIGINAL, MODIFIED, "src/client.py")
         assert "src/client.py" in result["unified_diff"]
+        assert result["file_path"] == "src/client.py"
 
     def test_diff_is_valid_unified_format(self):
         result = compute_diff(ORIGINAL, MODIFIED, "src/client.py")
@@ -97,3 +98,42 @@ class TestApplyDiff:
         target_file.write_text(ORIGINAL)
         result = apply_diff(str(target_file), "not a valid diff", str(source))
         assert result["status"] == "error"
+
+    def test_multi_hunk_diff(self, dirs):
+        source, target = dirs
+        filler = "".join(f"    line_{i} = {i}\n" for i in range(20))
+        original = (
+            "import re\n"
+            "from collections import OrderedDict, Callable\n"
+            "from functools import wraps\n"
+            "\n"
+            "def foo():\n" +
+            filler +
+            "\n"
+            "def bar():\n"
+            "    pattern: re._pattern_type = re.compile(r'x')\n"
+            "    return pattern\n"
+        )
+        modified = (
+            "import re\n"
+            "from collections import OrderedDict\n"
+            "from collections.abc import Callable\n"
+            "from functools import wraps\n"
+            "\n"
+            "def foo():\n" +
+            filler +
+            "\n"
+            "def bar():\n"
+            "    pattern: re.Pattern = re.compile(r'x')\n"
+            "    return pattern\n"
+        )
+        target_file = target / "components.py"
+        target_file.write_text(original)
+
+        diff_result = compute_diff(original, modified, "components.py")
+        assert diff_result["hunks"] == 2
+
+        result = apply_diff(str(target_file), diff_result["unified_diff"], str(source))
+        assert result["status"] == "success"
+        assert target_file.read_text() == modified
+        assert result["hunks_applied"] == 2

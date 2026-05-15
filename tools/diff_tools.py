@@ -27,6 +27,7 @@ def compute_diff(
     Returns:
         {
           "status": "success",
+          "file_path": "src/client.py",
           "unified_diff": "--- a/src/client.py\n+++ b/src/client.py\n...",
           "lines_added": 3,
           "lines_removed": 2,
@@ -52,6 +53,7 @@ def compute_diff(
     
     return {
         "status": "success",
+        "file_path": file_path,
         "unified_diff": unified_diff,
         "lines_added": added,
         "lines_removed": removed,
@@ -127,9 +129,9 @@ def apply_diff(
             "message": f"Patch failed: {result.stderr.strip()}",
         }
 
-    hunks = result.stdout.count("Hunk")
+    hunks_applied = sum(1 for line in unified_diff.splitlines() if line.startswith("@@"))
     return {
         "status": "success",
         "file_path": str(path),
-        "hunks_applied": hunks,
+        "hunks_applied": hunks_applied,
     }

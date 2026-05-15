@@ -8,6 +8,8 @@ def run_tests(
     test_command: str,
     working_directory: str,
     timeout_seconds: int = 120,
+    *,
+    truncate_tail_lines: int | None = 150,
 ) -> dict:
     """
     Run a test command and return the raw output for the agent to analyse.
@@ -24,12 +26,15 @@ def run_tests(
         working_directory: Absolute path to run the command from.
         timeout_seconds: Maximum seconds to wait before killing the process.
             Default 120.
+        truncate_tail_lines: Keep only the last N lines of merged stdout+stderr
+            in ``raw_output``. ``None`` keeps the full output (use sparingly—large
+            logs). Tool callers omit this; LangGraph uses a larger bound explicitly.
 
     Returns:
         {
           "status": "success",
           "passed": true,
-          "raw_output": "<last 200 lines of stdout + stderr>",
+          "raw_output": "<last 150 lines of stdout + stderr>",
           "exit_code": 0,
           "timed_out": false
         }
@@ -56,7 +61,13 @@ def run_tests(
 
     output = result.stdout + result.stderr
     lines = output.splitlines()
-    truncated_output = "\n".join(lines[-200:]) if len(lines) > 200 else output
+    if truncate_tail_lines is None:
+        truncated_output = output
+    else:
+        limit = max(0, truncate_tail_lines)
+        truncated_output = (
+            "\n".join(lines[-limit:]) if len(lines) > limit else output
+        )
 
     return {
         "status": "success",

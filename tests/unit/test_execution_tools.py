@@ -38,43 +38,23 @@ class TestRunTests:
         assert result["status"] == "success"
         assert result["passed"] is False
         assert result["exit_code"] != 0
+        assert "AttributeError" in result["raw_output"] or "FAILED" in result["raw_output"]
 
-    def test_counts_passed_and_failed(self, project: Path):
-        result = run_tests("pytest", str(project))
-        assert result["passed_tests"] == 1
-        assert result["failed_tests"] == 1
-        assert result["total_tests"] == 2
-
-    def test_failure_contains_test_id(self, project: Path):
-        result = run_tests("pytest", str(project))
-        assert len(result["failures"]) >= 1
-        failure = result["failures"][0]
-        assert "test_failing" in failure["test_id"]
-
-    def test_failure_contains_error_type(self, project: Path):
-        result = run_tests("pytest", str(project))
-        failure = result["failures"][0]
-        assert failure["error_type"] == "AttributeError"
-
-    def test_failure_contains_error_message(self, project: Path):
-        result = run_tests("pytest", str(project))
-        failure = result["failures"][0]
-        assert "append" in failure["error_message"]
-
-    def test_failure_contains_traceback(self, project: Path):
-        result = run_tests("pytest", str(project))
-        failure = result["failures"][0]
-        # --tb=short uses "path:line: in func" format, not 'File "..."'
-        assert "test_sample.py" in failure["traceback"]
-
-    def test_raw_output_is_truncated_to_150_lines(self, tmp_path: Path):
-        # Generate a test that produces many output lines
+    def test_raw_output_truncates_tail(self, tmp_path: Path):
         lines = "\n".join(f"    print('line {i}')" for i in range(200))
         (tmp_path / "test_verbose.py").write_text(
             f"def test_noisy():\n{lines}\n    assert True\n"
         )
         result = run_tests("pytest -s", str(tmp_path))
         assert len(result["raw_output"].splitlines()) <= 150
+
+    def test_raw_output_no_truncation_when_none(self, tmp_path: Path):
+        lines = "\n".join(f"    print('line {i}')" for i in range(120))
+        (tmp_path / "test_verbose.py").write_text(
+            f"def test_noisy():\n{lines}\n    assert True\n"
+        )
+        result = run_tests("pytest -s", str(tmp_path), truncate_tail_lines=None)
+        assert len(result["raw_output"].splitlines()) >= 120
 
     def test_missing_directory_returns_error(self, tmp_path: Path):
         result = run_tests("pytest", str(tmp_path / "nonexistent"))
@@ -91,10 +71,6 @@ class TestRunTests:
     def test_appends_tb_short_if_missing(self, passing_project: Path):
         result = run_tests("pytest", str(passing_project))
         assert result["status"] == "success"
-
-    def test_no_failures_list_is_empty_on_pass(self, passing_project: Path):
-        result = run_tests("pytest", str(passing_project))
-        assert result["failures"] == []
 
 
 class TestRunCommand:
