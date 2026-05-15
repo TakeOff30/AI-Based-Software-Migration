@@ -20,6 +20,17 @@ RESULTS_DIR = Path("evaluation/results")
 DEFAULT_PYTHON_VERSION = "3.12"
 
 
+def _host_bind_mount_path(repo_under_workspace: Path) -> Path:
+    """Host path for ``docker run -v``. Daemon resolves binds on the host; Compose maps ``./workspace`` ↔ ``/app/workspace``."""
+    resolved = repo_under_workspace.resolve()
+    host_root = os.environ.get("HOST_PROJECT_ROOT", "").strip()
+    if not host_root:
+        return resolved
+    ctr_repos = Path(os.environ.get("PIPELINE_PROJECT_ROOT", "/app")).resolve() / WORKSPACE_DIR
+    rel = resolved.relative_to(ctr_repos)
+    return (Path(host_root).resolve() / WORKSPACE_DIR / rel).resolve()
+
+
 def _commit_baseline(target_path: Path) -> None:
     """Snapshot the benchmark-patched state so the agent's changes can be diffed cleanly."""
     subprocess.run(["git", "add", "-A"], cwd=target_path, check=True, capture_output=True)
@@ -45,11 +56,37 @@ def _build_docker_image(task: dict, target_path: Path) -> tuple[str, str]:
 
     with tempfile.TemporaryDirectory() as tmp:
         dockerfile_path = task_loader.build_task_dockerfile(task, Path(tmp))
-        build_context = str(target_path.parent.resolve())
-        subprocess.run(
-            ["docker", "build", "--network=host", "-f", str(dockerfile_path), "-t", image_tag, build_context],
-            check=True, capture_output=True, text=True,
+        container_context = target_path.parent.resolve()
+        container_repo_copy = container_context / escaped
+
+        if not container_context.is_dir():
+            raise FileNotFoundError(
+                f"Docker build context (workspace path) is not a directory: {container_context}"
+            )
+        if not container_repo_copy.is_dir():
+            raise FileNotFoundError(
+                f"Expected repo directory {container_repo_copy} for Dockerfile COPY {escaped!r} "
+                f"(under context {container_context})."
+            )
+
+        proc = subprocess.run(
+            ["docker", "build", "--network=host",
+             "-f", str(dockerfile_path),
+             "-t", image_tag,
+             str(container_context)],
+            capture_output=True,
+            text=True,
         )
+        if proc.returncode != 0:
+            merged = (
+                "\n".join(
+                    ("--- docker build stdout ---", proc.stdout.strip(), "--- docker build stderr ---", proc.stderr.strip())
+                ).strip()
+            )
+            raise RuntimeError(
+                f"Docker build exited {proc.returncode} for {image_tag} "
+                f"(container_context={container_context}).\n{merged}"
+            )
 
     return image_tag, workdir
 
@@ -59,7 +96,7 @@ def _run_docker_verification(image_tag: str, target_path: Path, workdir: str) ->
     try:
         result = subprocess.run(
             ["docker", "run", "--rm", "--user", _CURRENT_UID_GID,
-             "-v", f"{target_path.resolve()}:{workdir}", image_tag],
+             "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
             capture_output=True, text=True,
         )
         return result.returncode == 0, result.stdout + result.stderr
@@ -79,16 +116,17 @@ def _capture_agent_diff(target_path: Path) -> str:
 
 def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
                           image_tag: str, workdir: str) -> MigrationSpec:
-    # run_tests executes this command — mount target_path over the COPY'd source
-    # so the agent's modified files are tested against the pre-installed deps
+    mount_source = _host_bind_mount_path(target_path)
     test_command = (
         f"docker run --rm --user {_CURRENT_UID_GID} "
-        f"-v {target_path.resolve()}:{workdir} "
+        f"-v {mount_source}:{workdir} "
         f"{image_tag}"
     )
     return MigrationSpec(
         migration_type="version",
-        sbom_diff=sbom_adapter.build_sbom_diff_from_task(task),
+        sbom_diff=sbom_adapter.build_sbom_diff_from_task(
+            task, benchmark_repo_root=target_path
+        ),
         source_repo_path=source_path,
         target_repo_path=target_path,
         test_command=test_command,
@@ -133,10 +171,7 @@ def run_benchmark(limit: int | None = None) -> None:
                 "model": model,
                 "difficulty": task.get("difficulty"),
                 "related_modules": task.get("related_modules"),
-                # True only when pipeline reaches next_action="success".
                 "migration_succeeded": False,
-                # True when orchestration/infra executed without runtime breaks
-                # (docker build/run calls and pipeline invocation completed).
                 "infra_ok": False,
                 "error": None,
             }

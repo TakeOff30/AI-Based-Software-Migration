@@ -56,15 +56,21 @@ services:
       UV_CACHE_DIR: /tmp/uv-cache
       PIPELINE_UID: ${LOCAL_UID:-1000}
       PIPELINE_GID: ${LOCAL_GID:-1000}
+      # Stable root for relative paths (matches Dockerfile WORKDIR). Agents pass e.g. workspace/repos/target/...
+      PIPELINE_PROJECT_ROOT: /app
+      # Docker-on-Docker: host directory that mirrors this container prefix (same as ``docker compose`` project dir
+      # on your machine — the folder that contains ``./workspace``). Must match ./workspace volume binding below so
+      # ``docker run -v …`` can mount the patched repos the pipeline edits.
+      HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT:-${PWD:-.}}
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Cloned benchmark repos and agent-modified targets (large, must persist)
-      - ./workspace:/workspace/agentic_variant_generation/workspace
+      - ./workspace:/app/workspace
       # Pipeline execution logs (tool calls/responses, node updates)
-      - ./logs:/workspace/agentic_variant_generation/logs
+      - ./logs:/app/logs
       # Evaluation results JSONL files
-      - ./evaluation/results:/workspace/agentic_variant_generation/evaluation/results
+      - ./evaluation/results:/app/evaluation/results
     depends_on:
       - pypi-timemachine
       - ollama-pull
