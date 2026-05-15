@@ -1,9 +1,9 @@
-import pytest
 from evaluation.sbom_adapter import (
+    build_sbom_diff_from_task,
+    build_synthetic_sbom,
+    extract_added_requirement_names,
     extract_source_versions,
     parse_target_versions,
-    build_synthetic_sbom,
-    build_sbom_diff_from_task,
 )
 
 
@@ -43,6 +43,17 @@ index ccccccc..ddddddd 100644
 +version = "2.0"
 """
 
+REQUIREMENTS_ADDED_PACKAGE_PATCH = """\
+diff --git a/requirements.txt b/requirements.txt
+index 1111111..2222222 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,2 +1,3 @@
+ numpy==1.26.4
+ pandas==1.5.3
++scipy
+"""
+
 
 class TestExtractSourceVersions:
     def test_extracts_removed_pinned_deps(self):
@@ -61,10 +72,10 @@ class TestExtractSourceVersions:
 
         assert "requests" not in result
 
-    def test_requirements_dev_file(self):
+    def test_ignores_requirements_dev_file(self):
         result = extract_source_versions(REQUIREMENTS_DEV_PATCH)
 
-        assert result == {"pytest": "7.4.0"}
+        assert result == {}
 
     def test_ignores_unrelated_files(self):
         result = extract_source_versions(UNRELATED_PATCH)
@@ -74,11 +85,11 @@ class TestExtractSourceVersions:
     def test_empty_patch(self):
         assert extract_source_versions("") == {}
 
-    def test_multi_file_patch_merges_results(self):
+    def test_multi_file_patch_merges_only_production_requirements(self):
         combined = REQUIREMENTS_PATCH + REQUIREMENTS_DEV_PATCH
         result = extract_source_versions(combined)
 
-        assert result == {"numpy": "1.26.4", "pandas": "1.5.3", "pytest": "7.4.0"}
+        assert result == {"numpy": "1.26.4", "pandas": "1.5.3"}
 
 
 class TestParseTargetVersions:
@@ -130,6 +141,13 @@ class TestBuildSyntheticSbom:
         assert sbom.components == []
 
 
+class TestExtractAddedRequirementNames:
+    def test_extracts_added_requirement_names(self):
+        result = extract_added_requirement_names(REQUIREMENTS_ADDED_PACKAGE_PATCH)
+
+        assert result == {"scipy"}
+
+
 class TestBuildSbomDiffFromTask:
     def test_detects_upgraded_package(self):
         task = {
@@ -161,11 +179,80 @@ class TestBuildSbomDiffFromTask:
 
         assert "pandas" in diff.removed
 
-    def test_package_added_in_target(self):
+    def test_ignores_transitive_packages_from_dependency_versions(self):
         task = {
             "patch": REQUIREMENTS_PATCH,
             "dependency_versions": "numpy==2.0.0\npandas==2.0.0\nscipy==1.12.0\n",
         }
         diff = build_sbom_diff_from_task(task)
 
+        assert "scipy" not in diff.added
+
+    def test_package_added_in_requirements_patch(self):
+        task = {
+            "patch": REQUIREMENTS_ADDED_PACKAGE_PATCH,
+            "dependency_versions": "numpy==1.26.4\npandas==1.5.3\nscipy==1.12.0\n",
+        }
+        diff = build_sbom_diff_from_task(task)
+
         assert "scipy" in diff.added
+
+    def test_requirements_dev_bump_does_not_affect_sbom_diff(self):
+        combined = REQUIREMENTS_PATCH + REQUIREMENTS_DEV_PATCH
+        task = {
+            "patch": combined,
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\npytest==8.0.0\n",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert "pytest" not in diff.upgraded
+        assert "numpy" in diff.upgraded
+        assert diff.upgraded["numpy"].to_version == "2.0.0"
+
+    def test_empty_patch_without_related_modules_is_empty(self):
+        task = {"patch": "", "dependency_versions": "httpx==0.28.0\n"}
+        diff = build_sbom_diff_from_task(task)
+
+        assert diff.upgraded == {}
+        assert diff.added == {}
+        assert diff.removed == {}
+
+    def test_related_modules_limits_sbom_diff_to_single_dependency(self):
+        task = {
+            "patch": REQUIREMENTS_PATCH,
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
+            "related_modules": "numpy, pandas",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert set(diff.upgraded) == {"numpy"}
+        assert diff.upgraded["numpy"].to_version == "2.0.0"
+        assert diff.added == {}
+        assert diff.removed == {}
+
+    def test_builtin_related_module_uses_python_runtime_fallback(self):
+        task = {
+            "patch": "",
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
+            "related_modules": "builtin",
+            "reproduction_target_version": "3.6.4",
+            "migration_target_version": "3.12.11",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert set(diff.upgraded) == {"python"}
+        assert diff.upgraded["python"].from_version == "3.6.4"
+        assert diff.upgraded["python"].to_version == "3.12.11"
+        assert diff.added == {}
+        assert diff.removed == {}
+
+    def test_non_mappable_related_module_falls_back_to_patch_dependencies(self):
+        task = {
+            "patch": REQUIREMENTS_PATCH,
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
+            "related_modules": "unknown-module",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert "numpy" in diff.upgraded
+        assert "pandas" in diff.upgraded

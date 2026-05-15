@@ -59,3 +59,5 @@ docker compose up pypi-timemachine ollama -d
 
 uv run python -m evaluation.timemachine_runner --limit 3
 ```
+
+*NOTE*: To validate the migration, the single tasks' container gets executed and automatically runs unit tests. This container is executed by the agents that run on the agentic-pipeline container. The tasks' container is executed by the same Docker deamon running on the main host and needs to "see" the migrated code. To enable this, volumes containing the source and target repo are mounted and shared between the host, the agentic-pipeline container and the single tasks' containers.
