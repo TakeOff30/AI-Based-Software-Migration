@@ -6,186 +6,87 @@ Evaluation is performed against the [TimeMachine-bench](https://arxiv.org/abs/25
 
 ---
 
-## Repository Structure
+## Layout
 
-```
-agentic_variant_generation/
-├── agents/                    # Sub-agents and orchestrator
-│   ├── code_retriever/
-│   ├── code_migrator/
-│   ├── migration_executor/
-│   ├── migration_validator/
-│   └── root_agent/
-├── models/                    # Pydantic models for pipeline state
-│   ├── input_layer/
-│   ├── code_retriever/
-│   ├── code_migrator/
-│   ├── migration_executor/
-│   └── migration_validator/
-├── tools/                     # Agent tools
-│   ├── filesystem.py          # list_files, read_file, grep_pattern, get_imports, parse_ast_calls
-│   ├── write_tools.py         # write_file, copy_file, ensure_directory
-│   ├── diff_tools.py          # compute_diff, apply_diff
-│   ├── knowledge.py           # fetch_changelog, web_search
-│   ├── execution.py           # run_tests, run_command
-│   └── reporting.py           # save_report, append_report_section
-├── system_prompts/            # Markdown instruction templates loaded at runtime
-├── utils/
-├── evaluation/
-│   ├── timemachine_runner.py  # Benchmark loop and Docker orchestration
-│   ├── metrics.py             # pass@1 and prec@1 metric computation
-│   ├── sbom_adapter.py        # Builds SBOM diffs from benchmark tasks
-│   ├── task_loader.py         # Sets up benchmark repos
-│   ├── data/                  # JSON with tasks and metadata
-│   └── results/
-├── tests/
-├── resources/                 # SBOM files for local test migrations
-├── docker-compose.yml
-├── Dockerfile
-├── pipeline.toml              # Pipeline configuration (repos, SBOM paths, test command)
-├── main.py
-└── pyproject.toml
-```
-
-State flows through the pipeline as typed Pydantic objects:
-
-```
-MigrationSpec → OccurrenceManifest → MigrationPlan → ExecutionReport → ValidationReport
-```
+- **`graph/`** — LangGraph workflow (retrieve → plan → execute → validate loop).
+- **`models/`** — Pydantic types for state and artifacts (`MigrationSpec`, manifests, plans, reports).
+- **`tools/`** — Filesystem, diff, execution (`run_tests`), knowledge helpers.
+- **`system_prompts/`** — Prompt text loaded at runtime.
+- **`utils/`** — Config loading, logging, venv setup for the target repo.
+- **`evaluation/`** — TimeMachine runner, metrics, task data.
+- **`main.py`** — Builds `MigrationSpec` from `pipeline.toml`, runs the graph, prints the final `ValidationReport`.
 
 ---
 
-## Agentic Pipeline
-
-### Architecture
-
-The root agent is a `SequentialAgent` containing a `LoopAgent`:
+## Pipeline (LangGraph)
 
 ```
-SequentialAgent
-└── CodeRetriever
-└── LoopAgent (max 5 iterations)
-    ├── CodeMigrator
-    ├── MigrationExecutor
-    └── MigrationValidator
+START → baseline_tests → retrieve_code → format_manifest → migrate_code
+    → format_plan → execute_migration → validate_migration
+    → (retry migrate…validate or END)
 ```
 
-### Agents
+- **baseline_tests** — Runs the configured test command once on the target repo before migration (baseline output for later nodes).
+- **retrieve_code / format_manifest** — Find affected files and emit a typed `OccurrenceManifest` (formatter enforces structured output).
+- **migrate_code / format_plan** — Produce patches / `MigrationPlan` (formatter enforces structured output).
+- **execute_migration** — Apply patches with guardrails (no writes to source or test trees unless allowed by tools).
+- **validate_migration** — Re-run tests, parse failures, set `next_action`: `success`, `retry`, or `abort`.
 
-**CodeRetriever** scans the target repository for affected call sites. It:
+State is a single `PipelineState` carrying `migration_spec`, manifests, plans, execution and validation reports, and retry counters.
 
-- Lists all `.py` files, excluding test files, `__pycache__`, `.venv`, and migration directories
-- Filters files by import analysis against SBOM packages
-- Also adds Python version-specific stdlib patterns (e.g. `collections.Callable → collections.abc.Callable` for Python 3.10+) even when not explicitly listed in the SBOM
-- Greps and parses ASTs to locate precise call sites
-- Outputs an `OccurrenceManifest`; short-circuits if no occurrences are found
+---
 
-**CodeMigrator** reads each affected file, looks up correct replacement APIs via `fetch_changelog()` or `web_search()`, and generates patched file content as unified diffs. Outputs a `MigrationPlan`.
+## Config
 
-**MigrationExecutor** applies the diffs from the `MigrationPlan` to disk via `write_file()` and `apply_diff()`. Guardrails prevent writes to source repo files or test files. Outputs an `ExecutionReport`.
-
-**MigrationValidator** runs the test suite inside Docker, parses test failures into structured `TestFailure` objects, and sets `next_action` to one of:
-
-- `"success"` — all tests pass, loop terminates
-- `"retry"` — failures remain, passes failure details back to `CodeMigrator`
-- `"abort"` — retry budget exhausted, no new patches attempted, or stall detected
-
-### Configuration
-
-**`pipeline.toml`** controls the pipeline inputs:
+**`pipeline.toml`** (paths relative to the repo root unless noted):
 
 ```toml
+[project]
+source_repo = "my_project"       # folder under repo root with pristine source
+target_repo = "migration_output" # working copy the pipeline edits
+
+[sbom]
+source = "resources/sbom-source.json"
+target = "resources/sbom-target.json"
+
 [migration]
-source_repo_path = "/path/to/source"
-target_repo_path = "/path/to/target"
-sbom_before = "resources/sbom_before.json"
-sbom_after  = "resources/sbom_after.json"
+type = "version"                 # or "substitution"
 python_version = "3.12"
 max_retries = 5
-test_command = "docker run --rm -v {target_path}:/app {image_tag}"
+test_command = "{python} -m pytest -q"   # {python} = venv in target repo
+
+[venv]
+binary_substitutions = {}       # e.g. psycopg2 -> psycopg2-binary
+extra_packages = []
 ```
 
-**`.env`** controls the LLM:
+**Environment** — Graph nodes use **LangChain `ChatOllama`**: set `MODEL` (Ollama model name) and `OLLAMA_BASE_URL` (default `http://localhost:11434`). Optional: `AGENTOPS_API_KEY` for AgentOps.
 
-```
-MODEL=ollama_chat/qwen3:8b     # or gemini/..., openrouter/...
-OLLAMA_BASE_URL=http://localhost:11434
-```
+Runs append a timestamped log under **`logs/`** (node updates and agent/tool traces).
 
-### Callbacks
+---
 
-- `repair_json_output` — handles thinking-model multi-part responses (e.g. Qwen3 `<think>` blocks); extracts the last valid JSON fragment
-- `escalate_on_terminal_validation` — terminates the loop when `ValidationReport.next_action` is `"success"` or `"abort"`
-- `on_tool_not_found` — recovers gracefully from hallucinated tool names
-
-### Running locally
+## Run locally
 
 ```bash
-# Start frozen PyPI proxy
-docker compose up pypi-timemachine -d
-
-# Run pipeline on a single task
 uv run python main.py
 ```
+
+For benchmarks, start the frozen PyPI proxy if task Dockerfiles need it, then use the evaluation module (see below).
 
 ---
 
 ## Evaluation
 
-The evaluation harness runs the pipeline against TimeMachine-bench and computes standardized metrics.
+Dataset: `evaluation/data/timemachine-bench-verified.jsonl` (repo URL, commit, patches, gold diff, Docker snapshot, test runner, difficulty).
 
-### Dataset
-
-`evaluation/data/timemachine-bench-verified.jsonl` — each line is a task with fields including:
-
-| Field                      | Description                                      |
-| -------------------------- | ------------------------------------------------ |
-| `repo_url`                 | GitHub repository to clone                       |
-| `commit_hash`              | Commit to check out                              |
-| `patch`                    | Benchmark patch applied before the pipeline runs |
-| `gold_patch`               | Expected migration diff (ground truth)           |
-| `migration_target_version` | Target Python version                            |
-| `dockerfile`               | Image definition with a frozen PyPI snapshot URL |
-| `test_type`                | `unittest` or `pytest`                           |
-| `difficulty`               | `Easy`, `Medium`, or `Hard`                      |
-
-### Evaluation Loop
-
-For each task:
-
-1. Clone the repo, apply the benchmark patch, and commit the baseline state
-2. Build a Docker image with dependencies pinned to the task's PyPI snapshot date
-3. Build a `MigrationSpec` from the task metadata and run the agentic pipeline
-4. Run the test suite inside Docker against the agent-modified files (volume-mounted over the image's copy)
-5. Capture the git diff of all agent changes
-
-### Metrics
-
-**`pass@1`** — fraction of tasks where all tests pass after the agent's migration.
-
-**`prec@1`** — precision of the agent's diff against the gold patch.
-
-Both metrics are stratified by `difficulty` and `related_modules`.
-
-### Running the benchmark
+Loop per task: clone, apply benchmark patch, build image with pinned deps, run this pipeline, run tests in Docker, record diff. Metrics: **pass@1** (tests pass), **prec@1** (overlap with gold patch), stratified by difficulty/modules.
 
 ```bash
-# Smoke test (3 tasks)
-docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine_runner --limit 3
-
-# Full benchmark
-docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine_runner
+docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine_runner --limit 3   # smoke
+docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine_runner               # full
 ```
 
-Results are written to `evaluation/results/`:
+Artifacts: `evaluation/results/run_<timestamp>_<model>.jsonl` and `.metrics.json`.
 
-- `run_<timestamp>_<model>.jsonl` — one JSON object per task
-- `run_<timestamp>_<model>.metrics.json` — aggregated pass@1 and prec@1
-
-### Docker setup
-
-The evaluation uses three Docker layers:
-
-1. **pypi-timemachine** — frozen PyPI proxy (port 5000) serving packages pinned to snapshot dates
-2. **agentic-pipeline** — the pipeline container, with `/var/run/docker.sock` mounted to spawn per-task images
-3. **per-task images**
+**Docker stack:** `pypi-timemachine` (frozen index), `agentic-pipeline` (runner + Docker-out-of-Docker for per-task images), optional **`ollama`** / **`ollama-pull`** in `docker-compose.yml` for GPU-backed local models.

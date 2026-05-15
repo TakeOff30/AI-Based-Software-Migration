@@ -15,6 +15,7 @@ target = "resources/sbom-target.json"
 [migration]
 type = "version"         # "version" | "substitution"
 python_version = "3.12"
+# Maximum validation iterations: pipeline stops deterministically once this count is reached.
 max_retries = 5
 # Command run from the target repo root to validate the migration.
 # {python} is replaced at runtime with the absolute path to the venv interpreter.
