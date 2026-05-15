@@ -1,6 +1,8 @@
-from pathlib import Path
-from pydantic import BaseModel, model_validator
 import re
+from pathlib import Path
+
+from pydantic import BaseModel, Field, model_validator
+
 
 class TestFailure(BaseModel):
     # None when Django crashes at startup before any individual test is collected
@@ -10,6 +12,10 @@ class TestFailure(BaseModel):
     traceback: str
     file_path: str | None = None
     line_number: int | None = None
+    #: Concrete hint for CodeMigrator: likely cause and remediation (API rename, import, typing).
+    suggested_fix: str | None = None
+    #: Paths under the target repo the migrator should read next (neighbours, imports, config).
+    files_to_inspect: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def extract_location_from_traceback(self) -> "TestFailure":

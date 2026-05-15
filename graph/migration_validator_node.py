@@ -1,23 +1,44 @@
-import json
 import os
+import re
 from typing import Any
 
-from langchain.agents import create_agent
-from langchain_core.messages import BaseMessage
-from langchain_core.tools import StructuredTool
 from langchain_ollama import ChatOllama
 
 from models import ValidationReport
 from models.pipeline_state import PipelineState
 from system_prompts import migration_validator_system_prompt
-from tools import execution, reporting
-from utils import (
-    log_agent_actions,
-    log_agent_invoke_end,
-    log_agent_invoke_error,
-    log_agent_invoke_start,
-    log_structured_output,
-)
+from tools import execution
+from utils import log_structured_output
+
+from .structured_output import coerce_structured_output
+
+# Enough tail context for tracebacks; bounded for LLM input.
+_VALIDATOR_TEST_OUTPUT_TAIL_LINES = 2500
+_REPORT_RAW_MAX_LINES = 150
+
+
+def _enforce_max_validation_iterations(
+    report: ValidationReport,
+    *,
+    max_iterations: int,
+    pass_index: int,
+) -> ValidationReport:
+    """If the LLM asks to retry past the configured cap, coerce to abort deterministically."""
+    if getattr(report, "next_action", None) != "retry":
+        return report
+    if pass_index < max_iterations:
+        return report
+    return report.model_copy(
+        update={
+            "next_action": "abort",
+            "abort_reason": (
+                f"Maximum validation iterations ({max_iterations}) reached "
+                "(configure migration.max_retries in pipeline.toml); tests still failing."
+            ),
+            "retry_reason": None,
+            "migrator_directives": None,
+        }
+    )
 
 
 def _make_chat_model(temperature: float = 0.0) -> ChatOllama:
@@ -32,70 +53,128 @@ def _make_chat_model(temperature: float = 0.0) -> ChatOllama:
     )
 
 
-def _to_prompt_json(value: Any) -> str:
-    if value is None:
-        return "null"
-    if hasattr(value, "model_dump"):
-        value = value.model_dump(mode="json")
-    return json.dumps(value, indent=2, default=str)
+def _dump(state_value: Any) -> Any:
+    if state_value is None:
+        return None
+    if hasattr(state_value, "model_dump"):
+        return state_value.model_dump(mode="json")
+    return state_value
 
 
-def _build_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(execution.run_tests),
-        StructuredTool.from_function(execution.run_command),
-        StructuredTool.from_function(reporting.append_report_section),
-        StructuredTool.from_function(reporting.save_report),
-    ]
+_VALIDATOR_MODEL = _make_chat_model(temperature=0.0)
 
 
-_VALIDATOR_AGENT = create_agent(
-    model=_make_chat_model(temperature=0.0),
-    tools=_build_tools(),
-    system_prompt=migration_validator_system_prompt,
-    response_format=ValidationReport,
-    name="migration_validator_agent",
-)
+def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) -> str:
+    lines = raw_output.splitlines()
+    if len(lines) <= max_lines:
+        return raw_output
+    return "\n".join(lines[-max_lines:])
+
+
+def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
+    """Best-effort (total_tests, passed_tests, failed_tests) from pytest/unittest summaries."""
+    if not raw_output.strip():
+        return (0, 0, 0)
+    tail = raw_output[-16000:]
+    pytest_matches = re.findall(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", tail, flags=re.IGNORECASE)
+    if pytest_matches:
+        p_s, f_s = pytest_matches[-1]
+        passed_n, failed_n = int(p_s), int(f_s or 0)
+        return (passed_n + failed_n, passed_n, failed_n)
+    m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
+    if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
+        n = int(m.group(1))
+        return (n, n, 0)
+    return (0, 0, 0)
+
+
+def _next_iteration(state: PipelineState) -> int:
+    prev = state.validation_report
+    return 0 if prev is None else prev.iteration + 1
+
+
+def _deterministic_success_report(state: PipelineState, test_result: dict[str, Any]) -> ValidationReport:
+    raw = test_result.get("raw_output") or ""
+    total, passed_n, failed_n = _infer_test_counts(raw)
+    if total == 0 and passed_n == 0 and failed_n == 0:
+        passed_n = total = 1
+        failed_n = 0
+    return ValidationReport(
+        all_passed=True,
+        failures=[],
+        total_tests=total,
+        passed_tests=passed_n,
+        failed_tests=failed_n,
+        next_action="success",
+        iteration=_next_iteration(state),
+        raw_output=_report_raw_tail(raw),
+        migrator_directives=None,
+        retry_reason=None,
+        abort_reason=None,
+    )
+
+
+def _tests_green(test_result: dict[str, Any]) -> bool:
+    return (
+        test_result.get("status") == "success"
+        and test_result.get("passed") is True
+        and not test_result.get("timed_out")
+    )
 
 
 def validate_migration_node(state: PipelineState) -> dict[str, Any]:
-    """ReAct validator with `response_format=ValidationReport` for structured output."""
-    user_message = (
-        "Migration Specification:\n"
-        f"{_to_prompt_json(state.migration_spec)}\n\n"
-        "Current MigrationPlan:\n"
-        f"{_to_prompt_json(state.migration_plan)}\n\n"
-        "Previous ValidationReport (null on first run):\n"
-        f"{_to_prompt_json(state.validation_report)}\n\n"
-        "Run the test command, parse failures, and emit a ValidationReport. "
-        "The ValidationReport schema is enforced structurally — you do not "
-        "need to format JSON yourself."
+    """Run tests deterministically; on green suite emit ValidationReport without LLM."""
+    spec = state.migration_spec
+    validation_pass_index = state.validation_iteration + 1
+
+    test_result = execution.run_tests(
+        spec.test_command,
+        str(spec.target_repo_path),
+        timeout_seconds=120,
+        truncate_tail_lines=_VALIDATOR_TEST_OUTPUT_TAIL_LINES,
     )
 
-    started_at = log_agent_invoke_start(
-        "migration_validator_agent",
-        {"user_message_chars": len(user_message)},
+    if isinstance(test_result, dict) and _tests_green(test_result):
+        structured = _deterministic_success_report(state, test_result)
+        log_structured_output("migration_validator", structured)
+        updates: dict[str, Any] = {
+            "validation_report": structured,
+            "validation_iteration": validation_pass_index,
+        }
+        if state.validation_report is None:
+            raw = test_result.get("raw_output")
+            if isinstance(raw, str) and raw.strip():
+                updates["initial_test_output"] = raw[:80_000]
+        return updates
+
+    findings = {
+        "test_run": test_result,
+        "migration_spec": _dump(spec),
+        "migration_plan": _dump(state.migration_plan),
+        "previous_validation_report": _dump(state.validation_report),
+    }
+
+    structured = coerce_structured_output(
+        model=_VALIDATOR_MODEL,
+        schema=ValidationReport,
+        system_prompt=migration_validator_system_prompt,
+        findings=findings,
+        formatter_name="migration_validator",
     )
-    try:
-        result = _VALIDATOR_AGENT.invoke(
-            {"messages": [{"role": "user", "content": user_message}]}
-        )
-        log_agent_invoke_end("migration_validator_agent", started_at, result)
-    except Exception as exc:
-        log_agent_invoke_error("migration_validator_agent", started_at, exc)
-        raise
+    structured = _enforce_max_validation_iterations(
+        structured,
+        max_iterations=spec.max_retries,
+        pass_index=validation_pass_index,
+    )
+    log_structured_output("migration_validator", structured)
 
-    messages: list[BaseMessage] = result.get("messages", [])
-    log_agent_actions("migration_validator_agent", messages)
+    updates = {
+        "validation_report": structured,
+        "validation_iteration": validation_pass_index,
+    }
+    if state.validation_report is None and isinstance(test_result, dict):
+        raw = test_result.get("raw_output")
+        if isinstance(raw, str) and raw.strip():
+            updates["initial_test_output"] = raw[:80_000]
 
-    structured = result.get("structured_response")
-    if structured is None:
-        raise ValueError(
-            "MigrationValidator did not return a structured_response. "
-            "Check that the agent model supports response_format."
-        )
-    if not isinstance(structured, ValidationReport):
-        structured = ValidationReport.model_validate(structured)
-
-    log_structured_output("migration_validator_agent", structured)
-    return {"validation_report": structured}
+    return updates

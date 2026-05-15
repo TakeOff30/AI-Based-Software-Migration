@@ -22,6 +22,8 @@ class MigrationSpec(BaseModel):
     test_command: str
     python_version: str
 
+    # Caps how many validation reports may be emitted before the pipeline stops retrying
+    # (see migration.max_retries in pipeline.toml).
     max_retries: int = 5
 
     # library-substitution fields (type='substitution')

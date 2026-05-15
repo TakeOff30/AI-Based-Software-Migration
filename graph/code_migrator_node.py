@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from typing import Any
 
@@ -18,8 +19,16 @@ from utils import (
     log_agent_invoke_start,
     log_structured_output,
 )
+from utils.migration_plan_iteration import migration_plan_iteration
 
 from .structured_output import coerce_structured_output
+
+
+logger = logging.getLogger(__name__)
+
+
+def _migrator_recursion_limit() -> int:
+    return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "48")))
 
 
 def _make_chat_model(temperature: float = 0.1) -> ChatOllama:
@@ -60,21 +69,18 @@ def _serialize_tool_message(message: ToolMessage) -> dict[str, Any]:
 
 
 def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
-    tool_outputs: list[dict[str, Any]] = []
     essential_tool_outputs: list[dict[str, Any]] = []
-    final_summary = ""
-    ai_texts: list[str] = []
     for message in messages:
         if isinstance(message, ToolMessage):
             serialized = _serialize_tool_message(message)
-            tool_outputs.append(serialized)
             name = serialized.get("name")
             content = serialized.get("content", {})
             if not isinstance(content, dict):
                 continue
 
-            # Keep only high-signal tool outputs needed by the formatter.
+            # Keep only diff evidence for formatter input.
             if name == "compute_diff":
+                unified_diff = content.get("unified_diff")
                 essential_tool_outputs.append(
                     {
                         "name": name,
@@ -82,51 +88,22 @@ def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
                             "status": content.get("status"),
                             "file_path": content.get("file_path"),
                             "has_changes": content.get("has_changes"),
-                            "diff": content.get("diff"),
+                            # compute_diff returns `unified_diff`; keep `diff` as
+                            # backward-compatible alias for formatter consumers.
+                            "unified_diff": unified_diff,
+                            "diff": unified_diff or content.get("diff"),
                             "lines_added": content.get("lines_added"),
                             "lines_removed": content.get("lines_removed"),
+                            "error": content.get("error"),
                         },
                     }
                 )
-            elif name == "read_file":
-                essential_tool_outputs.append(
-                    {
-                        "name": name,
-                        "content": {
-                            "status": content.get("status"),
-                            "file_path": content.get("file_path"),
-                            "returned_lines": content.get("returned_lines"),
-                        },
-                    }
-                )
-            elif name in {"fetch_changelog", "web_search"}:
-                essential_tool_outputs.append(
-                    {
-                        "name": name,
-                        "content": {
-                            "status": content.get("status"),
-                            "package": content.get("package"),
-                            "from_version": content.get("from_version"),
-                            "to_version": content.get("to_version"),
-                            "content_available": content.get("content_available"),
-                        },
-                    }
-                )
-        elif isinstance(message, AIMessage):
-            text = _coerce_message_text(message).strip()
-            if text:
-                ai_texts.append(text)
-
     # Bound payload size so formatter gets concise context.
-    essential_tool_outputs = essential_tool_outputs[-40:]
-    for text in reversed(ai_texts):
-        if "FINAL_PATCH_SUMMARY" in text:
-            final_summary = text
-            break
-    if not final_summary and ai_texts:
-        final_summary = ai_texts[-1]
+    essential_tool_outputs = essential_tool_outputs[-24:]
+    final_summary = (
+        f"Collected {len(essential_tool_outputs)} compute_diff tool outputs from CodeMigrator."
+    )
     return {
-        "tool_outputs": tool_outputs,
         "essential_tool_outputs": essential_tool_outputs,
         "final_summary": final_summary,
     }
@@ -176,12 +153,18 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
         f"{migration_plan_json}\n\n"
         "Previous ValidationReport (null on first run):\n"
         f"{validation_json}\n\n"
-        "Follow the CodeMigrator procedure end-to-end. After computing every "
-        "diff, return a final assistant message that starts with "
-        "'FINAL_PATCH_SUMMARY' and lists, for each file: "
-        "absolute file_path, complete new_content, unified_diff, occurrences "
-        "addressed, rationale, iteration number, and the cumulative "
-        "api_mappings. The downstream formatter node will produce the final "
+        "Follow the CodeMigrator procedure end-to-end. The downstream formatter "
+        "relies primarily on compute_diff tool outputs—you must invoke "
+        "compute_diff once per distinct patch/file change required by the "
+        "OccurrenceManifest (cover every occurrence that needs a code edit; do "
+        "not skip patches). Prefer complete coverage over summarizing missing "
+        "diffs, and avoid unnecessary narration. "
+        "Use fetch_changelog/web_search only when needed (for uncertainty or "
+        "missing migration details). Prefer local code context and model "
+        "knowledge when sufficient. If you do lookups, restrict them to "
+        "OccurrenceManifest package_name fields directly related to unresolved "
+        "occurrence APIs; avoid unrelated sbom/project-wide dependency sweeps. "
+        "The downstream formatter node will produce the final "
         "MigrationPlan."
     )
 
@@ -191,7 +174,8 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
     )
     try:
         result = _CODE_MIGRATOR_AGENT.invoke(
-            {"messages": [{"role": "user", "content": user_message}]}
+            {"messages": [{"role": "user", "content": user_message}]},
+            {"recursion_limit": _migrator_recursion_limit()},
         )
         log_agent_invoke_end("code_migrator_agent", started_at, result)
     except Exception as exc:
@@ -202,9 +186,17 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
     log_agent_actions("code_migrator_agent", messages)
 
     findings = _collect_findings(messages)
-    if not findings.get("final_summary"):
-        raise ValueError(
-            "CodeMigrator did not produce FINAL_PATCH_SUMMARY for formatter input."
+    vr = state.validation_report
+    if (
+        vr is not None
+        and vr.next_action == "retry"
+        and vr.failures
+        and not findings.get("essential_tool_outputs")
+        and not any(f.error_type == "InfrastructureError" for f in vr.failures)
+    ):
+        logger.warning(
+            "code_migrator_agent returned no compute_diff outputs while ValidationReport requested retry "
+            "(non-infrastructure failures present)."
         )
     return {"migrator_findings": findings}
 
@@ -218,6 +210,9 @@ def migration_plan_formatter_node(state: PipelineState) -> dict[str, Any]:
         system_prompt=migration_plan_formatter_system_prompt,
         findings=findings,
         formatter_name="migration_plan_formatter_agent",
+    )
+    plan = plan.model_copy(
+        update={"iteration": migration_plan_iteration(state.validation_report)}
     )
     log_structured_output("migration_plan_formatter_agent", plan)
     return {"migration_plan": plan}

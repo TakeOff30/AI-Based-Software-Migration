@@ -1,143 +1,166 @@
-import json
-import os
+from pathlib import Path
 from typing import Any
 
-from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
-from langchain_core.tools import StructuredTool
-from langchain_ollama import ChatOllama
-
+from models import ExecutionReport, PatchResult
 from models.pipeline_state import PipelineState
-from system_prompts import migration_executor_system_prompt
-from tools import diff_tools, reporting, write_tools
-from utils import (
-    log_agent_actions,
-    log_agent_invoke_end,
-    log_agent_invoke_error,
-    log_agent_invoke_start,
-)
+from tools import diff_tools, write_tools
 
 
-def _make_chat_model(temperature: float = 0.0) -> ChatOllama:
-    model = os.getenv("MODEL")
-    if not model:
-        raise ValueError("MODEL env var is required for LangGraph executor port")
-    return ChatOllama(
-        model=model,
-        temperature=temperature,
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-    )
+def _is_test_file(path: Path) -> bool:
+    return path.name.startswith("test_") or path.name.endswith("_test.py")
 
 
-def _coerce_message_text(message: BaseMessage) -> str:
-    content = message.content
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        chunks: list[str] = []
-        for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                chunks.append(part["text"])
-        return "\n".join(chunks)
-    return str(content)
+def _resolve_patch_path(file_path: str, target_root: Path, source_root: Path) -> Path:
+    """
+    Normalize patch paths coming from formatter/model output.
+    Supports benchmark-style paths like /workspace/repos/target/... (or without
+    the leading slash) by remapping them onto the current runtime workspace roots.
+    """
+    normalized = file_path.replace("\\", "/")
+    candidate = Path(file_path).expanduser()
 
+    if not candidate.is_absolute():
+        source_prefix_rel = "workspace/repos/source/"
+        target_prefix_rel = "workspace/repos/target/"
+        if normalized.startswith(target_prefix_rel):
+            suffix = normalized[len(target_prefix_rel):]
+            return (target_root.parent / suffix).resolve()
+        if normalized.startswith(source_prefix_rel):
+            suffix = normalized[len(source_prefix_rel):]
+            return (source_root.parent / suffix).resolve()
+        return (target_root / candidate).resolve()
 
-def _serialize_tool_message(message: ToolMessage) -> dict[str, Any]:
-    content = message.content
-    if isinstance(content, (dict, list)):
-        return {"name": message.name, "content": content}
-    if isinstance(content, str):
-        try:
-            return {"name": message.name, "content": json.loads(content)}
-        except json.JSONDecodeError:
-            return {"name": message.name, "content": content}
-    return {"name": message.name, "content": str(content)}
+    resolved_candidate = candidate.resolve()
+    try:
+        resolved_candidate.relative_to(target_root)
+        return resolved_candidate
+    except ValueError:
+        pass
 
+    try:
+        resolved_candidate.relative_to(source_root)
+        return resolved_candidate
+    except ValueError:
+        pass
 
-def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
-    tool_outputs: list[dict[str, Any]] = []
-    final_summary = ""
-    ai_texts: list[str] = []
-    for message in messages:
-        if isinstance(message, ToolMessage):
-            tool_outputs.append(_serialize_tool_message(message))
-        elif isinstance(message, AIMessage):
-            text = _coerce_message_text(message).strip()
-            if text:
-                ai_texts.append(text)
-    for text in reversed(ai_texts):
-        if "FINAL_EXECUTION_SUMMARY" in text:
-            final_summary = text
-            break
-    if not final_summary and ai_texts:
-        final_summary = ai_texts[-1]
-    return {
-        "tool_outputs": tool_outputs,
-        "final_summary": final_summary,
-    }
+    source_prefix = "/workspace/repos/source/"
+    target_prefix = "/workspace/repos/target/"
+    if normalized.startswith(target_prefix):
+        suffix = normalized[len(target_prefix):]
+        return (target_root.parent / suffix).resolve()
+    if normalized.startswith(source_prefix):
+        suffix = normalized[len(source_prefix):]
+        return (source_root.parent / suffix).resolve()
+    return resolved_candidate
 
-
-def _to_prompt_json(value: Any) -> str:
-    if value is None:
-        return "null"
-    if hasattr(value, "model_dump"):
-        value = value.model_dump(mode="json")
-    return json.dumps(value, indent=2, default=str)
-
-
-def _build_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(write_tools.ensure_directory),
-        StructuredTool.from_function(write_tools.write_file),
-        StructuredTool.from_function(write_tools.copy_file),
-        StructuredTool.from_function(diff_tools.apply_diff),
-        StructuredTool.from_function(reporting.append_report_section),
-    ]
-
-
-_EXECUTOR_AGENT = create_agent(
-    model=_make_chat_model(temperature=0.0),
-    tools=_build_tools(),
-    system_prompt=migration_executor_system_prompt,
-    name="migration_executor_agent",
-)
 
 def execute_migration_node(state: PipelineState) -> dict[str, Any]:
-    """Worker node: runs the executor ReAct loop and stores findings in state."""
-    migration_plan_json = _to_prompt_json(state.migration_plan)
-    migration_spec_json = _to_prompt_json(state.migration_spec)
+    """Deterministically apply every patch from `migration_plan`."""
+    plan = state.migration_plan
+    spec = state.migration_spec
+    if plan is None:
+        report = ExecutionReport(results=[], iteration=state.retry_count)
+        return {"execution_report": report}
 
-    user_message = (
-        "Migration Specification:\n"
-        f"{migration_spec_json}\n\n"
-        "MigrationPlan:\n"
-        f"{migration_plan_json}\n\n"
-        "Apply every patch in the plan to disk using the available write/diff "
-        "tools. After all patches are written, return a final assistant message "
-        "starting with 'FINAL_EXECUTION_SUMMARY' and summarising every "
-        "PatchResult (file_path, status, diff applied, error if any)."
-    )
+    source_repo_path = str(spec.source_repo_path)
+    source_root = spec.source_repo_path.resolve()
+    target_root = spec.target_repo_path.resolve()
 
-    started_at = log_agent_invoke_start(
-        "migration_executor_agent",
-        {"user_message_chars": len(user_message)},
-    )
-    try:
-        result = _EXECUTOR_AGENT.invoke(
-            {"messages": [{"role": "user", "content": user_message}]}
+    results: list[PatchResult] = []
+    for patch in plan.patches:
+        file_path = str(patch.file_path)
+        resolved_path = _resolve_patch_path(file_path, target_root, source_root)
+        effective_file_path = str(resolved_path)
+
+        try:
+            resolved_path.relative_to(source_root)
+            results.append(
+                PatchResult(
+                    file_path=effective_file_path,
+                    status="skipped",
+                    error="Skipped path inside source repository.",
+                )
+            )
+            continue
+        except ValueError:
+            pass
+
+        try:
+            resolved_path.relative_to(target_root)
+        except ValueError:
+            results.append(
+                PatchResult(
+                    file_path=effective_file_path,
+                    status="failed",
+                    error="Refused to write outside target repository.",
+                )
+            )
+            continue
+
+        if _is_test_file(resolved_path):
+            results.append(
+                PatchResult(
+                    file_path=effective_file_path,
+                    status="skipped",
+                    error="Skipped test file patch.",
+                )
+            )
+            continue
+
+        write_tools.ensure_directory(str(resolved_path.parent))
+
+        if patch.new_content:
+            tool_result = write_tools.write_file(
+                effective_file_path, patch.new_content, source_repo_path
+            )
+            if tool_result.get("status") == "success":
+                results.append(
+                    PatchResult(
+                        file_path=effective_file_path,
+                        status="applied",
+                        bytes_written=tool_result.get("bytes_written"),
+                    )
+                )
+            else:
+                results.append(
+                    PatchResult(
+                        file_path=effective_file_path,
+                        status="failed",
+                        error=tool_result.get("message", "Unknown write_file error."),
+                    )
+                )
+            continue
+
+        if patch.unified_diff:
+            tool_result = diff_tools.apply_diff(
+                effective_file_path, patch.unified_diff, source_repo_path
+            )
+            if tool_result.get("status") == "success":
+                bytes_written = resolved_path.stat().st_size if resolved_path.exists() else None
+                results.append(
+                    PatchResult(
+                        file_path=effective_file_path,
+                        status="applied",
+                        bytes_written=bytes_written,
+                    )
+                )
+            else:
+                results.append(
+                    PatchResult(
+                        file_path=effective_file_path,
+                        status="failed",
+                        error=tool_result.get("message", "Unknown apply_diff error."),
+                    )
+                )
+            continue
+
+        results.append(
+            PatchResult(
+                file_path=effective_file_path,
+                status="failed",
+                error="Patch has neither new_content nor unified_diff.",
+            )
         )
-        log_agent_invoke_end("migration_executor_agent", started_at, result)
-    except Exception as exc:
-        log_agent_invoke_error("migration_executor_agent", started_at, exc)
-        raise
 
-    messages: list[BaseMessage] = result.get("messages", [])
-    log_agent_actions("migration_executor_agent", messages)
-
-    findings = _collect_findings(messages)
-    if not findings.get("final_summary"):
-        raise ValueError(
-            "MigrationExecutor did not produce FINAL_EXECUTION_SUMMARY."
-        )
-    return {"executor_findings": findings}
+    report = ExecutionReport(results=results, iteration=plan.iteration)
+    return {"execution_report": report}

@@ -14,6 +14,8 @@ class ValidationReport(BaseModel):
     retry_reason: str | None = None
     abort_reason: str | None = None
     raw_output: str
+    #: Prioritized playbook for CodeMigrator: themes, files to open first, link to sbom/migration spec.
+    migrator_directives: str | None = None
 
     @model_validator(mode="after")
     def validate_consistency(self) -> "ValidationReport":

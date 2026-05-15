@@ -30,6 +30,8 @@ def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
             "migration_plan": None,
             "execution_report": None,
             "validation_report": None,
+            "baseline_test_report": None,
+            "validation_iteration": 0,
             "retry_count": 0,
         }
 
