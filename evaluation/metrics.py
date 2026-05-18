@@ -5,6 +5,8 @@ from collections import defaultdict
 from itertools import groupby
 from pathlib import Path
 
+from evaluation.results_jsonl import load_valid_result_dicts
+
 _RE_FILE_SEPARATOR = re.compile(r'(?=^--- )', re.MULTILINE)
 _RE_FILE_HEADER = re.compile(r"^--- ([^\t\n]+)$")
 _RE_HUNK_START = re.compile(r"(?=^@@ )", re.MULTILINE)
@@ -113,13 +115,7 @@ def _breakdown_modules(results: list[dict], value_key: str = "passed") -> dict[s
 
 
 def load_results(results_path: Path) -> list[dict]:
-    results = []
-    with results_path.open() as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                results.append(json.loads(line))
-    return results
+    return load_valid_result_dicts(results_path)
 
 
 def save_metrics(results_path: Path, metrics_path: Path) -> None:

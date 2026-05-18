@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from datetime import datetime
@@ -10,6 +11,7 @@ _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 
 from evaluation import task_loader, sbom_adapter
 from evaluation.metrics import save_metrics
+from evaluation.results_jsonl import load_completed_repo_names
 from models import MigrationSpec
 from main import run_pipeline
 
@@ -131,27 +133,32 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
     )
 
 
-def _load_completed(results_path: Path) -> set[str]:
-    if not results_path.exists():
-        return set()
-    completed = set()
-    with results_path.open() as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                completed.add(json.loads(line)["repo_name"])
-    return completed
+def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) -> None:
+    """Remove cloned repos after each task once the JSONL line is flushed."""
+    for path in (source_path, target_path):
+        if path is None:
+            continue
+        try:
+            if path.exists():
+                shutil.rmtree(path)
+        except OSError as exc:
+            print(f"  WARN: could not remove {path}: {exc}")
 
 
-def run_benchmark(limit: int | None = None) -> None:
+def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     model = os.getenv("MODEL", "unknown")
     model_tag = model.replace("/", "_")
-    run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    results_path = RESULTS_DIR / f"run_{run_id}_{model_tag}.jsonl"
+    if results_jsonl is None:
+        run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        results_path = RESULTS_DIR / f"run_{run_id}_{model_tag}.jsonl"
+    else:
+        results_path = results_jsonl.expanduser().resolve()
+        results_path.parent.mkdir(parents=True, exist_ok=True)
 
     tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
-    completed = _load_completed(results_path)
+    completed = load_completed_repo_names(results_path)
+    print(f"Results file: {results_path}")
     print(f"Loaded {len(tasks)} tasks — {len(completed)} already completed")
 
     with results_path.open("a") as results_file:
@@ -174,6 +181,8 @@ def run_benchmark(limit: int | None = None) -> None:
             }
 
             image_tag: str | None = None
+            source_path: Path | None = None
+            target_path: Path | None = None
             try:
                 source_path, target_path = task_loader.prepare_task_repo(task, WORKSPACE_DIR)
                 _commit_baseline(target_path)
@@ -186,7 +195,6 @@ def run_benchmark(limit: int | None = None) -> None:
                 )
                 result["migration_succeeded"] = pipeline_succeeded
                 if pipeline_succeeded:
-                    # Keep docker re-check output as diagnostic context.
                     passed, verification_output = _run_docker_verification(
                         image_tag, target_path, workdir
                     )
@@ -210,6 +218,8 @@ def run_benchmark(limit: int | None = None) -> None:
 
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
+            completed.add(repo_name)
+            _cleanup_task_worktrees(source_path, target_path)
             print(
                 "  -> "
                 f"migration_succeeded={result['migration_succeeded']} "
@@ -225,5 +235,14 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="Max number of tasks to run")
+    parser.add_argument(
+        "--results-jsonl",
+        type=Path,
+        default=None,
+        help=(
+            "Append to this JSONL and skip repo_name rows already present (resume). "
+            "Default: new evaluation/results/run_<timestamp>_<model>.jsonl"
+        ),
+    )
     args = parser.parse_args()
-    run_benchmark(limit=args.limit)
+    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl)
