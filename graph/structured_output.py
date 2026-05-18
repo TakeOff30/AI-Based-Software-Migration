@@ -18,6 +18,27 @@ from utils import (
     log_agent_invoke_start,
 )
 
+# Bound repair prompts when LangChain wraps huge completions in OutputParserException.
+_REPAIR_ERROR_MAX_CHARS = 7000
+
+
+def _validation_errors_json_from_chain(exc: BaseException) -> str | None:
+    """If *exc* or any ``__cause__`` is ValidationError, return its errors as JSON."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ValidationError):
+            return json.dumps(cur.errors(), indent=2, default=str)
+        cur = cur.__cause__
+    return None
+
+
+def _truncate(s: str, max_chars: int) -> str:
+    if len(s) <= max_chars:
+        return s
+    return s[:max_chars] + "\n[truncated…]"
+
 
 def _format_findings(findings: Any) -> str:
     if findings is None:
@@ -77,7 +98,16 @@ def coerce_structured_output(
             continue
         except Exception as exc:
             log_agent_invoke_error(formatter_name, started_at, exc)
-            last_error = str(exc)
+            resolved = _validation_errors_json_from_chain(exc)
+            if resolved is not None:
+                last_error = resolved
+            else:
+                last_error = _truncate(str(exc), _REPAIR_ERROR_MAX_CHARS)
+                if "invalid json" in str(exc).lower():
+                    last_error += (
+                        "\nReturn exactly one JSON object matching the schema; "
+                        "no markdown or prose."
+                    )
             continue
 
         if isinstance(result, schema):

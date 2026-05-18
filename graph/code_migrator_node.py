@@ -4,9 +4,10 @@ import os
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import StructuredTool
-from langchain_ollama import ChatOllama
+
+from utils.agent_utils import make_chat_ollama, migration_plan_iteration, serialize_tool_message
 
 from models import MigrationPlan
 from models.pipeline_state import PipelineState
@@ -19,7 +20,6 @@ from utils import (
     log_agent_invoke_start,
     log_structured_output,
 )
-from utils.migration_plan_iteration import migration_plan_iteration
 
 from .structured_output import coerce_structured_output
 
@@ -31,48 +31,11 @@ def _migrator_recursion_limit() -> int:
     return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "48")))
 
 
-def _make_chat_model(temperature: float = 0.1) -> ChatOllama:
-    model = os.getenv("MODEL")
-    if not model:
-        raise ValueError("MODEL env var is required for LangGraph migrator port")
-    return ChatOllama(
-        model=model,
-        temperature=temperature,
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-    )
-
-
-def _coerce_message_text(message: BaseMessage) -> str:
-    content = message.content
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        chunks: list[str] = []
-        for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                chunks.append(part["text"])
-        return "\n".join(chunks)
-    return str(content)
-
-
-def _serialize_tool_message(message: ToolMessage) -> dict[str, Any]:
-    content = message.content
-    if isinstance(content, (dict, list)):
-        return {"name": message.name, "content": content}
-    if isinstance(content, str):
-        try:
-            return {"name": message.name, "content": json.loads(content)}
-        except json.JSONDecodeError:
-            return {"name": message.name, "content": content}
-    return {"name": message.name, "content": str(content)}
-
-
 def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
     essential_tool_outputs: list[dict[str, Any]] = []
     for message in messages:
         if isinstance(message, ToolMessage):
-            serialized = _serialize_tool_message(message)
+            serialized = serialize_tool_message(message)
             name = serialized.get("name")
             content = serialized.get("content", {})
             if not isinstance(content, dict):
@@ -88,8 +51,6 @@ def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
                             "status": content.get("status"),
                             "file_path": content.get("file_path"),
                             "has_changes": content.get("has_changes"),
-                            # compute_diff returns `unified_diff`; keep `diff` as
-                            # backward-compatible alias for formatter consumers.
                             "unified_diff": unified_diff,
                             "diff": unified_diff or content.get("diff"),
                             "lines_added": content.get("lines_added"),
@@ -128,13 +89,13 @@ def _build_tools() -> list[StructuredTool]:
 
 
 _CODE_MIGRATOR_AGENT = create_agent(
-    model=_make_chat_model(temperature=0.1),
+    model=make_chat_ollama(temperature=0.1),
     tools=_build_tools(),
     system_prompt=code_migrator_system_prompt,
     name="code_migrator_agent",
 )
 
-_FORMATTER_MODEL = _make_chat_model(temperature=0.1)
+_FORMATTER_MODEL = make_chat_ollama(temperature=0.1)
 
 
 def migrate_code_node(state: PipelineState) -> dict[str, Any]:

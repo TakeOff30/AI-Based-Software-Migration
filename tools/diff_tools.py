@@ -2,7 +2,7 @@ import difflib
 import subprocess
 import tempfile
 from pathlib import Path
-from utils.tool_guard import tool_guard
+from utils.agent_utils import tool_guard
 
 
 @tool_guard

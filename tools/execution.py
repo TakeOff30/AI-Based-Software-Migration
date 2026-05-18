@@ -1,6 +1,6 @@
 import subprocess
 from pathlib import Path
-from utils.tool_guard import tool_guard
+from utils.agent_utils import tool_guard
 
 
 @tool_guard
@@ -11,33 +11,11 @@ def run_tests(
     *,
     truncate_tail_lines: int | None = 150,
 ) -> dict:
-    """
-    Run a test command and return the raw output for the agent to analyse.
+    """Run ``test_command`` in a subshell from ``working_directory``.
 
-    The agent is responsible for discovering the right command to run before
-    calling this tool (by inspecting pyproject.toml, setup.cfg, requirements.txt,
-    manage.py, etc.). This tool executes whatever command it receives exactly
-    as given — it does not inject any flags.
-
-    Args:
-        test_command: The exact test command to run.
-            Examples: 'pytest --tb=short -q', 'python manage.py test -v 2',
-                      'python -m pytest src/', 'tox'.
-        working_directory: Absolute path to run the command from.
-        timeout_seconds: Maximum seconds to wait before killing the process.
-            Default 120.
-        truncate_tail_lines: Keep only the last N lines of merged stdout+stderr
-            in ``raw_output``. ``None`` keeps the full output (use sparingly—large
-            logs). Tool callers omit this; LangGraph uses a larger bound explicitly.
-
-    Returns:
-        {
-          "status": "success",
-          "passed": true,
-          "raw_output": "<last 150 lines of stdout + stderr>",
-          "exit_code": 0,
-          "timed_out": false
-        }
+    Runs the command as given (no injected flags). Returns merged stdout/stderr,
+    truncated to the last ``truncate_tail_lines`` rows unless ``None``.
+    Interpretation of output (e.g. pytest failures) is left to the caller/graph.
     """
     cwd = Path(working_directory)
     if not cwd.exists():
@@ -84,27 +62,8 @@ def run_command(
     working_directory: str,
     timeout_seconds: int = 60,
 ) -> dict:
-    """
-    Run a shell command and return its output. Use this for commands other
-    than running tests — for example, checking the Python environment,
-    listing installed packages, or verifying that imports work.
+    """Run an arbitrary shell command; stdout/stderr are capped. Prefer ``run_tests`` for test suites."""
 
-    Do NOT use this to run the test suite — use run_tests instead, which
-    parses pytest output into structured failures.
-
-    Args:
-        command: Shell command to execute. Example: 'pip list --format=json'
-        working_directory: Absolute path to run the command from.
-        timeout_seconds: Maximum seconds to wait. Default 60.
-
-    Returns:
-        {
-          "status": "success",
-          "stdout": "...",
-          "stderr": "...",
-          "exit_code": 0
-        }
-    """
     cwd = Path(working_directory)
     if not cwd.exists():
         return {"status": "error", "message": f"Directory not found: {working_directory}"}

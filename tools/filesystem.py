@@ -1,10 +1,8 @@
 from pathlib import Path
-import json
-import os
 import ast
 import re
 import fnmatch
-from utils.tool_guard import tool_guard
+from utils.agent_utils import tool_guard
 
 
 def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
@@ -29,26 +27,7 @@ def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
 def list_files(
     directory: str,
 ) -> dict:
-    """
-    List the immediate contents of a directory: files and subdirectory names.
-    Subdirectory names are returned with a trailing slash so the caller can
-    distinguish them from files.
-
-    Use this to understand the structure of a repository before reading
-    individual files, or to descend into subdirectories one level at a time.
-
-    Args:
-        directory: Absolute path to the directory to list.
-
-    Returns:
-        {
-          "status": "success",
-          "files": ["client.py", "models.py", ...],
-          "directories": ["src/", "tests/", ...],
-          "total": 42,
-          "directory": "/repo/target"
-        }
-    """
+    """List one directory level; subdirectory names end with ``/``."""
 
     root = Path(directory)
     if not root.exists():
@@ -74,27 +53,8 @@ def read_file(
     start_line: int | None = None,
     end_line: int | None = None,
 ) -> dict:
-    """
-    Read the content of a source or target file, optionally returning only
-    a specific line range. Use start_line and end_line to retrieve context
-    around a known occurrence without loading the entire file.
+    """Read a file; ``start_line`` / ``end_line`` are 1-based inclusive ranges."""
 
-    Line numbers are 1-indexed and both ends are inclusive.
-
-    Args:
-        file_path: Absolute path to the file.
-        start_line: First line to return (1-indexed). If None, starts from line 1.
-        end_line: Last line to return (inclusive). If None, reads to end of file.
-
-    Returns:
-        {
-          "status": "success",
-          "content": "import pandas as pd\n...",
-          "total_lines": 127,
-          "returned_lines": "1-127",
-          "file_path": "/repo/target/src/client.py"
-        }
-    """
     path = Path(file_path)
     if not path.exists():
         return {
@@ -130,41 +90,8 @@ def grep_pattern(
     context_lines: int = 3,
     max_results: int = 200,
 ) -> dict:
-    """
-    Search for a regex pattern across all files in a directory and return
-    each matching line with surrounding context.
+    """Regex search under ``directory``; each match uses 1-based ``line_number``."""
 
-    Use this to find all usages of a deprecated API call across the codebase.
-    For example, to find all uses of 'DataFrame.append', search for
-    '[.]append[(]' in .py files.
-
-    Args:
-        pattern: Python regex pattern to search for.
-        directory: Absolute path to the directory to search.
-        file_extensions: Only search files with these extensions. Default ['.py'].
-        context_lines: Number of lines of context to return above and below
-            each match. Default 3.
-        max_results: Maximum total matches to return. Prevents overwhelming
-            the context window on large codebases. Default 200.
-
-    Returns:
-        {
-          "status": "success",
-          "matches": [
-            {
-              "file_path": "src/client.py",
-              "line_number": 42,
-              "line_content": "    result = df.append(new_row, ignore_index=True)",
-              "context_before": ["    # append the row", "    new_row = {...}"],
-              "context_after": ["    return result"]
-            },
-            ...
-          ],
-          "total_matches": 7,
-          "truncated": false
-        }
-    """
-    
     root = Path(directory)
     if not root.exists():
         return {"status": "error", "message": f"Directory not found: {directory}"}
@@ -200,7 +127,7 @@ def grep_pattern(
                 context_after = lines[line_number + 1:min(line_number + 1 + context_lines, len(lines))]
                 match = {
                     "file_path": relative_path,
-                    "line_number": line_number,
+                    "line_number": line_number + 1,
                     "line_content": line,
                     "context_before": context_before,
                     "context_after": context_after
@@ -215,27 +142,8 @@ def grep_pattern(
                 
 @tool_guard
 def get_imports(file_path: str) -> dict:
-    """
-    Extract all import statements from a Python file, returning both the
-    raw import lines and a structured list of imported package names.
+    """List import statements and top-level package names for a Python file."""
 
-    Use this to quickly determine whether a file uses a package from the
-    SBOM diff before doing a full grep, avoiding unnecessary file reads.
-
-    Args:
-        file_path: Absolute path to a Python source file.
-
-    Returns:
-        {
-          "status": "success",
-          "imports": [
-            {"statement": "import pandas as pd", "packages": ["pandas"]},
-            {"statement": "from requests import Session", "packages": ["requests"]},
-          ],
-          "packages": ["pandas", "requests"],
-          "file_path": "/repo/target/src/client.py"
-        }
-    """
     path = Path(file_path)
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
@@ -284,37 +192,8 @@ def parse_ast_calls(
     file_path: str,
     target_attribute: str,
 ) -> dict:
-    """
-    Use Python's AST to find all call sites of a specific method or
-    attribute access in a file. More precise than grep because it
-    understands Python syntax and avoids false positives in comments
-    and string literals.
+    """Find call sites named ``target_attribute`` (attribute or bare name calls)."""
 
-    Use this when grep produces too many false positives, for example
-    when the pattern also appears in docstrings or test fixtures.
-
-    Args:
-        file_path: Absolute path to a Python source file.
-        target_attribute: The attribute or method name to search for.
-            Example: 'append' finds all .append() calls.
-            Example: 'DataFrame' finds all uses of the DataFrame name.
-
-    Returns:
-        {
-          "status": "success",
-          "call_sites": [
-            {
-              "line": 42,
-              "col": 15,
-              "expression": "df.append(new_row, ignore_index=True)",
-              "caller_type": "attribute_call"
-            },
-            ...
-          ],
-          "total": 3,
-          "file_path": "/repo/target/src/client.py"
-        }
-    """
     path = Path(file_path)
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}

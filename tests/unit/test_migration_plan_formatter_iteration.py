@@ -5,20 +5,11 @@ from pathlib import Path
 import pytest
 
 from graph import code_migrator_node as cmn
-from models import FilePatch, MigrationPlan, MigrationSpec, SBOMDiff, ValidationReport
-from models.migration_validator.test_failure import TestFailure as FailureRecord
+from models import FilePatch, MigrationPlan
+from models.migration_validator.test_failure import TestFailure as FailureRow
 from models.pipeline_state import PipelineState
 
-
-def _spec() -> MigrationSpec:
-    return MigrationSpec(
-        migration_type="version",
-        sbom_diff=SBOMDiff(),
-        source_repo_path=Path("/tmp/s"),
-        target_repo_path=Path("/tmp/t"),
-        test_command="pytest",
-        python_version="3.12",
-    )
+from tests.conftest import minimal_migration_spec, retry_validation_report
 
 
 def _dummy_plan(iteration: int = 99) -> MigrationPlan:
@@ -48,10 +39,9 @@ def test_formatter_overwrites_iteration(
 
     vr = None
     if vr_iter is not None:
-        vr = ValidationReport(
-            all_passed=False,
+        vr = retry_validation_report(
             failures=[
-                FailureRecord(
+                FailureRow(
                     error_type="E",
                     error_message="m",
                     traceback="",
@@ -59,17 +49,15 @@ def test_formatter_overwrites_iteration(
                     files_to_inspect=[],
                 )
             ],
-            total_tests=1,
-            passed_tests=0,
-            failed_tests=1,
-            next_action="retry",
             iteration=vr_iter,
-            retry_reason="r",
             raw_output="raw",
         )
 
     state = PipelineState(
-        migration_spec=_spec(),
+        migration_spec=minimal_migration_spec(
+            source_repo_path=Path("/tmp/s"),
+            target_repo_path=Path("/tmp/t"),
+        ),
         migrator_findings={},
         validation_report=vr,
     )

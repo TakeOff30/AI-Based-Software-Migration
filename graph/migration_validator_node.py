@@ -1,14 +1,12 @@
-import os
 import re
 from typing import Any
-
-from langchain_ollama import ChatOllama
 
 from models import ValidationReport
 from models.pipeline_state import PipelineState
 from system_prompts import migration_validator_system_prompt
 from tools import execution
 from utils import log_structured_output
+from utils.agent_utils import make_chat_ollama
 
 from .structured_output import coerce_structured_output
 
@@ -41,18 +39,6 @@ def _enforce_max_validation_iterations(
     )
 
 
-def _make_chat_model(temperature: float = 0.0) -> ChatOllama:
-    model = os.getenv("MODEL")
-    if not model:
-        raise ValueError("MODEL env var is required for LangGraph validator port")
-    return ChatOllama(
-        model=model,
-        temperature=temperature,
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-    )
-
-
 def _dump(state_value: Any) -> Any:
     if state_value is None:
         return None
@@ -61,7 +47,7 @@ def _dump(state_value: Any) -> Any:
     return state_value
 
 
-_VALIDATOR_MODEL = _make_chat_model(temperature=0.0)
+_VALIDATOR_MODEL = make_chat_ollama(temperature=0.0)
 
 
 def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) -> str:

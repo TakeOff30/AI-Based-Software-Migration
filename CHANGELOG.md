@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **Retriever findings tuning:** truncation and fallback limits live in configurable `[retriever_findings]` (`pipeline.toml`, loaded by `utils/retrieval_findings.py`). `graph/code_retriever_node.py` delegates to `collect_retriever_findings`; **`utils/agent_utils.py`** (`parse_tool_content`, `tool_content_as_dict`) parses LangChain’s Python-`repr` tool payloads after JSON decode fails.
+
+- **Graph / tools cleanup:** shared pipeline/agent helpers consolidated in **`utils/agent_utils.py`** (`tool_guard`, `make_chat_ollama`, message/tool parsing, `extract_last_valid_json`); shorter docstrings on `tools/filesystem.py` and `tools/execution.py` (corrected `run_tests` description); `grep_pattern` reports 1-based `line_number`; shared test factories in `tests/conftest.py`.
 - **`FilePatch` no longer includes `new_content`.** Patches are applied only via `unified_diff` in `execute_migration_node`, which removes the failure mode where a placeholder string (e.g. literal `"null"`) overwrote entire files. Migration plan and migration executor prompts were updated; unit tests construct patches with `compute_diff` only.
 
 ### Removed

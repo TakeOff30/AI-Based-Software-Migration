@@ -1,7 +1,7 @@
 import httpx
 from bs4 import BeautifulSoup
 from ddgs import DDGS
-from utils.tool_guard import tool_guard
+from utils.agent_utils import tool_guard
 
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
