@@ -8,3 +8,5 @@ def _load(name: str) -> str:
 
 
 keyword_extractor_system_prompt = _load("keyword_extractor")
+library_search_system_prompt = _load("library_search")
+orchestrator_system_prompt = _load("orchestrator")
