@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **`candidate_retrieval/`** — MVP pipeline to discover alternative Python libraries: CodeQL usage extraction, LLM keyword/query generation (`coerce_structured_output`), deterministic Libraries.io search, Deep Agents orchestrator with `library_search` subagent (`web_search` tool), and CLI (`python -m candidate_retrieval.main`). On orchestrator failure or empty output, falls back to Libraries.io-only candidates. See `candidate_retrieval/README.md`.
+
 ### Changed
 
 - **Retriever findings tuning:** truncation and fallback limits live in configurable `[retriever_findings]` (`pipeline.toml`, loaded by `utils/retrieval_findings.py`). `graph/code_retriever_node.py` delegates to `collect_retriever_findings`; **`utils/agent_utils.py`** (`parse_tool_content`, `tool_content_as_dict`) parses LangChain’s Python-`repr` tool payloads after JSON decode fails.

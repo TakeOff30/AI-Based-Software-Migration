@@ -14,6 +14,7 @@ Evaluation is performed against the [TimeMachine-bench](https://arxiv.org/abs/25
 - **`system_prompts/`** — Prompt text loaded at runtime.
 - **`utils/`** — Config loading, logging, venv setup for the target repo.
 - **`evaluation/`** — TimeMachine runner, metrics, task data.
+- **`candidate_retrieval/`** — Standalone pipeline to find substitute libraries (CodeQL → keywords → Libraries.io + Deep Agents web search). See `candidate_retrieval/README.md`.
 - **`main.py`** — Builds `MigrationSpec` from `pipeline.toml`, runs the graph, prints the final `ValidationReport`.
 
 ---

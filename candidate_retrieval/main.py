@@ -3,6 +3,10 @@ import json
 import logging
 import sys
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from candidate_retrieval.codeql_analysis import run_codeql_analysis
 from candidate_retrieval.graph.keyword_extractor import extract_keywords
 from candidate_retrieval.run import libraries_io_to_candidates, run_web_search_orchestrator
@@ -100,6 +104,11 @@ def main() -> int:
         "candidates": candidates.model_dump(),
         "top_k": args.top_k,
     }
+    logger.info(
+        "Pipeline complete: %d candidates for library=%s",
+        len(candidates.candidates),
+        args.library_name,
+    )
     print(json.dumps(output, indent=2))
     return 0
 
