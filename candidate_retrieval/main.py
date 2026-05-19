@@ -4,6 +4,7 @@ import logging
 import sys
 
 from candidate_retrieval.codeql_analysis import run_codeql_analysis
+from candidate_retrieval.graph.keyword_extractor import extract_keywords
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,9 +67,22 @@ def _load_codeql_rows(args: argparse.Namespace) -> list[dict[str, str]]:
 def main() -> int:
     args = _parse_args()
     codeql_rows = _load_codeql_rows(args)
-
     logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
-    print(json.dumps({"codeql_rows": codeql_rows, "top_k": args.top_k}, indent=2))
+
+    semantic, search_queries = extract_keywords(
+        codeql_rows,
+        args.library_name,
+        k_queries=6,
+    )
+
+    output = {
+        "source_library": args.library_name,
+        "codeql_rows": codeql_rows,
+        "keywords": semantic.model_dump(),
+        "search_queries": search_queries.model_dump(),
+        "top_k": args.top_k,
+    }
+    print(json.dumps(output, indent=2))
     return 0
 
 
