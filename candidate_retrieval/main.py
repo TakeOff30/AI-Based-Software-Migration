@@ -1,0 +1,76 @@
+import argparse
+import json
+import logging
+import sys
+
+from candidate_retrieval.codeql_analysis import run_codeql_analysis
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+MOCK_CODEQL_ROWS = [
+    {
+        "memberName": "read_csv",
+        "col2": "The codebase calls the 'read_csv' method from pandas.",
+    },
+    {
+        "memberName": "DataFrame",
+        "col2": "The codebase calls the 'DataFrame' method from pandas.",
+    },
+]
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Analogical library retriever.")
+    parser.add_argument("target_repo", help="Target repository path.")
+    parser.add_argument("library_name", help="Library to find alternatives for.")
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=10,
+        help="Maximum number of candidate libraries to return.",
+    )
+    parser.add_argument(
+        "--skip-codeql",
+        action="store_true",
+        help="Skip CodeQL; use empty usage rows (combine with --mock-queries).",
+    )
+    parser.add_argument(
+        "--mock-queries",
+        action="store_true",
+        help="Use mock CodeQL usage rows for development without CodeQL CLI.",
+    )
+    return parser.parse_args()
+
+
+def _load_codeql_rows(args: argparse.Namespace) -> list[dict[str, str]]:
+    if args.mock_queries:
+        logger.info("Using mock CodeQL rows")
+        return list(MOCK_CODEQL_ROWS)
+
+    if args.skip_codeql:
+        logger.info("Skipping CodeQL analysis")
+        return []
+
+    logger.info(
+        "Starting CodeQL analysis repo=%s library=%s",
+        args.target_repo,
+        args.library_name,
+    )
+    return run_codeql_analysis(args.target_repo, args.library_name)
+
+
+def main() -> int:
+    args = _parse_args()
+    codeql_rows = _load_codeql_rows(args)
+
+    logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
+    print(json.dumps({"codeql_rows": codeql_rows, "top_k": args.top_k}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
