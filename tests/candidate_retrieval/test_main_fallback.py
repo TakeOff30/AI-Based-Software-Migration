@@ -19,7 +19,8 @@ def test_libraries_io_fallback_integration_pattern():
 
 
 def test_parse_args_top_k_default():
-    with patch("sys.argv", ["main", "/repo", "pandas"]):
+    with patch("sys.argv", ["main", "/repo", "pandas", "1.5.3"]):
         args = _parse_args()
     assert args.top_k == 10
     assert args.library_name == "pandas"
+    assert args.library_version == "1.5.3"

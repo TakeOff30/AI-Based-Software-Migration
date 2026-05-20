@@ -45,7 +45,7 @@ def test_run_web_search_orchestrator_returns_none_on_empty(mock_build):
     hits = [LibrariesIoHit(name="polars", platform="pypi", rank=1)]
     queries = SearchQueries(queries=["pandas alternative"])
 
-    result = run_web_search_orchestrator("pandas", queries, hits, top_k=5)
+    result = run_web_search_orchestrator("pandas", "1.5.3", queries, hits, top_k=5)
 
     assert result is None
 
@@ -57,6 +57,6 @@ def test_run_web_search_orchestrator_returns_none_on_error(mock_build):
     hits = [LibrariesIoHit(name="modin", platform="pypi", rank=1)]
     queries = SearchQueries(queries=["alt"])
 
-    result = run_web_search_orchestrator("pandas", queries, hits, top_k=5)
+    result = run_web_search_orchestrator("pandas", "1.5.3", queries, hits, top_k=5)
 
     assert result is None

@@ -33,7 +33,11 @@ MOCK_CODEQL_ROWS = [
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analogical library retriever.")
     parser.add_argument("target_repo", help="Target repository path.")
-    parser.add_argument("library_name", help="Library to find alternatives for.")
+    parser.add_argument("library_name", help="Dependency name (e.g. pandas).")
+    parser.add_argument(
+        "library_version",
+        help="Version currently in use (e.g. 1.5.3).",
+    )
     parser.add_argument(
         "--top-k",
         type=int,
@@ -78,6 +82,7 @@ def main() -> int:
     semantic, search_queries = extract_keywords(
         codeql_rows,
         args.library_name,
+        args.library_version,
         k_queries=6,
     )
 
@@ -85,6 +90,7 @@ def main() -> int:
 
     orchestrator_result = run_web_search_orchestrator(
         args.library_name,
+        args.library_version,
         search_queries,
         libraries_io_hits,
         top_k=args.top_k,
@@ -97,6 +103,7 @@ def main() -> int:
 
     output = {
         "source_library": args.library_name,
+        "source_version": args.library_version,
         "codeql_rows": codeql_rows,
         "keywords": semantic.model_dump(),
         "search_queries": search_queries.model_dump(),

@@ -89,6 +89,7 @@ def query_codeql_database(
                 str(temp_query_path),
                 f"--database={db_path}",
                 f"--output={bqrs_path}",
+                "--additional-packs=codeql/python-all",
             ],
             check=True,
             capture_output=True,

@@ -12,7 +12,10 @@ class QueryWebFindings(BaseModel):
 
 
 class LibraryCandidate(BaseModel):
+    """Substitute dependency. Same package, newer/safer line: same name, different version."""
+
     name: str
+    version: str | None = None
     sources: list[CandidateSource] = Field(default_factory=list)
     score: float | None = None
     rationale: str = ""

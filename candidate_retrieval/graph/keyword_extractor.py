@@ -29,13 +29,19 @@ def build_search_queries(
 def extract_keywords(
     codeql_rows: list[dict[str, str]],
     source_library: str,
+    source_version: str,
     *,
     k_queries: int = 6,
 ) -> tuple[SemanticKeywords, SearchQueries]:
-    logger.info("Extracting semantic keywords for library=%s", source_library)
+    logger.info(
+        "Extracting semantic keywords for library=%s version=%s",
+        source_library,
+        source_version,
+    )
 
     findings = {
         "source_library": source_library,
+        "source_version": source_version,
         "codeql_usage": codeql_rows,
     }
     semantic = coerce_structured_output(

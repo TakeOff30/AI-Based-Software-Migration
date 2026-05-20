@@ -53,6 +53,7 @@ def _parse_structured_response(result: dict) -> LibraryCandidateList | None:
 
 def run_web_search_orchestrator(
     source_library: str,
+    source_version: str,
     search_queries: SearchQueries,
     libraries_io_hits: list[LibrariesIoHit],
     *,
@@ -68,6 +69,7 @@ def run_web_search_orchestrator(
     payload = json.dumps(
         {
             "source_library": source_library,
+            "source_version": source_version,
             "search_queries": search_queries.queries,
             "libraries_io_hits": [h.model_dump() for h in libraries_io_hits],
             "top_k": top_k,
