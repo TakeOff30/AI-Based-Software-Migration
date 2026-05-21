@@ -9,3 +9,5 @@ class CodeOccurrence(BaseModel):
     api_call: str
     context_before: str | None = None
     context_after: str | None = None
+    #: Short stable reference for fixer/reviewer briefs; glue may assign ``{file_path}:{line_start}``.
+    id: str | None = None

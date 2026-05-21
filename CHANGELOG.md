@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Blackboard data model (refactor step 1):** `Blackboard`, `MigrationOutcome`, `ApiMigrationNote`, `ResearchDigest`, `ProposedPatch` / `ProposedPatchBatch`, `PatchReview`, `TestRunSnapshot`; extended `OccurrenceManifest` (`coverage`, `uncovered_packages`) and `CodeOccurrence.id`; merge helpers in `graph/blackboard_ops.py`. Legacy `PipelineState` unchanged for the current graph.
+
 ### Changed
 
 - **Retriever findings tuning:** truncation and fallback limits live in configurable `[retriever_findings]` (`pipeline.toml`, loaded by `utils/retrieval_findings.py`). `graph/code_retriever_node.py` delegates to `collect_retriever_findings`; **`utils/agent_utils.py`** (`parse_tool_content`, `tool_content_as_dict`) parses LangChain’s Python-`repr` tool payloads after JSON decode fails.

@@ -1,0 +1,27 @@
+from pydantic import BaseModel, Field
+
+from models.code_retriever import OccurrenceManifest
+from models.input_layer import MigrationSpec
+from models.migration_executor import ExecutionReport
+from models.patching import PatchReview, ProposedPatchBatch
+from models.research import ApiMigrationNote
+from models.testing import TestRunSnapshot
+
+
+class Blackboard(BaseModel):
+    spec: MigrationSpec
+    baseline: TestRunSnapshot | None = None
+
+    manifest: OccurrenceManifest | None = None
+    knowledge: list[ApiMigrationNote] = Field(default_factory=list)
+
+    proposed: ProposedPatchBatch | None = None
+    last_review: PatchReview | None = None
+    last_apply: ExecutionReport | None = None
+    last_test: TestRunSnapshot | None = None
+
+    fixer_directives: str | None = None
+    wave: int = 0
+    reviewer_rounds: int = 0
+    fixer_iterations: int = 0
+    llm_calls: int = 0

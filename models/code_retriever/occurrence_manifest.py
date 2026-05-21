@@ -1,10 +1,24 @@
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
 from .code_occurence import CodeOccurrence
+
 
 class OccurrenceManifest(BaseModel):
     occurrences: list[CodeOccurrence]
     search_summary: str
     empty: bool
+    coverage: Literal["complete", "partial"] = "partial"
+    uncovered_packages: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_coverage_consistency(self) -> "OccurrenceManifest":
+        if self.coverage == "complete" and self.uncovered_packages:
+            raise ValueError(
+                "uncovered_packages must be empty when coverage is 'complete'"
+            )
+        return self
 
     @property
     def files_affected(self) -> list[str]:
