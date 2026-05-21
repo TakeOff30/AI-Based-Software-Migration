@@ -14,6 +14,7 @@ import os
 import re
 from typing import Any
 
+from langchain_core.callbacks import Callbacks
 from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_ollama import ChatOllama
 
@@ -62,16 +63,26 @@ def tool_guard(func):
     return wrapper
 
 
-def make_chat_ollama(*, temperature: float) -> ChatOllama:
+def make_chat_ollama(
+    *,
+    temperature: float,
+    budget_tracker: "BudgetTracker | None" = None,
+) -> ChatOllama:
     """Build a ChatOllama client from MODEL / OLLAMA_BASE_URL / OLLAMA_NUM_CTX."""
+    from utils.budget_tracker import LlmCallBudgetHandler
+
     model = os.getenv("MODEL")
     if not model:
         raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
+    callbacks: Callbacks | None = None
+    if budget_tracker is not None:
+        callbacks = [LlmCallBudgetHandler(budget_tracker)]
     return ChatOllama(
         model=model,
         temperature=temperature,
         base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
+        callbacks=callbacks,
     )
 
 

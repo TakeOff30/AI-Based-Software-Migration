@@ -21,6 +21,11 @@ max_retries = 5
 # {python} is replaced at runtime with the absolute path to the venv interpreter.
 test_command = "{python} -m unittest tests.test_mortality"
 
+[budget]
+# Hard caps for the Deep Agents orchestrator pipeline (logged on outcome; eval metrics unchanged).
+max_llm_calls = 100
+max_fixer_iterations = 5
+
 [venv]
 # Packages that cannot be built from source and must be swapped for
 # binary-compatible wheels (e.g. psycopg2 -> psycopg2-binary).
