@@ -4,15 +4,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import agentops
-from models import MigrationSpec, ValidationReport
+from models import Blackboard, MigrationOutcome, MigrationSpec
 
-from graph import pipeline_workflow
+from graph import orchestrator_workflow
 from utils import build_migration_spec, configure_log_file, close_log_file, log_graph_node_update, log_write
 
 APP_NAME = os.getenv("APP_NAME", "migration-pipeline")
 
 
-def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
+def run_pipeline(spec: MigrationSpec) -> MigrationOutcome | None:
     log_path = configure_log_file()
     log_write(f"Log file: {log_path}")
 
@@ -24,20 +24,13 @@ def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
                 agentops.init(agentops_key, default_tags=[APP_NAME])
             except Exception as exc:
                 log_write(f"AgentOps init failed; continuing without AgentOps: {exc}")
-        initial_state = {
-            "migration_spec": spec.model_dump(mode="json"),
-            "occurrence_manifest": None,
-            "migration_plan": None,
-            "execution_report": None,
-            "validation_report": None,
-            "baseline_test_report": None,
-            "validation_iteration": 0,
-            "retry_count": 0,
-        }
 
-        log_write("Starting migration pipeline...\n")
+        board = Blackboard(spec=spec)
+        initial_state = {"blackboard": board.model_dump(mode="json")}
+
+        log_write("Starting migration orchestrator pipeline...\n")
         final_state = None
-        for update in pipeline_workflow.stream(initial_state, stream_mode="updates"):
+        for update in orchestrator_workflow.stream(initial_state, stream_mode="updates"):
             if not isinstance(update, dict):
                 continue
             for node_name, node_update in update.items():
@@ -47,20 +40,22 @@ def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
                     final_state = (final_state or {}) | node_update
 
         if final_state is None:
-            # Fallback to direct invoke if the stream emitted no updates.
-            final_state = pipeline_workflow.invoke(initial_state)
+            final_state = orchestrator_workflow.invoke(initial_state)
 
-        raw = final_state.get("validation_report") if isinstance(final_state, dict) else None
+        raw = final_state.get("outcome") if isinstance(final_state, dict) else None
         if not raw:
-            log_write("Pipeline finished without validation_report.")
+            log_write("Pipeline finished without outcome.")
             return None
-        if isinstance(raw, ValidationReport):
-            return raw
-        if isinstance(raw, dict):
-            return ValidationReport.model_validate(raw)
-        if isinstance(raw, str):
-            return ValidationReport.model_validate_json(raw)
-        return ValidationReport.model_validate(raw)
+        if isinstance(raw, MigrationOutcome):
+            outcome = raw
+        elif isinstance(raw, dict):
+            outcome = MigrationOutcome.model_validate(raw)
+        else:
+            outcome = MigrationOutcome.model_validate(raw)
+
+        log_write("\n=== PIPELINE OUTCOME ===")
+        log_write(outcome.model_dump_json(indent=2))
+        return outcome
 
     finally:
         close_log_file()
@@ -68,10 +63,10 @@ def run_pipeline(spec: MigrationSpec) -> ValidationReport | None:
 
 def main() -> None:
     spec = build_migration_spec()
-    report = run_pipeline(spec)
-    if report:
+    outcome = run_pipeline(spec)
+    if outcome:
         log_write("\n=== PIPELINE COMPLETE ===")
-        log_write(report.model_dump_json(indent=2))
+        log_write(outcome.model_dump_json(indent=2))
 
 
 if __name__ == "__main__":

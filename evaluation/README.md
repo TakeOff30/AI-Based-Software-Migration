@@ -52,6 +52,8 @@ docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine
 
 Metrics are computed automatically at the end of each run and saved alongside the results in `evaluation/results/` as `<run_file>.metrics.json`.
 
+Each JSONL row includes optional pipeline budget fields (`pipeline_llm_calls`, `pipeline_fixer_iterations`, `pipeline_budget_exceeded`, etc.) for later analysis; `evaluation/metrics.py` does not use them for pass@1 / prec@1.
+
 ### Without Docker (local dev)
 
 ```bash

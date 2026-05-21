@@ -12,7 +12,7 @@ _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 from evaluation import task_loader, sbom_adapter
 from evaluation.metrics import save_metrics
 from evaluation.results_jsonl import load_completed_repo_names
-from models import MigrationSpec
+from models import MigrationOutcome, MigrationSpec
 from main import run_pipeline
 
 TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
@@ -133,6 +133,27 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
     )
 
 
+def _apply_outcome_to_result(result: dict, outcome: MigrationOutcome | None) -> None:
+    """Map ``MigrationOutcome`` onto the JSONL row (metrics keys unchanged)."""
+    pipeline_succeeded = outcome is not None and outcome.status == "success"
+    result["migration_succeeded"] = pipeline_succeeded
+    result["passed"] = pipeline_succeeded
+    if outcome is None:
+        result["pipeline_status"] = None
+        return
+    result["pipeline_status"] = outcome.status
+    result["abort_reason"] = outcome.abort_reason
+    result["pipeline_llm_calls"] = outcome.llm_calls
+    result["pipeline_fixer_iterations"] = outcome.fixer_iterations
+    result["pipeline_reviewer_rounds"] = outcome.reviewer_rounds
+    result["pipeline_wave"] = outcome.wave
+    result["pipeline_budget_exceeded"] = outcome.budget_exceeded
+    result["pipeline_llm_calls_limit"] = outcome.llm_calls_limit
+    result["pipeline_fixer_iterations_limit"] = outcome.fixer_iterations_limit
+    if outcome.test_summary:
+        result["pipeline_test_summary"] = outcome.test_summary
+
+
 def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) -> None:
     """Remove cloned repos after each task once the JSONL line is flushed."""
     for path in (source_path, target_path):
@@ -188,13 +209,9 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 _commit_baseline(target_path)
                 image_tag, workdir = _build_docker_image(task, target_path)
                 spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
-                validation_report = run_pipeline(spec)
-                pipeline_succeeded = (
-                    validation_report is not None
-                    and validation_report.next_action == "success"
-                )
-                result["migration_succeeded"] = pipeline_succeeded
-                if pipeline_succeeded:
+                outcome = run_pipeline(spec)
+                _apply_outcome_to_result(result, outcome)
+                if result["migration_succeeded"]:
                     passed, verification_output = _run_docker_verification(
                         image_tag, target_path, workdir
                     )
@@ -202,9 +219,6 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                     result["docker_verification_output"] = verification_output
                 else:
                     result["docker_recheck_passed"] = None
-                    if validation_report:
-                        result["pipeline_status"] = validation_report.next_action
-                        result["abort_reason"] = validation_report.abort_reason
                 result["infra_ok"] = True
                 result["agent_diff"] = _capture_agent_diff(target_path)
                 result["gold_patch"] = task.get("gold_patch", "")

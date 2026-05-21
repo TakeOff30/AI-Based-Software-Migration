@@ -11,6 +11,7 @@
 - **Web search + patch reviewer subagents (refactor step 5):** `graph/subagents/web_search.py`, `patch_reviewer.py`; `merge_patch_review` sets `fixer_directives` on `revise`.
 - **Fixer compiled subgraph (refactor step 6):** `graph/subgraphs/fixer_graph.py` (`parse_task` → `propose_patches` → `format_batch`); `graph/subagents/fixer.py` `CompiledSubAgent` + `apply_fixer_result`; fixer migrator tools limited to `read_file` / `compute_diff`.
 - **Deep orchestrator (refactor step 7):** `graph/deep_orchestrator.py`, `orchestrator_graph.py` (`baseline_tests` → `deep_orchestrator`); `task` sync via `blackboard_sync.py`; deterministic `apply_approved_patches` / `run_tests_after_apply` tools; GP subagent disabled via harness profile.
+- **Eval outcome adapter (refactor step 8):** `main.run_pipeline` returns `MigrationOutcome` via `orchestrator_workflow`; `timemachine_runner` uses `outcome.status == "success"` and appends budget fields to JSONL; `evaluation/metrics.py` unchanged.
 
 ### Changed
 
