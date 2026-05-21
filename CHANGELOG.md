@@ -9,6 +9,7 @@
 - **Deep Agents dependency (refactor step 3):** `deepagents>=0.5.3` (resolved 0.6.3).
 - **Code reviewer subagent (refactor step 4):** `graph/subagents/code_reviewer.py` with `response_format=OccurrenceManifest`, `system_prompts/code_reviewer.md`, and `apply_code_reviewer_result` for task JSON → blackboard.
 - **Web search + patch reviewer subagents (refactor step 5):** `graph/subagents/web_search.py`, `patch_reviewer.py`; `merge_patch_review` sets `fixer_directives` on `revise`.
+- **Fixer compiled subgraph (refactor step 6):** `graph/subgraphs/fixer_graph.py` (`parse_task` → `propose_patches` → `format_batch`); `graph/subagents/fixer.py` `CompiledSubAgent` + `apply_fixer_result`; fixer migrator tools limited to `read_file` / `compute_diff`.
 
 ### Changed
 

@@ -1,0 +1,28 @@
+"""State schema for the fixer LangGraph compiled subagent."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import BaseMessage
+from langgraph.graph.message import add_messages
+
+from models.patching import ProposedPatchBatch
+
+
+class FixerGraphState(TypedDict, total=False):
+    """Must include ``messages`` for Deep Agents ``CompiledSubAgent``."""
+
+    messages: Annotated[list[BaseMessage], add_messages]
+    structured_response: ProposedPatchBatch | None
+    migrator_findings: dict[str, Any] | None
+
+    migration_spec: dict[str, Any]
+    occurrence_manifest: dict[str, Any] | None
+    knowledge: list[dict[str, Any]]
+    prior_proposed: dict[str, Any] | None
+    fixer_directives: str | None
+    last_test: dict[str, Any] | None
+    wave_id: int
+    subgraph_pass: int
+    max_subgraph_retries: int
