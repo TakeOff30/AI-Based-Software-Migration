@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from models import Blackboard, CodeOccurrence, OccurrenceManifest, ResearchDigest
+from models.patching import PatchReview
 from models.research import ApiMigrationNote
 
 
@@ -50,6 +51,17 @@ def merge_manifest(board: Blackboard, manifest: OccurrenceManifest) -> None:
 
 def merge_research(board: Blackboard, digest: ResearchDigest) -> None:
     board.knowledge = dedupe_migration_notes([*board.knowledge, *digest.notes])
+
+
+def merge_patch_review(board: Blackboard, review: PatchReview) -> None:
+    board.last_review = review
+    board.reviewer_rounds += 1
+    if review.batch_decision == "revise":
+        parts = [review.reviewer_summary.strip()] if review.reviewer_summary.strip() else []
+        for item in review.items:
+            if item.decision == "revise" and item.revise_instructions:
+                parts.append(f"{item.file_path}: {item.revise_instructions}")
+        board.fixer_directives = "\n".join(parts) if parts else review.reviewer_summary
 
 
 def merge_proposed(board: Blackboard, batch) -> None:

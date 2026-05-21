@@ -8,6 +8,7 @@
 - **Pipeline budgets (refactor step 2):** `utils/budget_tracker.py` enforces `max_llm_calls` / `max_fixer_iterations` (defaults 100 / 5 from `pipeline.toml` `[budget]` or env); `BudgetExceeded` → `MigrationOutcome` abort; optional `LlmCallBudgetHandler` via `make_chat_ollama(budget_tracker=…)`.
 - **Deep Agents dependency (refactor step 3):** `deepagents>=0.5.3` (resolved 0.6.3).
 - **Code reviewer subagent (refactor step 4):** `graph/subagents/code_reviewer.py` with `response_format=OccurrenceManifest`, `system_prompts/code_reviewer.md`, and `apply_code_reviewer_result` for task JSON → blackboard.
+- **Web search + patch reviewer subagents (refactor step 5):** `graph/subagents/web_search.py`, `patch_reviewer.py`; `merge_patch_review` sets `fixer_directives` on `revise`.
 
 ### Changed
 
