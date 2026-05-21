@@ -8,6 +8,7 @@ def _load(name: str) -> str:
 
 
 code_retriever_system_prompt = _load("code_retriever")
+code_reviewer_system_prompt = _load("code_reviewer")
 manifest_formatter_system_prompt = _load("manifest_formatter")
 code_migrator_system_prompt = _load("code_migrator")
 migration_plan_formatter_system_prompt = _load("migration_plan_formatter")
