@@ -7,7 +7,7 @@ from typing import Any
 
 from deepagents.middleware.subagents import CompiledSubAgent
 
-from graph.blackboard_ops import merge_proposed
+from graph.blackboard_utils import merge_proposed
 from graph.subagent_results import parse_subagent_structured_output
 from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, ProposedPatchBatch

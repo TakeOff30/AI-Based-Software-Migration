@@ -4,12 +4,13 @@
 
 ### Added
 
-- **Blackboard data model (refactor step 1):** `Blackboard`, `MigrationOutcome`, `ApiMigrationNote`, `ResearchDigest`, `ProposedPatch` / `ProposedPatchBatch`, `PatchReview`, `TestRunSnapshot`; extended `OccurrenceManifest` (`coverage`, `uncovered_packages`) and `CodeOccurrence.id`; merge helpers in `graph/blackboard_ops.py`. Legacy `PipelineState` unchanged for the current graph.
+- **Blackboard data model (refactor step 1):** `Blackboard`, `MigrationOutcome`, `ApiMigrationNote`, `ResearchDigest`, `ProposedPatch` / `ProposedPatchBatch`, `PatchReview`, `TestRunSnapshot`; extended `OccurrenceManifest` (`coverage`, `uncovered_packages`) and `CodeOccurrence.id`; merge helpers in `graph/blackboard_utils.py`. Legacy `PipelineState` unchanged for the current graph.
 - **Pipeline budgets (refactor step 2):** `utils/budget_tracker.py` enforces `max_llm_calls` / `max_fixer_iterations` (defaults 100 / 5 from `pipeline.toml` `[budget]` or env); `BudgetExceeded` → `MigrationOutcome` abort; optional `LlmCallBudgetHandler` via `make_chat_ollama(budget_tracker=…)`.
 - **Deep Agents dependency (refactor step 3):** `deepagents>=0.5.3` (resolved 0.6.3).
 - **Code reviewer subagent (refactor step 4):** `graph/subagents/code_reviewer.py` with `response_format=OccurrenceManifest`, `system_prompts/code_reviewer.md`, and `apply_code_reviewer_result` for task JSON → blackboard.
 - **Web search + patch reviewer subagents (refactor step 5):** `graph/subagents/web_search.py`, `patch_reviewer.py`; `merge_patch_review` sets `fixer_directives` on `revise`.
 - **Fixer compiled subgraph (refactor step 6):** `graph/subgraphs/fixer_graph.py` (`parse_task` → `propose_patches` → `format_batch`); `graph/subagents/fixer.py` `CompiledSubAgent` + `apply_fixer_result`; fixer migrator tools limited to `read_file` / `compute_diff`.
+- **Deep orchestrator (refactor step 7):** `graph/deep_orchestrator.py`, `orchestrator_graph.py` (`baseline_tests` → `deep_orchestrator`); `task` sync via `blackboard_sync.py`; deterministic `apply_approved_patches` / `run_tests_after_apply` tools; GP subagent disabled via harness profile.
 
 ### Changed
 

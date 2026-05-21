@@ -7,7 +7,7 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 
-from graph.blackboard_ops import merge_research
+from graph.blackboard_utils import merge_research
 from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt

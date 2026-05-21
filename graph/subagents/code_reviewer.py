@@ -7,7 +7,7 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 
-from graph.blackboard_ops import merge_manifest
+from graph.blackboard_utils import merge_manifest
 from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, OccurrenceManifest
 from system_prompts import code_reviewer_system_prompt

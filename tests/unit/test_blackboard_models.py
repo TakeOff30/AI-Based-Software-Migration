@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from graph.blackboard_ops import (
+from graph.blackboard_utils import (
     dedupe_migration_notes,
     merge_manifest,
     merge_research,

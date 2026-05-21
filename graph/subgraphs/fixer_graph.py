@@ -11,6 +11,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import RunnableConfig
 
 from graph.code_migrator_node import _collect_findings, _to_prompt_json
 from graph.structured_output import coerce_structured_output
@@ -52,8 +53,13 @@ def _extract_task_payload(message_text: str) -> dict[str, Any]:
     return json.loads(text[start:])
 
 
-def parse_fixer_task_node(state: FixerGraphState) -> dict[str, Any]:
+def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig | None = None) -> dict[str, Any]:
     """Parse orchestrator task JSON from the sole HumanMessage."""
+    configurable = (config or {}).get("configurable") or {}
+    tracker = configurable.get("budget_tracker")
+    if tracker is not None:
+        tracker.begin_fixer_iteration()
+
     messages = state.get("messages") or []
     human: HumanMessage | None = None
     for message in reversed(messages):

@@ -6,6 +6,7 @@ not force every node to build LLM clients or require ``MODEL`` at import time.
 
 __all__ = [
     "pipeline_workflow",
+    "orchestrator_workflow",
     "code_retriever_node",
     "manifest_formatter_node",
     "migrate_code_node",
@@ -20,6 +21,10 @@ def __getattr__(name: str):
         from .pipeline_graph import pipeline_workflow
 
         return pipeline_workflow
+    if name == "orchestrator_workflow":
+        from .orchestrator_graph import orchestrator_workflow
+
+        return orchestrator_workflow
     if name == "code_retriever_node":
         from .code_retriever_node import code_retriever_node
 

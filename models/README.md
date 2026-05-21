@@ -15,4 +15,4 @@ Pydantic types for the migration pipeline.
 
 ## Blackboard
 
-The orchestrator and subagents read/write slices of `Blackboard`. Merge helpers live in [`graph/blackboard_ops.py`](../graph/blackboard_ops.py).
+The orchestrator and subagents read/write slices of `Blackboard`. Merge helpers live in [`graph/blackboard_utils.py`](../graph/blackboard_utils.py).
