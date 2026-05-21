@@ -179,7 +179,7 @@ def build_user_prompt(spec: MigrationSpec) -> str:
 
         ## Instructions
         1. Scan `{spec.target_repo_path}` and identify every file that could be affected by breaking changes and that needs to be migrated.
-        2. Produce a MigrationPlan with patched file content for each affected file.
-        3. Apply patches, then run the test suite. Retry up to {spec.max_retries} times if tests fail.
+        2. Produce proposed patches via the fixer subagent and patch reviewer.
+        3. Apply approved patches, then run the test suite. Retry up to {spec.max_retries} times if tests fail.
         4. Write MIGRATION_REPORT.md to `{spec.target_repo_path}`.
         """.strip()

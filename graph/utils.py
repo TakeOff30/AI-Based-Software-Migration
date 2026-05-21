@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
-from models import Blackboard, ExecutionReport, FilePatch, MigrationPlan, ProposedPatchBatch
-from models.migration_validator import TestFailure
-from models.testing import TestRunSnapshot
-from tools import execution
-
-from .migration_executor_node import execute_migration_node
-from .migration_validator_node import _infer_test_counts, _tests_green
+from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
+from models.testing import TestFailure, TestRunSnapshot
+from models.input_layer import MigrationSpec
+from tools import diff_tools, execution, write_tools
 
 _TEST_TAIL_LINES = 2500
 _REPORT_RAW_MAX_LINES = 150
@@ -24,20 +22,110 @@ def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) ->
     return "\n".join(lines[-max_lines:])
 
 
-def proposed_batch_to_migration_plan(batch: ProposedPatchBatch) -> MigrationPlan:
-    patches = [
-        FilePatch(
-            file_path=p.file_path,
-            unified_diff=p.unified_diff,
-            occurrences_addressed=p.occurrence_ids,
-            rationale=p.rationale,
+def _is_test_file(path: Path) -> bool:
+    return path.name.startswith("test_") or path.name.endswith("_test.py")
+
+
+def _resolve_patch_path(file_path: str, target_root: Path, source_root: Path) -> Path:
+    normalized = file_path.replace("\\", "/")
+    candidate = Path(file_path).expanduser()
+
+    if not candidate.is_absolute():
+        source_prefix_rel = "workspace/repos/source/"
+        target_prefix_rel = "workspace/repos/target/"
+        if normalized.startswith(target_prefix_rel):
+            suffix = normalized[len(target_prefix_rel) :]
+            return (target_root.parent / suffix).resolve()
+        if normalized.startswith(source_prefix_rel):
+            suffix = normalized[len(source_prefix_rel) :]
+            return (source_root.parent / suffix).resolve()
+        return (target_root / candidate).resolve()
+
+    resolved_candidate = candidate.resolve()
+    try:
+        resolved_candidate.relative_to(target_root)
+        return resolved_candidate
+    except ValueError:
+        pass
+    try:
+        resolved_candidate.relative_to(source_root)
+        return resolved_candidate
+    except ValueError:
+        pass
+
+    source_prefix = "/workspace/repos/source/"
+    target_prefix = "/workspace/repos/target/"
+    if normalized.startswith(target_prefix):
+        suffix = normalized[len(target_prefix) :]
+        return (target_root.parent / suffix).resolve()
+    if normalized.startswith(source_prefix):
+        suffix = normalized[len(source_prefix) :]
+        return (source_root.parent / suffix).resolve()
+    return resolved_candidate
+
+
+def _apply_patch(
+    patch: ProposedPatch,
+    *,
+    spec: MigrationSpec,
+    source_root: Path,
+    target_root: Path,
+) -> PatchResult:
+    file_path = str(patch.file_path)
+    resolved_path = _resolve_patch_path(file_path, target_root, source_root)
+    effective_file_path = str(resolved_path)
+
+    try:
+        resolved_path.relative_to(source_root)
+        return PatchResult(
+            file_path=effective_file_path,
+            status="skipped",
+            error="Skipped path inside source repository.",
         )
-        for p in batch.patches
-    ]
-    return MigrationPlan(
-        patches=patches,
-        iteration=batch.wave_id,
-        api_mappings=batch.api_mappings,
+    except ValueError:
+        pass
+
+    try:
+        resolved_path.relative_to(target_root)
+    except ValueError:
+        return PatchResult(
+            file_path=effective_file_path,
+            status="failed",
+            error="Refused to write outside target repository.",
+        )
+
+    if _is_test_file(resolved_path):
+        return PatchResult(
+            file_path=effective_file_path,
+            status="skipped",
+            error="Skipped test file patch.",
+        )
+
+    write_tools.ensure_directory(str(resolved_path.parent))
+
+    if not patch.unified_diff:
+        return PatchResult(
+            file_path=effective_file_path,
+            status="failed",
+            error="Patch has empty unified_diff.",
+        )
+
+    tool_result = diff_tools.apply_diff(
+        effective_file_path,
+        patch.unified_diff,
+        str(spec.source_repo_path),
+    )
+    if tool_result.get("status") == "success":
+        bytes_written = resolved_path.stat().st_size if resolved_path.exists() else None
+        return PatchResult(
+            file_path=effective_file_path,
+            status="applied",
+            bytes_written=bytes_written,
+        )
+    return PatchResult(
+        file_path=effective_file_path,
+        status="failed",
+        error=tool_result.get("message", "Unknown apply_diff error."),
     )
 
 
@@ -48,14 +136,40 @@ def apply_proposed_batch(board: Blackboard) -> ExecutionReport:
     if board.last_review is None or board.last_review.batch_decision != "approve":
         raise ValueError("Cannot apply patches before patch-reviewer approval.")
 
-    plan = proposed_batch_to_migration_plan(board.proposed)
-    from models.pipeline_state import PipelineState
-
-    pseudo = PipelineState(migration_spec=board.spec, migration_plan=plan)
-    out = execute_migration_node(pseudo)
-    report = out["execution_report"]
+    spec = board.spec
+    source_root = spec.source_repo_path.resolve()
+    target_root = spec.target_repo_path.resolve()
+    results = [
+        _apply_patch(patch, spec=spec, source_root=source_root, target_root=target_root)
+        for patch in board.proposed.patches
+    ]
+    report = ExecutionReport(results=results, iteration=board.proposed.wave_id)
     board.last_apply = report
     return report
+
+
+def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
+    if not raw_output.strip():
+        return (0, 0, 0)
+    tail = raw_output[-16000:]
+    pytest_matches = re.findall(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", tail, flags=re.IGNORECASE)
+    if pytest_matches:
+        p_s, f_s = pytest_matches[-1]
+        passed_n, failed_n = int(p_s), int(f_s or 0)
+        return (passed_n + failed_n, passed_n, failed_n)
+    m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
+    if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
+        n = int(m.group(1))
+        return (n, n, 0)
+    return (0, 0, 0)
+
+
+def _tests_green(test_result: dict[str, Any]) -> bool:
+    return (
+        test_result.get("status") == "success"
+        and test_result.get("passed") is True
+        and not test_result.get("timed_out")
+    )
 
 
 def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
@@ -127,7 +241,6 @@ def format_test_failures_as_directives(snapshot: TestRunSnapshot) -> str:
 
 
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    """Best-effort pytest failure extraction without an LLM."""
     failures: list[TestFailure] = []
     blocks = re.split(r"\n=+ FAILURES =+\n", raw_output)
     if len(blocks) < 2:

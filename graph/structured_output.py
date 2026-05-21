@@ -58,6 +58,7 @@ def coerce_structured_output(
     *,
     formatter_name: str,
     max_retries: int = 3,
+    invoke_config: dict[str, Any] | None = None,
 ) -> BaseModel:
     """Convert raw findings into a validated Pydantic instance.
 
@@ -90,7 +91,10 @@ def coerce_structured_output(
             {"prompt_chars": len(prompt), "attempt": attempt, "schema": schema.__name__},
         )
         try:
-            result = structured_model.invoke(prompt)
+            if invoke_config:
+                result = structured_model.invoke(prompt, invoke_config)
+            else:
+                result = structured_model.invoke(prompt)
             log_agent_invoke_end(formatter_name, started_at, result)
         except ValidationError as exc:
             log_agent_invoke_error(formatter_name, started_at, exc)

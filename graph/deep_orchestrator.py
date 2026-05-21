@@ -35,7 +35,14 @@ from utils.budget_tracker import (
     load_budget_limits,
     outcome_from_budget_exc,
 )
-from utils import log_write
+from utils import (
+    log_agent_actions,
+    log_agent_invoke_end,
+    log_agent_invoke_error,
+    log_agent_invoke_start,
+    log_write,
+)
+from utils.pipeline_callbacks import build_pipeline_callbacks
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +163,7 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_ollama(temperature=0.1, budget_tracker=tracker)
+    model = make_chat_ollama(temperature=0.1)
     subagents = [
         build_code_reviewer_subagent(),
         build_web_search_subagent(),
@@ -192,28 +199,41 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
 
     agent = build_orchestrator_agent(board, tracker)
     user_message = build_orchestrator_initial_message(board)
+    callbacks = build_pipeline_callbacks(budget_tracker=tracker)
     started_config: dict[str, Any] = {
         "recursion_limit": _orchestrator_recursion_limit(),
+        "callbacks": callbacks,
+        "metadata": {"run_name": "migration_orchestrator"},
         "configurable": {
             "budget_tracker": tracker,
             "blackboard": board,
         },
     }
 
+    started_at = log_agent_invoke_start(
+        "migration_orchestrator",
+        {"user_message_chars": len(user_message)},
+    )
     try:
         result = agent.invoke(
             {"messages": [HumanMessage(content=user_message)]},
             started_config,
         )
+        log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:
+        log_agent_invoke_error("migration_orchestrator", started_at, exc)
         outcome = outcome_from_budget_exc(exc)
         log_write(format_budget_log_block(board, limits))
         return {
             "blackboard": board.model_dump(mode="json"),
             "outcome": outcome.model_dump(mode="json"),
         }
+    except Exception as exc:
+        log_agent_invoke_error("migration_orchestrator", started_at, exc)
+        raise
 
     messages = result.get("messages", [])
+    log_agent_actions("migration_orchestrator", messages)
     sync_blackboard_from_messages(board, messages)
     outcome = derive_migration_outcome(board)
     log_write(format_budget_log_block(board, limits))

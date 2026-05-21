@@ -1,7 +1,7 @@
 """Utilities for LangGraph/LangChain agents and pipeline tools.
 
 Includes tool decorators, ChatOllama construction, LangChain message parsing,
-best-effort JSON extraction from noisy LLM output, and migration-plan numbering.
+best-effort JSON extraction from noisy LLM output.
 """
 
 from __future__ import annotations
@@ -14,12 +14,8 @@ import os
 import re
 from typing import Any
 
-from langchain_core.callbacks import Callbacks
 from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_ollama import ChatOllama
-
-from models import ValidationReport
-
 
 def tool_guard(func):
     """
@@ -66,23 +62,16 @@ def tool_guard(func):
 def make_chat_ollama(
     *,
     temperature: float,
-    budget_tracker: "BudgetTracker | None" = None,
 ) -> ChatOllama:
     """Build a ChatOllama client from MODEL / OLLAMA_BASE_URL / OLLAMA_NUM_CTX."""
-    from utils.budget_tracker import LlmCallBudgetHandler
-
     model = os.getenv("MODEL")
     if not model:
         raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
-    callbacks: Callbacks | None = None
-    if budget_tracker is not None:
-        callbacks = [LlmCallBudgetHandler(budget_tracker)]
     return ChatOllama(
         model=model,
         temperature=temperature,
         base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-        callbacks=callbacks,
     )
 
 
@@ -164,16 +153,3 @@ def extract_last_valid_json(text: str) -> dict[str, Any] | None:
         except json.JSONDecodeError:
             continue
     return None
-
-
-def migration_plan_iteration(validation_report: ValidationReport | None) -> int:
-    """Logical migration attempt count for the next MigrationPlan.
-
-    First plan (before any ValidationReport): 1.
-
-    After validation, the emitted report carries ``iteration`` 0 on the first
-    validation pass; the following migration cycle is attempt 2 — hence ``+ 2``.
-    """
-    if validation_report is None:
-        return 1
-    return int(validation_report.iteration) + 2

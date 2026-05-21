@@ -3,7 +3,7 @@
 
 [project]
 # Name of the source repository folder inside the workspace root.
-source_repo = "insurapy"
+source_repo = "workspace/repos/insurapy"
 # Name of the output folder where the migrated code will be written.
 target_repo = "migration_output"
 

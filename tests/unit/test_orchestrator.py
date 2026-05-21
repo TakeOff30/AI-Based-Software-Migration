@@ -4,36 +4,14 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.deep_orchestrator import derive_migration_outcome
-from graph.utils import proposed_batch_to_migration_plan
 from graph.subagents.code_reviewer import CODE_REVIEWER_AGENT_NAME
 from models import (
     Blackboard,
-    OccurrenceManifest,
     PatchReview,
-    ProposedPatch,
     ProposedPatchBatch,
 )
 from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
-
-
-def test_proposed_batch_to_migration_plan_maps_occurrence_ids():
-    batch = ProposedPatchBatch(
-        patches=[
-            ProposedPatch(
-                file_path="/tmp/t.py",
-                unified_diff="---\n+++",
-                occurrence_ids=["t.py:1"],
-                rationale="fix",
-            )
-        ],
-        wave_id=2,
-        api_mappings={"old": "new"},
-    )
-    plan = proposed_batch_to_migration_plan(batch)
-    assert plan.iteration == 2
-    assert plan.patches[0].occurrences_addressed == ["t.py:1"]
-    assert plan.api_mappings == {"old": "new"}
 
 
 def test_sync_blackboard_from_task_messages_merges_manifest():

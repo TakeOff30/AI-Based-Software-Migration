@@ -13,7 +13,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RunnableConfig
 
-from graph.code_migrator_node import _collect_findings, _to_prompt_json
+from graph.migrator_findings import collect_migrator_findings, to_prompt_json
 from graph.structured_output import coerce_structured_output
 from graph.subgraphs.fixer_state import FixerGraphState
 from models.patching import ProposedPatchBatch
@@ -21,19 +21,25 @@ from system_prompts import fixer_migrator_system_prompt, proposed_patch_formatte
 from tools import diff_tools, filesystem, reporting
 from utils.agent_utils import make_chat_ollama
 from utils.budget_tracker import BudgetTracker
-from utils import (
-    log_agent_actions,
-    log_agent_invoke_end,
-    log_agent_invoke_error,
-    log_agent_invoke_start,
-    log_structured_output,
-)
 
 logger = logging.getLogger(__name__)
 
 
 def _migrator_recursion_limit() -> int:
     return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "48")))
+
+
+def _merge_invoke_config(
+    config: RunnableConfig | None,
+    *,
+    recursion_limit: int,
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {"recursion_limit": recursion_limit}
+    if config:
+        for key in ("callbacks", "tags", "metadata", "configurable"):
+            if key in config:
+                merged[key] = config[key]
+    return merged
 
 
 def fixer_migrator_tools() -> list[StructuredTool]:
@@ -96,9 +102,9 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig | None 
     }
 
 
-def _build_fixer_migrator_agent(budget_tracker: BudgetTracker | None):
+def _build_fixer_migrator_agent():
     return create_agent(
-        model=make_chat_ollama(temperature=0.1, budget_tracker=budget_tracker),
+        model=make_chat_ollama(temperature=0.1),
         tools=fixer_migrator_tools(),
         system_prompt=fixer_migrator_system_prompt,
         name="fixer_migrator_agent",
@@ -107,16 +113,15 @@ def _build_fixer_migrator_agent(budget_tracker: BudgetTracker | None):
 
 def propose_patches_node(
     state: FixerGraphState,
-    *,
-    budget_tracker: BudgetTracker | None = None,
+    config: RunnableConfig | None = None,
 ) -> dict[str, Any]:
     """ReAct migrator pass; stores ``migrator_findings`` for the formatter."""
-    spec_json = _to_prompt_json(state.get("migration_spec"))
-    manifest_json = _to_prompt_json(state.get("occurrence_manifest"))
-    knowledge_json = _to_prompt_json(state.get("knowledge"))
-    prior_json = _to_prompt_json(state.get("prior_proposed"))
-    directives_json = _to_prompt_json(state.get("fixer_directives"))
-    last_test_json = _to_prompt_json(state.get("last_test"))
+    spec_json = to_prompt_json(state.get("migration_spec"))
+    manifest_json = to_prompt_json(state.get("occurrence_manifest"))
+    knowledge_json = to_prompt_json(state.get("knowledge"))
+    prior_json = to_prompt_json(state.get("prior_proposed"))
+    directives_json = to_prompt_json(state.get("fixer_directives"))
+    last_test_json = to_prompt_json(state.get("last_test"))
 
     user_message = (
         "Migration Specification:\n"
@@ -136,24 +141,18 @@ def propose_patches_node(
         "fetch_changelog. The downstream formatter produces ProposedPatchBatch."
     )
 
-    agent = _build_fixer_migrator_agent(budget_tracker)
-    started_at = log_agent_invoke_start(
-        "fixer_migrator_agent",
-        {"user_message_chars": len(user_message), "subgraph_pass": state.get("subgraph_pass", 1)},
+    agent = _build_fixer_migrator_agent()
+    invoke_config = _merge_invoke_config(
+        config,
+        recursion_limit=_migrator_recursion_limit(),
     )
-    try:
-        result = agent.invoke(
-            {"messages": [{"role": "user", "content": user_message}]},
-            {"recursion_limit": _migrator_recursion_limit()},
-        )
-        log_agent_invoke_end("fixer_migrator_agent", started_at, result)
-    except Exception as exc:
-        log_agent_invoke_error("fixer_migrator_agent", started_at, exc)
-        raise
+    result = agent.invoke(
+        {"messages": [{"role": "user", "content": user_message}]},
+        invoke_config,
+    )
 
     messages: list[BaseMessage] = result.get("messages", [])
-    log_agent_actions("fixer_migrator_agent", messages)
-    findings = _collect_findings(messages)
+    findings = collect_migrator_findings(messages)
     if state.get("fixer_directives") and not findings.get("essential_tool_outputs"):
         logger.warning(
             "fixer_migrator_agent returned no compute_diff outputs while fixer_directives were set."
@@ -163,12 +162,15 @@ def propose_patches_node(
 
 def format_batch_node(
     state: FixerGraphState,
-    *,
-    budget_tracker: BudgetTracker | None = None,
+    config: RunnableConfig | None = None,
 ) -> dict[str, Any]:
     """Coerce migrator findings into ``ProposedPatchBatch`` and set ``structured_response``."""
     findings = state.get("migrator_findings") or {}
-    model = make_chat_ollama(temperature=0.1, budget_tracker=budget_tracker)
+    model = make_chat_ollama(temperature=0.1)
+    invoke_config = _merge_invoke_config(
+        config,
+        recursion_limit=_migrator_recursion_limit(),
+    )
     batch = coerce_structured_output(
         model=model,
         schema=ProposedPatchBatch,
@@ -179,9 +181,9 @@ def format_batch_node(
             "prior_proposed": state.get("prior_proposed"),
         },
         formatter_name="proposed_patch_formatter_agent",
+        invoke_config=invoke_config,
     )
     batch = batch.model_copy(update={"wave_id": int(state.get("wave_id", batch.wave_id))})
-    log_structured_output("proposed_patch_formatter_agent", batch)
     return {"structured_response": batch}
 
 
@@ -203,15 +205,16 @@ def bump_subgraph_pass_node(state: FixerGraphState) -> dict[str, Any]:
 
 def build_fixer_graph(budget_tracker: BudgetTracker | None = None):
     """Return an uncompiled ``StateGraph`` for the fixer subgraph."""
+    _ = budget_tracker
     graph = StateGraph(FixerGraphState)
     graph.add_node("parse_task", parse_fixer_task_node)
     graph.add_node(
         "propose_patches",
-        lambda state: propose_patches_node(state, budget_tracker=budget_tracker),
+        propose_patches_node,
     )
     graph.add_node(
         "format_batch",
-        lambda state: format_batch_node(state, budget_tracker=budget_tracker),
+        format_batch_node,
     )
     graph.add_node("bump_pass", bump_subgraph_pass_node)
 

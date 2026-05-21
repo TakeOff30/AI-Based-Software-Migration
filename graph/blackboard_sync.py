@@ -18,6 +18,7 @@ from graph.subagents.patch_reviewer import (
 )
 from graph.subagents.web_search import WEB_SEARCH_AGENT_NAME, apply_web_search_result
 from models import Blackboard
+from utils import log_structured_output, log_write
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,10 @@ def sync_blackboard_from_messages(board: Blackboard, messages: list[BaseMessage]
                 logger.debug("No blackboard applier for subagent %s", subagent_type)
                 continue
             try:
-                applier(board, _tool_content_str(message))
+                parsed = applier(board, _tool_content_str(message))
+                log_write(f"  [handoff:{subagent_type}] RESULT merged onto blackboard")
+                if parsed is not None and hasattr(parsed, "model_dump"):
+                    log_structured_output(subagent_type, parsed)
             except Exception as exc:
                 logger.warning(
                     "Failed to merge task result from %s onto blackboard: %s",

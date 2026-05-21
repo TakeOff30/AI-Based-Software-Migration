@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from models.migration_validator.test_failure import TestFailure
+from .test_failure import TestFailure
 
 
 class TestRunSnapshot(BaseModel):

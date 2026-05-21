@@ -37,17 +37,3 @@ def test_apply_outcome_abort_sets_status_and_reason():
     assert result["pipeline_status"] == "abort"
     assert result["pipeline_budget_exceeded"] == "fixer_iterations"
 
-
-def test_to_legacy_validation_report_success():
-    outcome = MigrationOutcome(
-        status="success",
-        tests_passed=True,
-        wave=1,
-        reviewer_rounds=0,
-        fixer_iterations=1,
-        llm_calls=1,
-        test_summary="ok",
-    )
-    report = outcome.to_legacy_validation_report()
-    assert report.next_action == "success"
-    assert report.all_passed is True

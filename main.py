@@ -3,7 +3,6 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
-import agentops
 from models import Blackboard, MigrationOutcome, MigrationSpec
 
 from graph import orchestrator_workflow
@@ -17,20 +16,24 @@ def run_pipeline(spec: MigrationSpec) -> MigrationOutcome | None:
     log_write(f"Log file: {log_path}")
 
     try:
-        agentops_key = os.getenv("AGENTOPS_API_KEY")
-        if agentops_key:
-            os.environ.setdefault("AGENTOPS_LOGGING_TO_FILE", "FALSE")
-            try:
-                agentops.init(agentops_key, default_tags=[APP_NAME])
-            except Exception as exc:
-                log_write(f"AgentOps init failed; continuing without AgentOps: {exc}")
-
         board = Blackboard(spec=spec)
         initial_state = {"blackboard": board.model_dump(mode="json")}
 
         log_write("Starting migration orchestrator pipeline...\n")
+        stream_config = {
+            "metadata": {
+                "run_name": "orchestrator_workflow",
+                "app": APP_NAME,
+                "spec_repo": str(spec.target_repo_path),
+            },
+            "tags": [APP_NAME, "orchestrator"],
+        }
         final_state = None
-        for update in orchestrator_workflow.stream(initial_state, stream_mode="updates"):
+        for update in orchestrator_workflow.stream(
+            initial_state,
+            stream_mode="updates",
+            config=stream_config,
+        ):
             if not isinstance(update, dict):
                 continue
             for node_name, node_update in update.items():

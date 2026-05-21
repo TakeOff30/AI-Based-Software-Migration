@@ -17,7 +17,7 @@ def compute_diff(
     summary of the changes.
 
     Use this after generating the modified version of a file to produce
-    the FilePatch.unified_diff field before writing.
+    the patch unified_diff field before writing.
 
     Args:
         original_content: The original file content (before migration).
