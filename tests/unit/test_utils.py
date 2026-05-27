@@ -1,4 +1,71 @@
-"""Unit tests for `graph.structured_output.coerce_structured_output`."""
+"""Budget limits, structured LLM output coercion, and JSON extraction."""
+
+
+
+import pytest
+
+from models import Blackboard, MigrationOutcome
+from tests.conftest import minimal_migration_spec
+from utils.budget_tracker import (
+    BudgetExceeded,
+    BudgetLimits,
+    BudgetTracker,
+    build_budget_abort_outcome,
+    format_budget_log_block,
+    load_budget_limits,
+)
+
+
+def test_load_budget_limits_env_override(monkeypatch):
+    monkeypatch.setenv("MAX_LLM_CALLS", "42")
+    monkeypatch.setenv("MAX_FIXER_ITERATIONS", "3")
+    limits = load_budget_limits(overrides=None)
+    assert limits.llm_calls_limit == 42
+    assert limits.fixer_iterations_limit == 3
+
+
+def test_record_llm_calls_up_to_limit():
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=3, fixer_iterations_limit=5))
+    tracker.record_llm_call()
+    tracker.record_llm_call()
+    tracker.record_llm_call()
+    assert board.llm_calls == 3
+    with pytest.raises(BudgetExceeded) as exc:
+        tracker.record_llm_call()
+    assert exc.value.kind == "llm_calls"
+
+
+def test_begin_fixer_iteration_up_to_limit():
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=100, fixer_iterations_limit=2))
+    tracker.begin_fixer_iteration()
+    tracker.begin_fixer_iteration()
+    assert board.fixer_iterations == 2
+    with pytest.raises(BudgetExceeded) as exc:
+        tracker.begin_fixer_iteration()
+    assert exc.value.kind == "fixer_iterations"
+
+
+def test_build_budget_abort_outcome():
+    board = Blackboard(spec=minimal_migration_spec(), llm_calls=100, fixer_iterations=2, wave=1)
+    outcome = build_budget_abort_outcome(
+        board,
+        kind="llm_calls",
+        limits=BudgetLimits(),
+    )
+    assert outcome.status == "abort"
+    assert outcome.tests_passed is False
+    assert outcome.budget_exceeded == "llm_calls"
+    assert "100" in (outcome.abort_reason or "")
+
+
+def test_format_budget_log_block_contains_counters():
+    board = Blackboard(spec=minimal_migration_spec(), llm_calls=7, fixer_iterations=1)
+    text = format_budget_log_block(board, BudgetLimits())
+    assert "llm_calls=7" in text
+    assert "fixer_iterations=1" in text
+
 
 from typing import Any
 
@@ -161,3 +228,23 @@ class TestCoerceStructuredOutput:
 
         assert "after 2 attempts" in str(excinfo.value)
         assert len(stub.calls) == 2
+
+
+
+import json
+
+from graph.subgraphs.fixer_graph import _extract_task_payload
+from utils.agent_utils import extract_first_json_object
+
+
+def test_extract_first_json_object_ignores_trailing_prose():
+    payload = {"wave_id": 1, "migration_spec": {"max_retries": 3}}
+    text = json.dumps(payload) + "\n\nKey fixes needed:\n1. fix Callable import"
+    parsed = extract_first_json_object(text)
+    assert parsed == payload
+
+
+def test_extract_task_payload_matches_fixer_graph_helper():
+    payload = {"wave_id": 2, "knowledge": []}
+    text = "Propose patches\n\n" + json.dumps(payload)
+    assert _extract_task_payload(text) == payload
