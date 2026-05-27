@@ -7,9 +7,12 @@ from typing import Any
 from graph.utils import build_test_run_snapshot
 from models import Blackboard
 from tools import execution
-from utils import log_write
+from utils import log_pipeline_section, log_write
 
 _BASELINE_TAIL_LINES = 2500
+
+
+_BASELINE_OUTPUT_TAIL_CHARS = 1500
 
 
 def baseline_blackboard_node(state: dict[str, Any]) -> dict[str, Any]:
@@ -18,6 +21,9 @@ def baseline_blackboard_node(state: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("baseline_blackboard_node requires blackboard in state")
     board = Blackboard.model_validate(raw_board)
     spec = board.spec
+    log_pipeline_section("baseline_tests", phase="start")
+    log_write(f"  [baseline_tests] COMMAND  {spec.test_command}")
+    log_write(f"  [baseline_tests] REPO  {spec.target_repo_path}")
     result = execution.run_tests(
         spec.test_command,
         str(spec.target_repo_path),
@@ -34,7 +40,19 @@ def baseline_blackboard_node(state: dict[str, Any]) -> dict[str, Any]:
     )
     log_write(
         f"  [baseline_tests] SUMMARY  passed={snapshot.passed} "
-        f"total={snapshot.total_tests} failed={snapshot.failed_tests}"
+        f"total={snapshot.total_tests} failed={snapshot.failed_tests} "
+        f"status={snapshot.status}"
     )
+    for failure in snapshot.failures[:5]:
+        log_write(
+            f"  [baseline_tests] FAILURE  "
+            f"{failure.error_type}: {failure.error_message}"
+        )
+    if snapshot.raw_output_tail.strip():
+        tail = snapshot.raw_output_tail.strip()
+        if len(tail) > _BASELINE_OUTPUT_TAIL_CHARS:
+            tail = tail[-_BASELINE_OUTPUT_TAIL_CHARS:]
+        log_write(f"  [baseline_tests] OUTPUT_TAIL\n{tail}")
     board.baseline = snapshot
+    log_pipeline_section("baseline_tests", phase="end")
     return {"blackboard": board.model_dump(mode="json")}

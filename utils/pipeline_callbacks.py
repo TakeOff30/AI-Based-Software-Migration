@@ -14,6 +14,24 @@ from utils.budget_tracker import BudgetTracker, LlmCallBudgetHandler
 from utils.event_logger import _preview, write
 
 
+_GENERIC_RUN_NAMES = frozenset(
+    {
+        "ChatOllama",
+        "RunnableSequence",
+        "RunnableLambda",
+        "tools",
+        "agent",
+    }
+)
+
+_DELEGATE_TOOL_HANDOFFS = {
+    "run_code_reviewer": "code-reviewer-agent",
+    "run_web_search": "web-search-agent",
+    "run_fixer": "fixer-agent",
+    "run_patch_reviewer": "patch-reviewer-agent",
+}
+
+
 def resolve_run_name(
     *,
     serialized: dict[str, Any] | None = None,
@@ -36,7 +54,7 @@ def resolve_run_name(
 
     if serialized:
         name = serialized.get("name")
-        if isinstance(name, str) and name.strip() and name not in {"ChatOllama", "RunnableSequence"}:
+        if isinstance(name, str) and name.strip() and name not in _GENERIC_RUN_NAMES:
             return name.strip()
         id_path = serialized.get("id")
         if isinstance(id_path, list) and id_path:
@@ -47,7 +65,9 @@ def resolve_run_name(
     return "pipeline"
 
 
-def _tool_name(serialized: dict[str, Any]) -> str:
+def _tool_name(serialized: dict[str, Any] | None) -> str:
+    if not isinstance(serialized, dict):
+        return "unknown_tool"
     name = serialized.get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
@@ -72,22 +92,40 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
     def __init__(self) -> None:
         self._llm_started: dict[UUID, float] = {}
         self._tool_names: dict[UUID, str] = {}
+        self._run_labels: dict[UUID, str] = {}
+        self._llm_run_labels: dict[UUID, str] = {}
+        self._handoffs: dict[UUID, tuple[str, str, str]] = {}
 
     def _log(self, run_name: str, event: str, detail: str = "") -> None:
         suffix = f"  {detail}" if detail else ""
         write(f"  [{run_name}] {event}{suffix}")
 
+    def _log_handoff_start(self, parent: str, subagent: str, tool_name: str) -> None:
+        write(
+            f"\n  [{parent}] ── HANDOFF START ──► {subagent}  (via {tool_name})"
+        )
+
+    def _log_handoff_end(self, parent: str, subagent: str, tool_name: str, output: Any) -> None:
+        write(
+            f"  [{parent}] ◄── HANDOFF END ──── {subagent}  "
+            f"(via {tool_name})  result={_preview(output)}"
+        )
+        write("")
+
     def on_chat_model_start(
         self,
-        serialized: dict[str, Any],
+        serialized: dict[str, Any] | None,
         messages: list[list[Any]],
         *,
         run_id: UUID,
         metadata: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
+        if not isinstance(serialized, dict):
+            return
         run_name = resolve_run_name(serialized=serialized, metadata=metadata)
         model = serialized.get("name", "chat_model")
+        self._llm_run_labels[run_id] = run_name
         self._llm_started[run_id] = perf_counter()
         msg_batches = len(messages) if messages else 0
         self._log(run_name, f"LLM START model={model} message_batches={msg_batches}")
@@ -102,7 +140,10 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
     ) -> None:
         started = self._llm_started.pop(run_id, None)
         elapsed = perf_counter() - started if started is not None else 0.0
-        run_name = resolve_run_name(metadata=metadata)
+        run_name = self._llm_run_labels.pop(
+            run_id,
+            resolve_run_name(metadata=metadata),
+        )
         self._log(
             run_name,
             "LLM ERROR",
@@ -119,7 +160,10 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
     ) -> None:
         started = self._llm_started.pop(run_id, None)
         elapsed = perf_counter() - started if started is not None else 0.0
-        run_name = resolve_run_name(metadata=metadata)
+        run_name = self._llm_run_labels.pop(
+            run_id,
+            resolve_run_name(metadata=metadata),
+        )
         tokens = None
         if response.llm_output and isinstance(response.llm_output, dict):
             tokens = response.llm_output.get("token_usage") or response.llm_output.get("usage")
@@ -132,7 +176,7 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
 
     def on_tool_start(
         self,
-        serialized: dict[str, Any],
+        serialized: dict[str, Any] | None,
         input_str: str,
         *,
         run_id: UUID,
@@ -143,12 +187,18 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         tool_name = _tool_name(serialized)
         self._tool_names[run_id] = tool_name
         run_name = resolve_run_name(serialized=serialized, metadata=metadata)
+        self._run_labels[run_id] = run_name
         args_preview = _format_tool_args(inputs, input_str)
         self._log(run_name, f"TOOL CALL  {tool_name}({args_preview})")
         if tool_name == "task" and inputs:
             subagent_type = inputs.get("subagent_type")
             if subagent_type:
-                self._log(run_name, f"HANDOFF subagent={subagent_type}")
+                self._handoffs[run_id] = (run_name, str(subagent_type), tool_name)
+                self._log_handoff_start(run_name, str(subagent_type), tool_name)
+        elif tool_name in _DELEGATE_TOOL_HANDOFFS:
+            subagent = _DELEGATE_TOOL_HANDOFFS[tool_name]
+            self._handoffs[run_id] = (run_name, subagent, tool_name)
+            self._log_handoff_start(run_name, subagent, tool_name)
 
     def on_tool_end(
         self,
@@ -159,8 +209,16 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         tool_name = self._tool_names.pop(run_id, "unknown_tool")
-        run_name = resolve_run_name(metadata=metadata)
-        self._log(run_name, f"TOOL RESP  {tool_name}: {_preview(output)}")
+        handoff = self._handoffs.pop(run_id, None)
+        run_name = self._run_labels.pop(
+            run_id,
+            resolve_run_name(metadata=metadata),
+        )
+        if handoff:
+            parent, subagent, delegate_tool = handoff
+            self._log_handoff_end(parent, subagent, delegate_tool, output)
+        else:
+            self._log(run_name, f"TOOL RESP  {tool_name}: {_preview(output)}")
 
     def on_tool_error(
         self,
@@ -171,6 +229,8 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         tool_name = self._tool_names.pop(run_id, "unknown_tool")
+        self._run_labels.pop(run_id, None)
+        self._handoffs.pop(run_id, None)
         run_name = resolve_run_name(metadata=metadata)
         self._log(
             run_name,
@@ -180,21 +240,13 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
 
     def on_chain_start(
         self,
-        serialized: dict[str, Any],
-        inputs: dict[str, Any],
+        serialized: dict[str, Any] | None,
+        inputs: dict[str, Any] | None,
         *,
         metadata: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        chain_name = _tool_name(serialized)
-        if chain_name != "task":
-            return
-        run_name = resolve_run_name(serialized=serialized, metadata=metadata)
-        subagent_type = None
-        if isinstance(inputs, dict):
-            subagent_type = inputs.get("subagent_type")
-        if subagent_type:
-            self._log(run_name, f"HANDOFF subagent={subagent_type}")
+        return
 
 
 def build_pipeline_callbacks(

@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 from time import perf_counter
 from pathlib import Path
-from typing import IO, Optional, Any
+from typing import IO, Optional, Any, Literal
 
 _log_file: Optional[IO[str]] = None
 _PREVIEW_LIMIT = 2000
@@ -55,6 +55,14 @@ def _preview(value: Any, limit: int = _PREVIEW_LIMIT) -> str:
     return rendered
 
 
+def log_pipeline_section(node_name: str, *, phase: Literal["start", "end"] = "start") -> None:
+    """Mark the beginning or completion of a LangGraph pipeline phase."""
+    label = "BEGIN" if phase == "start" else "COMPLETE"
+    write(f"\n{'=' * 60}")
+    write(f"  {label}: {node_name}")
+    write(f"{'=' * 60}")
+
+
 def log_agent_invoke_start(agent_name: str, input_summary: Any = None) -> float:
     """Log the start of a blocking agent/model invocation and return a timer."""
     write(f"  [{agent_name}] INVOKE START")
@@ -90,14 +98,48 @@ def log_agent_invoke_error(agent_name: str, started_at: float, error: Exception)
     )
 
 
+def _summarize_blackboard(board: dict[str, Any]) -> dict[str, Any]:
+    manifest = board.get("manifest") or {}
+    proposed = board.get("proposed") or {}
+    last_review = board.get("last_review") or {}
+    last_test = board.get("last_test") or {}
+    baseline = board.get("baseline") or {}
+    return {
+        "wave": board.get("wave"),
+        "llm_calls": board.get("llm_calls"),
+        "fixer_iterations": board.get("fixer_iterations"),
+        "reviewer_rounds": board.get("reviewer_rounds"),
+        "manifest_coverage": manifest.get("coverage"),
+        "uncovered_packages": manifest.get("uncovered_packages"),
+        "knowledge_notes": len(board.get("knowledge") or []),
+        "proposed_patches": len(proposed.get("patches") or []),
+        "last_review_decision": last_review.get("batch_decision"),
+        "last_test_passed": last_test.get("passed"),
+        "baseline_passed": baseline.get("passed"),
+    }
+
+
+def _compact_node_update(update: Any) -> Any:
+    if not isinstance(update, dict) or "blackboard" not in update:
+        return update
+    compact: dict[str, Any] = {}
+    for key, value in update.items():
+        if key == "blackboard" and isinstance(value, dict):
+            compact["blackboard_summary"] = _summarize_blackboard(value)
+        else:
+            compact[key] = value
+    return compact
+
+
 def log_graph_node_update(node_name: str, update: Any) -> None:
     """
     Log a LangGraph node update payload to the pipeline log sink.
     """
+    payload = _compact_node_update(update)
     try:
-        rendered = json.dumps(update, ensure_ascii=False, default=str)
+        rendered = json.dumps(payload, ensure_ascii=False, default=str)
     except Exception:
-        rendered = str(update)
+        rendered = str(payload)
     write(f"  [graph:{node_name}] STATE  {rendered}")
 
 
@@ -130,131 +172,64 @@ def _message_content(message: Any) -> Any:
     return getattr(message, "content", None)
 
 
-def _message_attr(message: Any, name: str) -> Any:
+def _assistant_tool_calls(message: Any) -> list[Any]:
     if isinstance(message, dict):
-        return message.get(name)
-    return getattr(message, name, None)
+        tool_calls = message.get("tool_calls", []) or []
+        if tool_calls:
+            return tool_calls
+        dict_type = str(message.get("type", "")).lower()
+        role = str(message.get("role", "")).lower()
+        if dict_type in ("ai", "assistant") or role == "assistant":
+            return []
+        return []
+    tool_calls = getattr(message, "tool_calls", None) or []
+    if tool_calls:
+        return tool_calls
+    additional = getattr(message, "additional_kwargs", {}) or {}
+    return additional.get("tool_calls", []) or []
 
 
-def _log_message_debug(agent_name: str, index: int, message: Any) -> None:
-    msg_type = _message_type(message)
+def _assistant_text(message: Any) -> str:
     content = _message_content(message)
-    write(
-        f"  [{agent_name}] MESSAGE[{index}]  "
-        f"type={msg_type} content={_preview(content)}"
-    )
-
-    for field_name in (
-        "tool_calls",
-        "invalid_tool_calls",
-        "additional_kwargs",
-        "response_metadata",
-        "usage_metadata",
-    ):
-        value = _message_attr(message, field_name)
-        if value:
-            write(f"  [{agent_name}] MESSAGE[{index}].{field_name}  {_preview(value)}")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        text_chunks: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                text_chunks.append(part["text"])
+        return "\n".join(text_chunks).strip()
+    return ""
 
 
-def log_agent_actions(agent_name: str, messages: list[Any]) -> None:
+def _is_assistant_message(message: Any) -> bool:
+    if isinstance(message, dict):
+        dict_type = str(message.get("type", "")).lower()
+        role = str(message.get("role", "")).lower()
+        return dict_type in ("ai", "assistant") or role == "assistant"
+    return _message_type(message) == "AIMessage"
+
+
+def log_agent_final_response(agent_name: str, messages: list[Any]) -> None:
     """
-    Log LangChain/LangGraph agent actions from a message list.
-
-    Captures:
-    - tool calls emitted by AI messages
-    - tool responses from ToolMessage entries
-    - final assistant text snippets
+    Log the orchestrator's final assistant text once callbacks have already
+    recorded tool and LLM activity during invoke.
     """
-    write(f"\n{'=' * 60}\n  AGENT: {agent_name}\n{'=' * 60}")
-    emitted = False
     if not messages:
         write(f"  [{agent_name}] INFO  No messages returned by agent.")
         return
-    for index, message in enumerate(messages):
-        _log_message_debug(agent_name, index, message)
-        msg_type = getattr(message, "__class__", type(message)).__name__
-        if isinstance(message, dict):
-            dict_type = str(message.get("type", "")).lower()
-            role = str(message.get("role", "")).lower()
-            if dict_type in ("ai", "assistant") or role == "assistant":
-                tool_calls = message.get("tool_calls", []) or []
-                for call in tool_calls:
-                    name = call.get("name", "unknown_tool") if isinstance(call, dict) else "unknown_tool"
-                    args = call.get("args", {}) if isinstance(call, dict) else {}
-                    fn_obj = call.get("function", {}) if isinstance(call, dict) else {}
-                    if name == "unknown_tool" and isinstance(fn_obj, dict):
-                        name = fn_obj.get("name", "unknown_tool")
-                    if not args and isinstance(fn_obj, dict) and fn_obj.get("arguments"):
-                        args = fn_obj.get("arguments")
-                    try:
-                        args_preview = json.dumps(args, ensure_ascii=False)
-                    except Exception:
-                        args_preview = str(args)
-                    write(f"  [{agent_name}] TOOL CALL  {name}({args_preview})")
-                    emitted = True
-
-                content = message.get("content", "")
-                if isinstance(content, str) and content.strip():
-                    write(f"  [{agent_name}] FINAL RESP  {content.strip()}")
-                    emitted = True
-                elif isinstance(content, list):
-                    text_chunks: list[str] = []
-                    for part in content:
-                        if isinstance(part, dict) and isinstance(part.get("text"), str):
-                            text_chunks.append(part["text"])
-                    joined = "\n".join(text_chunks).strip()
-                    if joined:
-                        write(f"  [{agent_name}] FINAL RESP  {joined}")
-                        emitted = True
-            elif dict_type == "tool" or role == "tool":
-                name = message.get("name", "unknown_tool")
-                content = message.get("content", "")
-                if isinstance(content, list):
-                    content = json.dumps(content, ensure_ascii=False, default=str)
-                write(f"  [{agent_name}] TOOL RESP  {name}: {str(content)}")
-                emitted = True
+    for message in reversed(messages):
+        if not _is_assistant_message(message):
             continue
-        if msg_type == "AIMessage":
-            tool_calls = getattr(message, "tool_calls", None) or []
-            if not tool_calls:
-                additional = getattr(message, "additional_kwargs", {}) or {}
-                tool_calls = additional.get("tool_calls", [])
-            for call in tool_calls:
-                fn_obj = call.get("function", {}) if isinstance(call, dict) else {}
-                name = call.get("name") if isinstance(call, dict) else None
-                if not name:
-                    name = fn_obj.get("name", "unknown_tool")
-                args = call.get("args", {}) if isinstance(call, dict) else {}
-                if not args and fn_obj.get("arguments"):
-                    args = fn_obj.get("arguments")
-                try:
-                    args_preview = json.dumps(args, ensure_ascii=False)
-                except Exception:
-                    args_preview = str(args)
-                write(f"  [{agent_name}] TOOL CALL  {name}({args_preview})")
-                emitted = True
+        if _assistant_tool_calls(message):
+            continue
+        text = _assistant_text(message)
+        if text:
+            write(f"  [{agent_name}] FINAL RESP  {text}")
+            return
+    write(f"  [{agent_name}] INFO  No final assistant text in message history.")
 
-            content = getattr(message, "content", None)
-            if isinstance(content, str) and content.strip():
-                write(f"  [{agent_name}] FINAL RESP  {content.strip()}")
-                emitted = True
-            elif isinstance(content, list):
-                text_chunks: list[str] = []
-                for part in content:
-                    if isinstance(part, dict) and isinstance(part.get("text"), str):
-                        text_chunks.append(part["text"])
-                joined = "\n".join(text_chunks).strip()
-                if joined:
-                    write(f"  [{agent_name}] FINAL RESP  {joined}")
-                    emitted = True
-        elif msg_type == "ToolMessage":
-            name = getattr(message, "name", "unknown_tool")
-            content = getattr(message, "content", "")
-            if isinstance(content, list):
-                content = json.dumps(content, ensure_ascii=False, default=str)
-            write(f"  [{agent_name}] TOOL RESP  {name}: {str(content)}")
-            emitted = True
 
-    if not emitted and messages:
-        types = ", ".join(getattr(m, "__class__", type(m)).__name__ for m in messages)
-        write(f"  [{agent_name}] INFO  No tool/action logs extracted. Message types: {types}")
+def log_agent_actions(agent_name: str, messages: list[Any]) -> None:
+    """Backward-compatible alias for ``log_agent_final_response``."""
+    log_agent_final_response(agent_name, messages)

@@ -5,8 +5,10 @@
 Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). Used by `main.run_pipeline` and graph nodes.
 
 - `configure_log_file()` / `close_log_file()` — lifecycle
-- `log_graph_node_update()` — LangGraph node state JSON
-- `log_agent_invoke_*()` / `log_agent_actions()` — agent summaries
+- `log_pipeline_section()` — `BEGIN` / `COMPLETE` markers for LangGraph phases
+- `log_graph_node_update()` — LangGraph node state (compact `blackboard_summary` when present)
+- `log_agent_invoke_*()` / `log_agent_final_response()` — invoke lifecycle + final assistant text
+- `log_agent_actions()` — alias for `log_agent_final_response()` (no tool replay)
 - `log_structured_output()` — Pydantic formatter results
 
 ## Pipeline callbacks (`pipeline_callbacks.py`)
@@ -14,7 +16,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 `PipelineEventCallbackHandler` mirrors LangChain callback events into the run log:
 
 - LLM start/end/error
-- Tool call/response/error (including `task` handoffs)
+- Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 
 `build_pipeline_callbacks(budget_tracker=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
@@ -32,6 +34,13 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 - `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval
 - `format_budget_log_block()` — append to `logs/run_*.log`
 - `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly)
+
+When fixer iterations are exhausted with patch review still at `revise`, `graph/utils.run_budget_exhaustion_fallback` applies the latest batch and runs tests once before aborting.
+
+## Agent utils (`agent_utils.py`)
+
+- `make_chat_ollama()` — reads `MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_NUM_CTX`, optional per-call `num_predict`, optional `OLLAMA_LLM_TIMEOUT` (httpx timeout via `client_kwargs`)
+- Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default 2048; set `none`/`off` to disable)
 
 Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are written by `evaluation/timemachine_runner.py`; metrics formulas are unchanged.
 
