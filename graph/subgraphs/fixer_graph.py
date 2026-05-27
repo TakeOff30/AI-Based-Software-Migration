@@ -9,17 +9,19 @@ from typing import Any
 
 from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import RunnableConfig
 
-from graph.migrator_findings import collect_migrator_findings, to_prompt_json
-from graph.structured_output import coerce_structured_output
+from graph.migrator_findings import (
+    build_proposed_patch_batch,
+    collect_migrator_findings,
+    to_prompt_json,
+)
 from graph.subgraphs.fixer_state import FixerGraphState
-from models.patching import ProposedPatchBatch
-from system_prompts import fixer_migrator_system_prompt, proposed_patch_formatter_system_prompt
-from tools import diff_tools, filesystem, reporting
-from utils.agent_utils import make_chat_ollama
+from system_prompts import fixer_migrator_system_prompt
+from tools import diff_tools, filesystem
+from utils.agent_utils import extract_first_json_object, make_chat_ollama
 from utils.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
@@ -30,7 +32,7 @@ def _migrator_recursion_limit() -> int:
 
 
 def _merge_invoke_config(
-    config: RunnableConfig | None,
+    config: RunnableConfig,
     *,
     recursion_limit: int,
 ) -> dict[str, Any]:
@@ -43,23 +45,21 @@ def _merge_invoke_config(
 
 
 def fixer_migrator_tools() -> list[StructuredTool]:
-    """Fixer migrator: local file context and diff evidence only."""
+    """Fixer migrator: local file context and partial edits via compute_diff."""
     return [
         StructuredTool.from_function(filesystem.read_file),
         StructuredTool.from_function(diff_tools.compute_diff),
-        StructuredTool.from_function(reporting.append_report_section),
     ]
 
 
 def _extract_task_payload(message_text: str) -> dict[str, Any]:
-    text = message_text.strip()
-    start = text.find("{")
-    if start < 0:
+    payload = extract_first_json_object(message_text)
+    if payload is None:
         raise ValueError("Fixer task message must contain a JSON payload object.")
-    return json.loads(text[start:])
+    return payload
 
 
-def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig | None = None) -> dict[str, Any]:
+def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dict[str, Any]:
     """Parse orchestrator task JSON from the sole HumanMessage."""
     configurable = (config or {}).get("configurable") or {}
     tracker = configurable.get("budget_tracker")
@@ -113,7 +113,7 @@ def _build_fixer_migrator_agent():
 
 def propose_patches_node(
     state: FixerGraphState,
-    config: RunnableConfig | None = None,
+    config: RunnableConfig,
 ) -> dict[str, Any]:
     """ReAct migrator pass; stores ``migrator_findings`` for the formatter."""
     spec_json = to_prompt_json(state.get("migration_spec"))
@@ -136,9 +136,10 @@ def propose_patches_node(
         f"{directives_json}\n\n"
         "Last test snapshot (null before any apply/test):\n"
         f"{last_test_json}\n\n"
-        "Follow the Fixer migrator procedure. Invoke compute_diff once per file that "
-        "needs a code edit per the manifest and directives. Do not use web_search or "
-        "fetch_changelog. The downstream formatter produces ProposedPatchBatch."
+        "Follow the Fixer migrator procedure. Call compute_diff with file_path, "
+        "old_string, and new_string for each distinct change. Do not use web_search or "
+        "fetch_changelog. A downstream builder assembles ProposedPatchBatch from your "
+        "compute_diff outputs."
     )
 
     agent = _build_fixer_migrator_agent()
@@ -162,28 +163,17 @@ def propose_patches_node(
 
 def format_batch_node(
     state: FixerGraphState,
-    config: RunnableConfig | None = None,
+    config: RunnableConfig,
 ) -> dict[str, Any]:
-    """Coerce migrator findings into ``ProposedPatchBatch`` and set ``structured_response``."""
+    """Build ``ProposedPatchBatch`` deterministically from migrator ``compute_diff`` outputs."""
+    _ = config
     findings = state.get("migrator_findings") or {}
-    model = make_chat_ollama(temperature=0.1)
-    invoke_config = _merge_invoke_config(
-        config,
-        recursion_limit=_migrator_recursion_limit(),
+    batch = build_proposed_patch_batch(
+        findings,
+        wave_id=int(state.get("wave_id", 1)),
+        occurrence_manifest=state.get("occurrence_manifest"),
+        prior_proposed=state.get("prior_proposed"),
     )
-    batch = coerce_structured_output(
-        model=model,
-        schema=ProposedPatchBatch,
-        system_prompt=proposed_patch_formatter_system_prompt,
-        findings={
-            **findings,
-            "wave_id": state.get("wave_id", 1),
-            "prior_proposed": state.get("prior_proposed"),
-        },
-        formatter_name="proposed_patch_formatter_agent",
-        invoke_config=invoke_config,
-    )
-    batch = batch.model_copy(update={"wave_id": int(state.get("wave_id", batch.wave_id))})
     return {"structured_response": batch}
 
 
@@ -200,6 +190,7 @@ def _route_after_propose(state: FixerGraphState) -> str:
 
 
 def bump_subgraph_pass_node(state: FixerGraphState) -> dict[str, Any]:
+    """Increment subgraph_pass before retrying propose_patches when directives were ignored."""
     return {"subgraph_pass": int(state.get("subgraph_pass", 1)) + 1}
 
 
