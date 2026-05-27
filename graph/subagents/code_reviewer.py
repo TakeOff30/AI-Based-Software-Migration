@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import StructuredTool
@@ -11,9 +13,17 @@ from graph.blackboard_utils import merge_manifest
 from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, OccurrenceManifest
 from system_prompts import code_reviewer_system_prompt
-from tools import filesystem, reporting
+from tools import filesystem
 
 CODE_REVIEWER_AGENT_NAME = "code-reviewer-agent"
+
+
+def _resolve_repo_path(repo_path: Path) -> str:
+    """Absolute path for tool calls inside the pipeline container."""
+    if repo_path.is_absolute():
+        return str(repo_path)
+    root = Path(os.getenv("PIPELINE_PROJECT_ROOT", "/app"))
+    return str((root / repo_path).resolve())
 
 
 def code_reviewer_tools() -> list[StructuredTool]:
@@ -23,7 +33,6 @@ def code_reviewer_tools() -> list[StructuredTool]:
         StructuredTool.from_function(filesystem.grep_pattern),
         StructuredTool.from_function(filesystem.parse_ast_calls),
         StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(reporting.append_report_section),
     ]
 
 
@@ -61,15 +70,16 @@ def build_code_reviewer_task(
         }
     payload = {
         "migration_spec": spec,
+        "resolved_paths": {
+            "target_repo": _resolve_repo_path(board.spec.target_repo_path),
+            "source_repo": _resolve_repo_path(board.spec.source_repo_path),
+        },
         "baseline_test_run": baseline_payload,
         "prior_manifest": prior_manifest,
         "orchestrator_scoping_hints": orchestrator_hints,
         "changed_packages": sorted(board.spec.sbom_diff.all_changed_packages),
     }
-    return (
-        "Locate migration-relevant call sites and return OccurrenceManifest.\n\n"
-        f"{json.dumps(payload, indent=2, default=str)}"
-    )
+    return json.dumps(payload, indent=2, default=str)
 
 
 def apply_code_reviewer_result(board: Blackboard, task_tool_content: str) -> OccurrenceManifest:

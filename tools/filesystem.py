@@ -5,6 +5,18 @@ import fnmatch
 from utils.agent_utils import tool_guard
 
 
+def _normalize_file_extensions(file_extensions: list[str] | None) -> set[str] | None:
+    """Accept ``py`` or ``.py``; compare against ``Path.suffix`` (always dotted)."""
+    if not file_extensions:
+        return None
+    normalized: set[str] = set()
+    for ext in file_extensions:
+        if not ext:
+            continue
+        normalized.add(ext if ext.startswith(".") else f".{ext}")
+    return normalized or None
+
+
 def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
     """
     Return True if the path matches any of the exclude patterns.
@@ -98,7 +110,7 @@ def grep_pattern(
     if not root.is_dir():
         return {"status": "error", "message": f"Not a directory: {directory}"}
 
-    extensions = set(file_extensions) if file_extensions else None
+    extensions = _normalize_file_extensions(file_extensions)
     candidate_paths = [p for p in root.rglob("*") if p.is_file()]
     if extensions:
         candidate_paths = [p for p in candidate_paths if p.suffix in extensions]
