@@ -15,6 +15,8 @@ from deepagents.profiles.harness.harness_profiles import (
 )
 from langchain_core.messages import HumanMessage
 
+from langchain_core.callbacks import BaseCallbackHandler
+
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.orchestrator_tools import build_orchestrator_tools
 from graph.subagents.code_reviewer import build_code_reviewer_subagent
@@ -36,12 +38,14 @@ from utils.budget_tracker import (
     outcome_from_budget_exc,
 )
 from utils import (
-    log_agent_actions,
+    log_agent_final_response,
     log_agent_invoke_end,
     log_agent_invoke_error,
     log_agent_invoke_start,
+    log_pipeline_section,
     log_write,
 )
+from graph.utils import run_budget_exhaustion_fallback
 from utils.pipeline_callbacks import build_pipeline_callbacks
 
 logger = logging.getLogger(__name__)
@@ -64,6 +68,7 @@ def _register_migration_harness() -> None:
                 "write_file",
                 "edit_file",
                 "execute",
+                "task",
             }
         ),
     )
@@ -96,7 +101,9 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
         "task_examples": examples,
     }
     return (
-        "Run the migration orchestration workflow to completion.\n\n"
+        "Run the migration orchestration workflow to completion. "
+        "Use run_code_reviewer, run_web_search, run_fixer, and run_patch_reviewer tools "
+        "(not the task tool). Task payloads for reference:\n\n"
         f"{json.dumps(payload, indent=2, default=str)}"
     )
 
@@ -121,9 +128,12 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
         )
     if (
         tests_passed
-        and review is not None
-        and review.batch_decision == "approve"
         and board.proposed is not None
+        and review is not None
+        and (
+            review.batch_decision == "approve"
+            or (review.batch_decision == "revise" and board.review_bypassed)
+        )
     ):
         return MigrationOutcome(
             status="success",
@@ -138,7 +148,12 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
         )
     reason = "Orchestrator finished without passing tests and approved patch review."
     if review and review.batch_decision == "revise":
-        reason = "Patch review requested revise; orchestrator stopped."
+        if board.review_bypassed and last_test and not last_test.passed:
+            reason = "Patch review requested revise; budget fallback apply ran but tests still failed."
+        elif board.review_bypassed:
+            reason = "Patch review requested revise; budget fallback apply ran but tests did not pass."
+        else:
+            reason = "Patch review requested revise; orchestrator stopped."
     elif review and review.batch_decision == "abort":
         reason = review.reviewer_summary or "Patch reviewer aborted."
     elif last_test and not last_test.passed:
@@ -160,6 +175,7 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
 def build_orchestrator_agent(
     board: Blackboard,
     tracker: BudgetTracker,
+    callbacks: list[BaseCallbackHandler] | None = None,
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
@@ -172,7 +188,7 @@ def build_orchestrator_agent(
     ]
     return create_deep_agent(
         model=model,
-        tools=build_orchestrator_tools(board, tracker),
+        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
         system_prompt=orchestrator_system_prompt,
         subagents=subagents,
         name="migration_orchestrator",
@@ -197,13 +213,18 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
             "outcome": outcome.model_dump(mode="json"),
         }
 
-    agent = build_orchestrator_agent(board, tracker)
-    user_message = build_orchestrator_initial_message(board)
     callbacks = build_pipeline_callbacks(budget_tracker=tracker)
+    agent = build_orchestrator_agent(board, tracker, callbacks=callbacks)
+    user_message = build_orchestrator_initial_message(board)
+    log_pipeline_section("deep_orchestrator", phase="start")
+    log_write("  [deep_orchestrator] Starting migration orchestrator agent...")
     started_config: dict[str, Any] = {
         "recursion_limit": _orchestrator_recursion_limit(),
         "callbacks": callbacks,
-        "metadata": {"run_name": "migration_orchestrator"},
+        "metadata": {
+            "run_name": "migration_orchestrator",
+            "lc_agent_name": "migration_orchestrator",
+        },
         "configurable": {
             "budget_tracker": tracker,
             "blackboard": board,
@@ -222,7 +243,10 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
-        outcome = outcome_from_budget_exc(exc)
+        run_budget_exhaustion_fallback(board, tracker)
+        outcome = derive_migration_outcome(board)
+        if outcome.status != "success":
+            outcome = outcome_from_budget_exc(exc)
         log_write(format_budget_log_block(board, limits))
         return {
             "blackboard": board.model_dump(mode="json"),
@@ -233,12 +257,15 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         raise
 
     messages = result.get("messages", [])
-    log_agent_actions("migration_orchestrator", messages)
+    log_agent_final_response("migration_orchestrator", messages)
     sync_blackboard_from_messages(board, messages)
+    if tracker.check_fixer_budget() is not None:
+        run_budget_exhaustion_fallback(board, tracker)
     outcome = derive_migration_outcome(board)
     log_write(format_budget_log_block(board, limits))
     if outcome.status == "abort":
         logger.info("Orchestrator finished: %s", outcome.abort_reason)
+    log_pipeline_section("deep_orchestrator", phase="end")
 
     return {
         "blackboard": board.model_dump(mode="json"),
