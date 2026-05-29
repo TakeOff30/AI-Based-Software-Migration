@@ -21,6 +21,26 @@ RESULTS_DIR = Path("evaluation/results")
 
 DEFAULT_PYTHON_VERSION = "3.12"
 
+_POETRY_MIRROR_MARKER = "[[tool.poetry.source]]"
+_POETRY_LOCK_RUN = "RUN pip install poetry && poetry lock --no-interaction"
+
+
+def _prepare_task_dockerfile_text(dockerfile_text: str) -> str:
+    """Insert ``poetry lock`` after mirror source injection for Poetry-based tasks."""
+    if _POETRY_MIRROR_MARKER not in dockerfile_text:
+        return dockerfile_text
+    if _POETRY_LOCK_RUN in dockerfile_text:
+        return dockerfile_text
+
+    out: list[str] = []
+    for line in dockerfile_text.splitlines():
+        out.append(line)
+        if _POETRY_MIRROR_MARKER in line and line.strip().upper().startswith("RUN"):
+            out.append(_POETRY_LOCK_RUN)
+    trailing_newline = dockerfile_text.endswith("\n")
+    text = "\n".join(out)
+    return f"{text}\n" if trailing_newline else text
+
 
 def _host_bind_mount_path(repo_under_workspace: Path) -> Path:
     """Host path for ``docker run -v``. Daemon resolves binds on the host; Compose maps ``./workspace`` ↔ ``/app/workspace``."""
@@ -57,7 +77,8 @@ def _build_docker_image(task: dict, target_path: Path) -> tuple[str, str]:
     workdir = _parse_workdir(task["dockerfile"])
 
     with tempfile.TemporaryDirectory() as tmp:
-        dockerfile_path = task_loader.build_task_dockerfile(task, Path(tmp))
+        dockerfile_path = Path(tmp) / f"{escaped}.Dockerfile"
+        dockerfile_path.write_text(_prepare_task_dockerfile_text(task["dockerfile"]))
         container_context = target_path.parent.resolve()
         container_repo_copy = container_context / escaped
 

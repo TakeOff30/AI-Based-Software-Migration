@@ -51,10 +51,21 @@ def _clone_at_commit(repo_url: str, commit_hash: str, dest: Path) -> None:
 
 
 def _apply_patch(patch: str, repo_dir: Path) -> None:
+    """Apply a TimeMachine benchmark patch using full repo-relative paths (-p0)."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as f:
         f.write(patch)
         patch_file = f.name
     try:
-        subprocess.run(["git", "apply", patch_file], cwd=repo_dir, check=True)
+        result = subprocess.run(
+            ["git", "apply", "-p0", "--whitespace=nowarn", "--verbose", patch_file],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise RuntimeError(
+                f"git apply failed in {repo_dir} (exit {result.returncode}).\n{detail}"
+            )
     finally:
         os.unlink(patch_file)
