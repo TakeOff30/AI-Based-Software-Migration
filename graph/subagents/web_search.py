@@ -11,7 +11,7 @@ from graph.blackboard_utils import merge_research
 from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt
-from tools import knowledge, reporting
+from tools import knowledge
 
 WEB_SEARCH_AGENT_NAME = "web-search-agent"
 
@@ -20,7 +20,6 @@ def web_search_tools() -> list[StructuredTool]:
     return [
         StructuredTool.from_function(knowledge.fetch_changelog),
         StructuredTool.from_function(knowledge.web_search),
-        StructuredTool.from_function(reporting.append_report_section),
     ]
 
 
@@ -42,6 +41,7 @@ def build_web_search_task(
     *,
     target_packages: list[str] | None = None,
     focus_apis: list[str] | None = None,
+    orchestrator_instructions: str | None = None,
 ) -> str:
     spec = board.spec.model_dump(mode="json")
     packages = target_packages or sorted(board.spec.sbom_diff.all_changed_packages)
@@ -57,12 +57,9 @@ def build_web_search_task(
         "manifest_packages_found": (
             board.manifest.packages_found if board.manifest else {}
         ),
+        "orchestrator_instructions": orchestrator_instructions,
     }
-    return (
-        "Research breaking changes and migration patterns for the target packages. "
-        "Return ResearchDigest.\n\n"
-        f"{json.dumps(payload, indent=2, default=str)}"
-    )
+    return json.dumps(payload, indent=2, default=str)
 
 
 def apply_web_search_result(board: Blackboard, task_tool_content: str) -> ResearchDigest:

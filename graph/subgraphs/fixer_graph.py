@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from typing import Any
@@ -11,9 +10,11 @@ from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
+from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 
 from graph.migrator_findings import (
+    augment_migrator_findings,
     build_proposed_patch_batch,
     collect_migrator_findings,
     to_prompt_json,
@@ -26,9 +27,19 @@ from utils.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_FIXER_NUM_PREDICT = 4096
+
+
+def fixer_num_predict() -> int | None:
+    """Max generated tokens for fixer migrator LLM calls (``FIXER_NUM_PREDICT``)."""
+    raw = os.getenv("FIXER_NUM_PREDICT", str(_DEFAULT_FIXER_NUM_PREDICT)).strip()
+    if not raw or raw.lower() in ("none", "off"):
+        return None
+    return int(raw)
+
 
 def _migrator_recursion_limit() -> int:
-    return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "48")))
+    return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "40")))
 
 
 def _merge_invoke_config(
@@ -104,11 +115,40 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
 
 def _build_fixer_migrator_agent():
     return create_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_ollama(
+            temperature=0.1,
+            num_predict=fixer_num_predict(),
+        ),
         tools=fixer_migrator_tools(),
         system_prompt=fixer_migrator_system_prompt,
         name="fixer_migrator_agent",
     )
+
+
+def _invoke_migrator_collecting_messages(
+    agent: Any,
+    user_message: str,
+    invoke_config: dict[str, Any],
+) -> list[BaseMessage]:
+    """Stream the agent's full message state so every ``compute_diff`` tool result is kept.
+
+    Using ``stream_mode="values"`` yields the cumulative conversation after each step, so
+    the final (often short) agent turn cannot drop earlier ``ToolMessage`` outputs, and a
+    recursion-limit stop still retains the last complete snapshot.
+    """
+    messages: list[BaseMessage] = []
+    inputs = {"messages": [{"role": "user", "content": user_message}]}
+    try:
+        for state in agent.stream(inputs, invoke_config, stream_mode="values"):
+            if isinstance(state, dict) and state.get("messages"):
+                messages = state["messages"]
+    except GraphRecursionError as exc:
+        logger.warning(
+            "fixer_migrator_agent hit recursion limit; keeping %d message(s): %s",
+            len(messages),
+            exc,
+        )
+    return messages
 
 
 def propose_patches_node(
@@ -147,13 +187,8 @@ def propose_patches_node(
         config,
         recursion_limit=_migrator_recursion_limit(),
     )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": user_message}]},
-        invoke_config,
-    )
-
-    messages: list[BaseMessage] = result.get("messages", [])
-    findings = collect_migrator_findings(messages)
+    messages = _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
+    findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
     if state.get("fixer_directives") and not findings.get("essential_tool_outputs"):
         logger.warning(
             "fixer_migrator_agent returned no compute_diff outputs while fixer_directives were set."

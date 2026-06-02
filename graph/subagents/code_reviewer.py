@@ -54,8 +54,10 @@ def build_code_reviewer_task(
     board: Blackboard,
     *,
     orchestrator_hints: str | None = None,
+    orchestrator_instructions: str | None = None,
 ) -> str:
     """Task brief passed to ``task(name='code-reviewer-agent', task=...)``."""
+    instructions = orchestrator_instructions if orchestrator_instructions is not None else orchestrator_hints
     spec = board.spec.model_dump(mode="json")
     baseline_payload: Any = None
     if board.baseline is not None:
@@ -76,7 +78,8 @@ def build_code_reviewer_task(
         },
         "baseline_test_run": baseline_payload,
         "prior_manifest": prior_manifest,
-        "orchestrator_scoping_hints": orchestrator_hints,
+        "orchestrator_scoping_hints": instructions,
+        "orchestrator_instructions": instructions,
         "changed_packages": sorted(board.spec.sbom_diff.all_changed_packages),
     }
     return json.dumps(payload, indent=2, default=str)

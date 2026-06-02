@@ -16,6 +16,19 @@ from utils.budget_tracker import BudgetTracker
 FIXER_AGENT_NAME = "fixer-agent"
 
 
+def _summarize_prior_proposed(batch: ProposedPatchBatch | None) -> dict[str, Any] | None:
+    """Compact prior wave summary for fixer prompts (avoid re-sending full diffs)."""
+    if batch is None:
+        return None
+    return {
+        "wave_id": batch.wave_id,
+        "fixer_summary": batch.fixer_summary,
+        "patch_count": len(batch.patches),
+        "patch_file_paths": [patch.file_path for patch in batch.patches],
+        "api_mappings": batch.api_mappings,
+    }
+
+
 def build_fixer_compiled_subagent(
     budget_tracker: BudgetTracker | None = None,
 ) -> CompiledSubAgent:
@@ -30,15 +43,17 @@ def build_fixer_compiled_subagent(
     }
 
 
-def build_fixer_task(board: Blackboard) -> str:
+def build_fixer_task(
+    board: Blackboard,
+    *,
+    orchestrator_instructions: str | None = None,
+) -> str:
     """Task brief passed to ``task(name='fixer-agent', task=...)``."""
     spec = board.spec.model_dump(mode="json")
     manifest_payload: Any = None
     if board.manifest is not None:
         manifest_payload = board.manifest.model_dump(mode="json")
-    prior_payload: Any = None
-    if board.proposed is not None:
-        prior_payload = board.proposed.model_dump(mode="json")
+    prior_payload: Any = _summarize_prior_proposed(board.proposed)
     last_test_payload: Any = None
     if board.last_test is not None:
         last_test_payload = board.last_test.model_dump(mode="json")
@@ -51,11 +66,9 @@ def build_fixer_task(board: Blackboard) -> str:
         "fixer_directives": board.fixer_directives,
         "last_test": last_test_payload,
         "wave_id": board.wave + 1,
+        "orchestrator_instructions": orchestrator_instructions,
     }
-    return (
-        "Propose migration patches; subgraph returns ProposedPatchBatch as structured_response.\n\n"
-        f"{json.dumps(payload, indent=2, default=str)}"
-    )
+    return json.dumps(payload, indent=2, default=str)
 
 
 def apply_fixer_result(board: Blackboard, task_tool_content: str) -> ProposedPatchBatch:

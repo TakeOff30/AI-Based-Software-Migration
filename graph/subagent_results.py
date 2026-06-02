@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -10,6 +9,25 @@ from pydantic import BaseModel
 from utils.agent_utils import extract_last_valid_json
 
 T = TypeVar("T", bound=BaseModel)
+
+_ORCHESTRATOR_INSTRUCTIONS_HEADER = "Orchestrator instructions:"
+_TASK_PAYLOAD_HEADER = "Task payload (JSON):"
+
+
+def format_subagent_task_message(
+    json_payload: str,
+    orchestrator_instructions: str | None = None,
+) -> str:
+    """Build a two-part HumanMessage brief for subagent handoffs."""
+    instructions = (orchestrator_instructions or "").strip()
+    if not instructions:
+        return json_payload
+    return (
+        f"{_ORCHESTRATOR_INSTRUCTIONS_HEADER}\n"
+        f"{instructions}\n\n"
+        f"{_TASK_PAYLOAD_HEADER}\n"
+        f"{json_payload}"
+    )
 
 
 def parse_subagent_structured_output(content: str, schema: type[T]) -> T:

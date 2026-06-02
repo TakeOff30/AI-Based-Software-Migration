@@ -10,9 +10,11 @@ from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
 from models.testing import TestFailure, TestRunSnapshot
 from models.input_layer import MigrationSpec
 from tools import diff_tools, execution, write_tools
+from utils.budget_tracker import BudgetTracker
 
 _TEST_TAIL_LINES = 2500
 _REPORT_RAW_MAX_LINES = 150
+_ORCHESTRATOR_OUTPUT_TAIL_CHARS = 1500
 
 
 def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) -> str:
@@ -20,10 +22,6 @@ def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) ->
     if len(lines) <= max_lines:
         return raw_output
     return "\n".join(lines[-max_lines:])
-
-
-def _is_test_file(path: Path) -> bool:
-    return path.name.startswith("test_") or path.name.endswith("_test.py")
 
 
 def _resolve_patch_path(file_path: str, target_root: Path, source_root: Path) -> Path:
@@ -94,13 +92,6 @@ def _apply_patch(
             error="Refused to write outside target repository.",
         )
 
-    if _is_test_file(resolved_path):
-        return PatchResult(
-            file_path=effective_file_path,
-            status="skipped",
-            error="Skipped test file patch.",
-        )
-
     write_tools.ensure_directory(str(resolved_path.parent))
 
     if not patch.unified_diff:
@@ -129,11 +120,13 @@ def _apply_patch(
     )
 
 
-def apply_proposed_batch(board: Blackboard) -> ExecutionReport:
-    """Apply ``board.proposed`` after patch review approval."""
+def apply_proposed_batch(board: Blackboard, *, allow_revise: bool = False) -> ExecutionReport:
+    """Apply ``board.proposed`` after patch review approval (or when ``allow_revise``)."""
     if board.proposed is None:
         return ExecutionReport(results=[], iteration=board.wave)
-    if board.last_review is None or board.last_review.batch_decision != "approve":
+    if not allow_revise and (
+        board.last_review is None or board.last_review.batch_decision != "approve"
+    ):
         raise ValueError("Cannot apply patches before patch-reviewer approval.")
 
     spec = board.spec
@@ -148,6 +141,27 @@ def apply_proposed_batch(board: Blackboard) -> ExecutionReport:
     return report
 
 
+def _infer_collection_errors(raw_output: str) -> int:
+    if not raw_output.strip():
+        return 0
+    tail = raw_output[-16000:]
+    collected = re.search(
+        r"collected\s+(\d+)\s+items\s*/\s*(\d+)\s+errors?",
+        tail,
+        flags=re.IGNORECASE,
+    )
+    if collected and int(collected.group(1)) == 0:
+        return int(collected.group(2))
+    interrupted = re.search(
+        r"Interrupted:\s*(\d+)\s+errors?\s+during\s+collection",
+        tail,
+        flags=re.IGNORECASE,
+    )
+    if interrupted:
+        return int(interrupted.group(1))
+    return len(re.findall(r"ERROR collecting", tail, flags=re.IGNORECASE))
+
+
 def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
     if not raw_output.strip():
         return (0, 0, 0)
@@ -157,11 +171,40 @@ def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
         p_s, f_s = pytest_matches[-1]
         passed_n, failed_n = int(p_s), int(f_s or 0)
         return (passed_n + failed_n, passed_n, failed_n)
+    failed_only = re.search(r"(\d+)\s+failed(?:,\s*(\d+)\s+passed)?", tail, flags=re.IGNORECASE)
+    if failed_only:
+        failed_n = int(failed_only.group(1))
+        passed_n = int(failed_only.group(2) or 0)
+        return (passed_n + failed_n, passed_n, failed_n)
     m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
     if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
         n = int(m.group(1))
         return (n, n, 0)
     return (0, 0, 0)
+
+
+def _infer_failure_kind(
+    *,
+    snapshot_status: str,
+    passed: bool,
+    timed_out: bool,
+    total_tests: int,
+    failed_tests: int,
+    collection_errors: int,
+) -> str:
+    if passed:
+        return "none"
+    if timed_out or snapshot_status == "timeout":
+        return "timeout"
+    if snapshot_status == "error":
+        return "error"
+    if collection_errors > 0 and total_tests == 0:
+        return "collection"
+    if failed_tests > 0 or total_tests > 0:
+        return "test_failure"
+    if collection_errors > 0:
+        return "collection"
+    return "test_failure"
 
 
 def _tests_green(test_result: dict[str, Any]) -> bool:
@@ -177,18 +220,29 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
         return TestRunSnapshot(
             status="error",
             passed=False,
+            failure_kind="error",
             raw_output_tail=str(test_result.get("message", test_result))[:80_000],
         )
     if test_result.get("timed_out"):
         return TestRunSnapshot(
             status="timeout",
             passed=False,
+            failure_kind="timeout",
             raw_output_tail=_report_raw_tail(test_result.get("raw_output") or ""),
         )
     raw = test_result.get("raw_output") or ""
     total, passed_n, failed_n = _infer_test_counts(raw)
+    collection_errors = _infer_collection_errors(raw)
     passed = _tests_green(test_result)
     status: str = "success" if passed else "failure"
+    failure_kind = _infer_failure_kind(
+        snapshot_status=status,
+        passed=passed,
+        timed_out=bool(test_result.get("timed_out")),
+        total_tests=total,
+        failed_tests=failed_n,
+        collection_errors=collection_errors,
+    )
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
         passed=passed,
@@ -197,7 +251,71 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
         total_tests=total,
         passed_tests=passed_n,
         failed_tests=failed_n,
+        collection_errors=collection_errors,
+        failure_kind=failure_kind,  # type: ignore[arg-type]
     )
+
+
+def build_test_run_summary(snapshot: TestRunSnapshot) -> str:
+    if snapshot.passed:
+        if snapshot.total_tests:
+            return f"All {snapshot.total_tests} test(s) passed."
+        return "Tests passed."
+    if snapshot.failure_kind == "collection":
+        return (
+            f"pytest failed during collection ({snapshot.collection_errors} error(s)); "
+            "0 tests executed."
+        )
+    if snapshot.failure_kind == "timeout":
+        return "Test run timed out."
+    if snapshot.failure_kind == "error":
+        return "Test command failed to run."
+    if snapshot.failed_tests:
+        return f"{snapshot.failed_tests} of {snapshot.total_tests} test(s) failed."
+    if snapshot.total_tests == 0:
+        return "Tests did not pass; no tests were executed (see output_tail)."
+    return "Tests did not pass."
+
+
+def build_test_run_tool_response(snapshot: TestRunSnapshot) -> dict[str, Any]:
+    response: dict[str, Any] = {
+        "status": "ok",
+        "passed": snapshot.passed,
+        "total_tests": snapshot.total_tests,
+        "failed_tests": snapshot.failed_tests,
+        "collection_errors": snapshot.collection_errors,
+        "failure_kind": snapshot.failure_kind,
+        "summary": build_test_run_summary(snapshot),
+        "next_action": None if snapshot.passed else "run_fixer",
+    }
+    if not snapshot.passed and snapshot.raw_output_tail.strip():
+        response["output_tail"] = snapshot.raw_output_tail[-_ORCHESTRATOR_OUTPUT_TAIL_CHARS:]
+    return response
+
+
+def run_budget_exhaustion_fallback(board: Blackboard, tracker: BudgetTracker) -> bool:
+    """
+    When the fixer iteration budget is exhausted but patch review is still ``revise``,
+    apply the latest proposed batch once and run tests.
+
+    Returns True when tests pass after this fallback apply.
+    """
+    if board.proposed is None or not board.proposed.patches:
+        return False
+    review = board.last_review
+    if review is None or review.batch_decision != "revise":
+        return False
+    if tracker.check_fixer_budget() is None:
+        return False
+
+    try:
+        apply_proposed_batch(board, allow_revise=True)
+        board.review_bypassed = True
+    except ValueError:
+        return False
+
+    snapshot = run_migration_tests(board)
+    return snapshot.passed
 
 
 def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
@@ -213,11 +331,10 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     else:
         snapshot = build_test_run_snapshot(test_result)
         if not snapshot.passed and not snapshot.failures:
-            snapshot = snapshot.model_copy(
-                update={
-                    "failures": parse_test_failures_from_raw(snapshot.raw_output_tail),
-                }
-            )
+            failures = parse_test_failures_from_raw(snapshot.raw_output_tail)
+            if not failures:
+                failures = parse_collection_failures_from_raw(snapshot.raw_output_tail)
+            snapshot = snapshot.model_copy(update={"failures": failures})
     board.last_test = snapshot
     return snapshot
 
@@ -226,6 +343,11 @@ def format_test_failures_as_directives(snapshot: TestRunSnapshot) -> str:
     if snapshot.passed:
         return ""
     parts: list[str] = []
+    if snapshot.failure_kind == "collection" and snapshot.collection_errors:
+        parts.append(
+            f"pytest collection failed with {snapshot.collection_errors} error(s); "
+            "0 tests executed."
+        )
     if snapshot.raw_output_tail.strip():
         parts.append(f"Test output tail:\n{snapshot.raw_output_tail[-4000:]}")
     for failure in snapshot.failures:
@@ -259,6 +381,39 @@ def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
                 if ":" in line and ("Error" in line or "Exception" in line):
                     error_type = line.split(":", 1)[0].strip().split()[-1]
                     break
+        failures.append(
+            TestFailure(
+                test_id=test_id,
+                error_type=error_type,
+                error_message=error_message,
+                traceback=chunk,
+            )
+        )
+    return failures[:20]
+
+
+def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:
+    failures: list[TestFailure] = []
+    error_blocks = re.split(r"\n=+ ERRORS =+\n", raw_output)
+    if len(error_blocks) < 2:
+        return failures
+    body = error_blocks[-1].split("= short test summary info =")[0]
+    for chunk in re.split(r"\n_{5,}\n", body):
+        chunk = chunk.strip()
+        if not chunk or "ERROR collecting" not in chunk:
+            continue
+        first_line = chunk.splitlines()[0] if chunk else ""
+        test_id = None
+        match = re.search(r"ERROR collecting\s+(\S+)", first_line, flags=re.IGNORECASE)
+        if match:
+            test_id = match.group(1)
+        error_type = "CollectionError"
+        error_message = chunk[:500]
+        for line in chunk.splitlines():
+            if ":" in line and ("Error" in line or "Exception" in line):
+                error_type = line.split(":", 1)[0].strip().split()[-1]
+                error_message = line.split(":", 1)[1].strip()[:500]
+                break
         failures.append(
             TestFailure(
                 test_id=test_id,

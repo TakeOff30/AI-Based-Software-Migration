@@ -14,12 +14,21 @@ from graph.orchestrator_delegate import (
     invoke_patch_reviewer,
     invoke_web_search,
 )
+from graph.blackboard_utils import merge_patch_review
+from graph.pipeline_errors import (
+    SubagentOutputError,
+    SubagentPreconditionError,
+    build_subagent_error_response,
+    subagent_error_from_exception,
+)
 from graph.utils import (
     apply_proposed_batch,
+    build_test_run_tool_response,
     format_test_failures_as_directives,
     run_migration_tests,
 )
 from models import Blackboard
+from models.patching import PatchReview
 from utils.budget_tracker import BudgetExceeded, BudgetTracker
 
 
@@ -38,6 +47,8 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
         "proposed_patches": len(board.proposed.patches) if board.proposed else 0,
         "last_review_decision": review.batch_decision if review else None,
         "last_test_passed": last_test.passed if last_test else None,
+        "last_test_failure_kind": last_test.failure_kind if last_test else None,
+        "last_test_collection_errors": last_test.collection_errors if last_test else None,
         "fixer_directives_set": bool(board.fixer_directives),
     }
 
@@ -47,6 +58,7 @@ class OrchestratorToolContext:
     board: Blackboard
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
+    _reviewer_failed_for_wave: int | None = None
 
     def _check_llm_budget(self) -> None:
         if self.tracker.check_llm_budget():
@@ -90,30 +102,26 @@ class OrchestratorToolContext:
         snapshot = run_migration_tests(self.board)
         if not snapshot.passed:
             self.board.fixer_directives = format_test_failures_as_directives(snapshot)
-        return {
-            "status": "ok",
-            "passed": snapshot.passed,
-            "failed_tests": snapshot.failed_tests,
-            "total_tests": snapshot.total_tests,
-        }
+        return build_test_run_tool_response(snapshot)
 
-    def run_code_reviewer(self, orchestrator_hints: str = "") -> dict[str, Any]:
+    def run_code_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run code-reviewer-agent from the current blackboard (built-in task JSON)."""
         self._check_llm_budget()
         try:
             return invoke_code_reviewer(
                 self.board,
                 self.tracker,
-                orchestrator_hints=orchestrator_hints or None,
+                orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
         except Exception as exc:
-            return {"status": "error", "subagent": "code-reviewer-agent", "message": str(exc)}
+            return subagent_error_from_exception("code-reviewer-agent", exc)
 
     def run_web_search(
         self,
         target_packages: str = "",
         focus_apis: str = "",
+        orchestrator_instructions: str = "",
     ) -> dict[str, Any]:
         """Run web-search-agent from the current blackboard (built-in task JSON)."""
         self._check_llm_budget()
@@ -125,12 +133,13 @@ class OrchestratorToolContext:
                 self.tracker,
                 target_packages=packages,
                 focus_apis=apis,
+                orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
         except Exception as exc:
-            return {"status": "error", "subagent": "web-search-agent", "message": str(exc)}
+            return subagent_error_from_exception("web-search-agent", exc)
 
-    def run_fixer(self) -> dict[str, Any]:
+    def run_fixer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run fixer-agent from the current blackboard (built-in task JSON)."""
         self._check_llm_budget()
         if self.tracker.check_fixer_budget():
@@ -138,17 +147,83 @@ class OrchestratorToolContext:
                 "fixer_iterations", limits=self.tracker.limits, board=self.board
             )
         try:
-            return invoke_fixer(self.board, self.tracker, callbacks=self.callbacks)
+            result = invoke_fixer(
+                self.board,
+                self.tracker,
+                orchestrator_instructions=orchestrator_instructions or None,
+                callbacks=self.callbacks,
+            )
         except Exception as exc:
-            return {"status": "error", "subagent": "fixer-agent", "message": str(exc)}
+            return subagent_error_from_exception(
+                "fixer-agent",
+                exc,
+                next_action="run_fixer",
+            )
 
-    def run_patch_reviewer(self) -> dict[str, Any]:
+        self._reviewer_failed_for_wave = None
+        return result
+
+    def run_patch_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run patch-reviewer-agent from the current blackboard (built-in task JSON)."""
         self._check_llm_budget()
+        if self.board.proposed is None or not self.board.proposed.patches:
+            return build_subagent_error_response(
+                subagent="patch-reviewer-agent",
+                error_code="precondition_failed",
+                message="No proposed patches to review; call run_fixer() first.",
+                retry_allowed=False,
+                next_action="run_fixer",
+            )
+
+        wave_id = self.board.proposed.wave_id
+        if self._reviewer_failed_for_wave == wave_id:
+            return build_subagent_error_response(
+                subagent="patch-reviewer-agent",
+                error_code="subagent_failure",
+                message=(
+                    "Patch reviewer already failed for this wave; call run_fixer() "
+                    "before run_patch_reviewer()."
+                ),
+                retry_allowed=False,
+                next_action="run_fixer",
+            )
+
         try:
-            return invoke_patch_reviewer(self.board, self.tracker, callbacks=self.callbacks)
+            return invoke_patch_reviewer(
+                self.board,
+                self.tracker,
+                orchestrator_instructions=orchestrator_instructions or None,
+                callbacks=self.callbacks,
+            )
+        except SubagentPreconditionError as exc:
+            return subagent_error_from_exception("patch-reviewer-agent", exc)
         except Exception as exc:
-            return {"status": "error", "subagent": "patch-reviewer-agent", "message": str(exc)}
+            self._reviewer_failed_for_wave = wave_id
+            message = str(exc)
+            merge_patch_review(
+                self.board,
+                PatchReview(
+                    items=[],
+                    batch_decision="revise",
+                    reviewer_summary=(
+                        "Patch reviewer failed: "
+                        f"{message}. Call run_fixer(); do not retry run_patch_reviewer "
+                        "on this batch without a new fixer wave."
+                    ),
+                ),
+            )
+            error_code = (
+                "invalid_subagent_output"
+                if isinstance(exc, SubagentOutputError)
+                else "subagent_failure"
+            )
+            return build_subagent_error_response(
+                subagent="patch-reviewer-agent",
+                error_code=error_code,
+                message=message,
+                retry_allowed=False,
+                next_action="run_fixer",
+            )
 
 
 def build_orchestrator_tools(

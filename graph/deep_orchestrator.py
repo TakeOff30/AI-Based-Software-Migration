@@ -14,6 +14,7 @@ from deepagents.profiles.harness.harness_profiles import (
     register_harness_profile,
 )
 from langchain_core.messages import HumanMessage
+from langgraph.errors import GraphRecursionError
 
 from langchain_core.callbacks import BaseCallbackHandler
 
@@ -23,10 +24,6 @@ from graph.subagents.code_reviewer import build_code_reviewer_subagent
 from graph.subagents.fixer import build_fixer_compiled_subagent
 from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
-from graph.subagents.code_reviewer import build_code_reviewer_task
-from graph.subagents.web_search import build_web_search_task
-from graph.subagents.fixer import build_fixer_task
-from graph.subagents.patch_reviewer import build_patch_reviewer_task
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
 from utils.agent_utils import make_chat_ollama
@@ -69,6 +66,13 @@ def _register_migration_harness() -> None:
                 "edit_file",
                 "execute",
                 "task",
+                "read_file",
+                "list_files",
+                "grep_pattern",
+                "glob",
+                "ls",
+                "get_imports",
+                "parse_ast_calls",
             }
         ),
     )
@@ -82,15 +86,8 @@ def _orchestrator_recursion_limit() -> int:
 
 
 def build_orchestrator_initial_message(board: Blackboard) -> str:
-    """Seed prompt with spec summary and example task payloads."""
+    """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
-    examples = {
-        "code_reviewer_task_example": build_code_reviewer_task(board),
-        "web_search_task_example": build_web_search_task(board),
-        "fixer_task_example": build_fixer_task(board),
-    }
-    if board.proposed is not None:
-        examples["patch_reviewer_task_example"] = build_patch_reviewer_task(board)
     payload = {
         "migration_spec_summary": {
             "target_repo_path": str(spec.target_repo_path),
@@ -98,12 +95,26 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "max_retries": spec.max_retries,
         },
         "baseline_passed": board.baseline.passed if board.baseline else None,
-        "task_examples": examples,
+        "run_tools": [
+            "run_code_reviewer",
+            "run_web_search",
+            "run_fixer",
+            "run_patch_reviewer",
+            "read_blackboard_status",
+            "apply_approved_patches",
+            "run_tests_after_apply",
+        ],
+        "handoff_guidance": (
+            "Each run_* subagent tool accepts orchestrator_instructions: a concise brief "
+            "with your latest observations, priorities, and what to avoid repeating. "
+            "Task JSON is built from the blackboard automatically."
+        ),
     }
     return (
         "Run the migration orchestration workflow to completion. "
-        "Use run_code_reviewer, run_web_search, run_fixer, and run_patch_reviewer tools "
-        "(not the task tool). Task payloads for reference:\n\n"
+        "Use run_* tools only — do not use task, read_file, ls, glob, or other filesystem tools. "
+        "Always pass orchestrator_instructions on subagent handoffs summarizing current goal, "
+        "recent tool results, reviewer/test feedback, and files or APIs to prioritize.\n\n"
         f"{json.dumps(payload, indent=2, default=str)}"
     )
 
@@ -247,6 +258,15 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         outcome = derive_migration_outcome(board)
         if outcome.status != "success":
             outcome = outcome_from_budget_exc(exc)
+        log_write(format_budget_log_block(board, limits))
+        return {
+            "blackboard": board.model_dump(mode="json"),
+            "outcome": outcome.model_dump(mode="json"),
+        }
+    except GraphRecursionError as exc:
+        log_agent_invoke_error("migration_orchestrator", started_at, exc)
+        run_budget_exhaustion_fallback(board, tracker)
+        outcome = derive_migration_outcome(board)
         log_write(format_budget_log_block(board, limits))
         return {
             "blackboard": board.model_dump(mode="json"),

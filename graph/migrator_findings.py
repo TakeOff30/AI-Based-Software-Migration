@@ -7,11 +7,15 @@ import json
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from models.code_retriever import OccurrenceManifest
 from models.patching import ProposedPatch, ProposedPatchBatch
-from utils.agent_utils import serialize_tool_message
+from utils.agent_utils import (
+    extract_last_valid_json,
+    message_text,
+    serialize_tool_message,
+)
 
 
 def to_prompt_json(value: Any) -> str:
@@ -97,7 +101,126 @@ def _parse_prior_proposed(
         return None
     if isinstance(prior_proposed, ProposedPatchBatch):
         return prior_proposed
-    return ProposedPatchBatch.model_validate(prior_proposed)
+    data = dict(prior_proposed)
+    if not isinstance(data.get("patches"), list):
+        data["patches"] = []
+    data.setdefault("wave_id", 1)
+    return ProposedPatchBatch.model_validate(data)
+
+
+def _coerce_inline_edit(entry: Any) -> tuple[str, str, str] | None:
+    if not isinstance(entry, dict):
+        return None
+    file_path = entry.get("file_path") or entry.get("path")
+    old_string = entry.get("old_string") or entry.get("old_text")
+    new_string = entry.get("new_string") or entry.get("new_text")
+    if not all(isinstance(value, str) and value for value in (file_path, old_string, new_string)):
+        return None
+    return str(file_path), old_string, new_string
+
+
+def _extract_inline_edit_entries(payload: Any) -> list[tuple[str, str, str]]:
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict):
+        for key in ("edits", "patches", "changes", "migrations"):
+            if isinstance(payload.get(key), list):
+                entries = payload[key]
+                break
+        else:
+            coerced = _coerce_inline_edit(payload)
+            return [coerced] if coerced else []
+    else:
+        return []
+
+    edits: list[tuple[str, str, str]] = []
+    for entry in entries:
+        coerced = _coerce_inline_edit(entry)
+        if coerced is not None:
+            edits.append(coerced)
+    return edits
+
+
+def parse_inline_migrator_edits(messages: list[BaseMessage]) -> list[dict[str, Any]]:
+    """Recover edit proposals from the migrator's final AIMessage when compute_diff was not used."""
+    outputs: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for message in reversed(messages):
+        if not isinstance(message, AIMessage):
+            continue
+        text = message_text(message).strip()
+        if not text:
+            continue
+        payload = extract_last_valid_json(text)
+        if payload is None:
+            continue
+        for file_path, old_string, new_string in _extract_inline_edit_entries(payload):
+            key = (file_path, old_string, new_string)
+            if key in seen:
+                continue
+            seen.add(key)
+            outputs.append(
+                _serialize_edit_tool_output(
+                    "compute_diff",
+                    {
+                        "status": "success",
+                        "file_path": file_path,
+                        "old_string": old_string,
+                        "new_string": new_string,
+                        "has_changes": True,
+                    },
+                )
+            )
+        if outputs:
+            break
+    return outputs
+
+
+def augment_migrator_findings(
+    findings: dict[str, Any],
+    messages: list[BaseMessage],
+) -> dict[str, Any]:
+    """Attach compute_diff counts and inline-edit fallback outputs to migrator findings."""
+    tool_outputs = list(findings.get("essential_tool_outputs") or [])
+    compute_diff_tool_count = len(tool_outputs)
+    augmented = dict(findings)
+    augmented["compute_diff_tool_count"] = compute_diff_tool_count
+
+    if tool_outputs:
+        augmented["inline_edits_recovered"] = 0
+        return augmented
+
+    inline_outputs = parse_inline_migrator_edits(messages)
+    if inline_outputs:
+        augmented["essential_tool_outputs"] = inline_outputs
+        augmented["inline_edits_recovered"] = len(inline_outputs)
+        augmented["final_summary"] = (
+            f"Recovered {len(inline_outputs)} inline edit(s) from final message."
+        )
+    else:
+        augmented["inline_edits_recovered"] = 0
+    return augmented
+
+
+def classify_fixer_zero_patch_reason(findings: dict[str, Any]) -> str:
+    """Diagnose why a fixer wave produced no patches (advisory only; orchestrator decides next).
+
+    - ``no_edits_proposed``: the migrator never called ``compute_diff`` (and no inline edits
+      were recovered) — it may need firmer instructions or more web-search context.
+    - ``inline_edits_unmatched_on_disk``: edits were parsed from prose but did not match the
+      file contents — the ``old_string`` snippets are likely stale or imprecise.
+    - ``edits_unmatched_on_disk``: ``compute_diff`` ran but the proposed ``old_string`` did not
+      match on disk — usually a precision issue in the chosen anchor text.
+    """
+    inline_recovered = int(findings.get("inline_edits_recovered") or 0)
+    compute_diff_tool_count = int(findings.get("compute_diff_tool_count") or 0)
+
+    if compute_diff_tool_count == 0 and inline_recovered == 0:
+        return "no_edits_proposed"
+    if inline_recovered > 0:
+        return "inline_edits_unmatched_on_disk"
+    return "edits_unmatched_on_disk"
 
 
 def _match_occurrence_ids(
