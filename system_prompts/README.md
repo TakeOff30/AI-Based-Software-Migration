@@ -8,5 +8,5 @@ Loaded by `system_prompts/__init__.py`.
 | `code_reviewer.md` | `code-reviewer-agent` |
 | `web_search_agent.md` | `web-search-agent` |
 | `fixer_migrator.md` | Fixer subgraph ReAct migrator |
-| `proposed_patch_formatter.md` | Fixer subgraph formatter |
+| `proposed_patch_formatter.md` | Legacy (fixer uses deterministic batch builder) |
 | `patch_reviewer.md` | `patch-reviewer-agent` |
