@@ -192,7 +192,7 @@ class TestBuildSbomDiffFromTask:
 
 
 
-from evaluation.timemachine_runner import _apply_outcome_to_result
+from evaluation.timemachine_runner import _apply_outcome_to_result, _prepare_task_dockerfile_text
 from models import MigrationOutcome
 
 
@@ -211,6 +211,24 @@ def test_apply_outcome_success_sets_passed_and_budget_fields():
     assert result["passed"] is True
     assert result["pipeline_llm_calls"] == 42
     assert result["pipeline_budget_exceeded"] is None
+
+
+def test_prepare_task_dockerfile_text_inserts_poetry_lock_after_mirror_source():
+    dockerfile = (
+        "FROM python:3.12\n"
+        "RUN printf '\\n[[tool.poetry.source]]\\n' >> pyproject.toml\n"
+        "RUN bash /work/setup_repo.sh\n"
+    )
+    prepared = _prepare_task_dockerfile_text(dockerfile)
+    lines = prepared.splitlines()
+    assert lines[1].startswith("RUN printf")
+    assert lines[2] == "RUN pip install poetry && poetry lock --no-interaction"
+    assert lines[3] == "RUN bash /work/setup_repo.sh"
+
+
+def test_prepare_task_dockerfile_text_noop_without_poetry_mirror():
+    dockerfile = "FROM python:3.12\nRUN bash setup.sh\n"
+    assert _prepare_task_dockerfile_text(dockerfile) == dockerfile
 
 
 def test_apply_outcome_abort_sets_status_and_reason():

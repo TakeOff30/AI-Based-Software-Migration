@@ -2,6 +2,7 @@
 
 
 
+import httpx
 import pytest
 from pathlib import Path
 from tools.diff_tools import compute_diff, apply_diff
@@ -523,3 +524,51 @@ class TestRunCommand:
         result = run_command("sleep 60", str(tmp_path), timeout_seconds=1)
         assert result["status"] == "error"
         assert "timed out" in result["message"]
+
+
+import time
+
+from tools.knowledge import (
+    _run_with_timeout,
+    fetch_changelog,
+    knowledge_timeout_seconds,
+    web_search,
+)
+
+
+class TestKnowledgeTimeouts:
+    def test_run_with_timeout_returns_on_success(self):
+        assert _run_with_timeout(2.0, lambda: 42) == 42
+
+    def test_run_with_timeout_raises_on_slow_call(self):
+        def slow() -> None:
+            time.sleep(5)
+
+        with pytest.raises(TimeoutError, match="Timed out"):
+            _run_with_timeout(0.2, slow)
+
+    def test_web_search_returns_error_when_ddgs_times_out(self, monkeypatch):
+        def slow_search(_query: str, _max_results: int) -> list:
+            time.sleep(5)
+            return []
+
+        monkeypatch.setattr("tools.knowledge.knowledge_timeout_seconds", lambda: 0.2)
+        monkeypatch.setattr("tools.knowledge._ddgs_text_search", slow_search)
+
+        result = web_search("tornado migration")
+
+        assert result["status"] == "error"
+        assert "timed out" in result["message"].lower()
+
+    def test_knowledge_timeout_default_is_reasonable(self, monkeypatch):
+        monkeypatch.delenv("TOOL_KNOWLEDGE_TIMEOUT_SECONDS", raising=False)
+        assert knowledge_timeout_seconds() >= 5.0
+
+    def test_fetch_changelog_pypi_error_is_structured(self, monkeypatch):
+        def fail_get(*_args, **_kwargs):
+            raise httpx.TimeoutException("connect timed out")
+
+        monkeypatch.setattr("tools.knowledge.httpx.get", fail_get)
+        result = fetch_changelog("tornado", "6.4.0", "6.5.1")
+        assert result["status"] == "error"
+        assert "tornado" in result["message"]

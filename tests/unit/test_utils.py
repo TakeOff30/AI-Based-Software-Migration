@@ -13,6 +13,7 @@ from utils.budget_tracker import (
     build_budget_abort_outcome,
     format_budget_log_block,
     load_budget_limits,
+    load_llm_timeout_seconds,
 )
 
 
@@ -22,6 +23,16 @@ def test_load_budget_limits_env_override(monkeypatch):
     limits = load_budget_limits(overrides=None)
     assert limits.llm_calls_limit == 42
     assert limits.fixer_iterations_limit == 3
+
+
+def test_load_llm_timeout_seconds_from_pipeline_toml(monkeypatch):
+    monkeypatch.delenv("OLLAMA_LLM_TIMEOUT", raising=False)
+    assert load_llm_timeout_seconds() == 180.0
+
+
+def test_load_llm_timeout_seconds_override(monkeypatch):
+    monkeypatch.delenv("OLLAMA_LLM_TIMEOUT", raising=False)
+    assert load_llm_timeout_seconds(overrides={"llm_timeout_seconds": 240}) == 240.0
 
 
 def test_record_llm_calls_up_to_limit():
@@ -234,7 +245,28 @@ class TestCoerceStructuredOutput:
 import json
 
 from graph.subgraphs.fixer_graph import _extract_task_payload
-from utils.agent_utils import extract_first_json_object
+from utils.agent_utils import (
+    extract_first_json_object,
+    is_timeout_like_elapsed,
+    make_chat_ollama,
+    ollama_disable_streaming_for_agents,
+    ollama_llm_timeout_seconds,
+)
+
+
+def test_make_chat_ollama_sets_default_timeout(monkeypatch):
+    monkeypatch.delenv("OLLAMA_LLM_TIMEOUT", raising=False)
+    monkeypatch.setenv("MODEL", "test-model")
+    client = make_chat_ollama(temperature=0.1)
+    assert client.client_kwargs["timeout"] == 180.0
+
+
+def test_make_chat_ollama_respects_timeout_env_override(monkeypatch):
+    monkeypatch.setenv("MODEL", "test-model")
+    monkeypatch.setenv("OLLAMA_LLM_TIMEOUT", "90")
+    client = make_chat_ollama(temperature=0.1)
+    assert client.client_kwargs["timeout"] == 90.0
+    assert ollama_llm_timeout_seconds() == 90.0
 
 
 def test_extract_first_json_object_ignores_trailing_prose():
@@ -248,3 +280,17 @@ def test_extract_task_payload_matches_fixer_graph_helper():
     payload = {"wave_id": 2, "knowledge": []}
     text = "Propose patches\n\n" + json.dumps(payload)
     assert _extract_task_payload(text) == payload
+
+
+def test_is_timeout_like_elapsed_near_configured_timeout():
+    assert is_timeout_like_elapsed(162.0, 180.0) is True
+    assert is_timeout_like_elapsed(120.0, 180.0) is False
+    assert is_timeout_like_elapsed(90.0, 0.0) is False
+
+
+def test_make_chat_ollama_disable_streaming_env(monkeypatch):
+    monkeypatch.setenv("MODEL", "test-model")
+    monkeypatch.setenv("OLLAMA_DISABLE_STREAMING_FOR_AGENTS", "true")
+    client = make_chat_ollama(temperature=0.1)
+    assert client.disable_streaming is True
+    assert ollama_disable_streaming_for_agents() is True

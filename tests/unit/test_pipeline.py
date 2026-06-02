@@ -68,7 +68,7 @@ def test_merge_manifest_sets_manifest_and_ids():
 
 import json
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.subagents.fixer import FIXER_AGENT_NAME
@@ -131,7 +131,11 @@ def test_sync_merges_fixer_and_patch_reviewer_task_results():
 
 
 
-from graph.deep_orchestrator import derive_migration_outcome
+from graph.deep_orchestrator import (
+    build_orchestrator_initial_message,
+    derive_migration_outcome,
+    run_deep_orchestrator_node,
+)
 from models import (
     Blackboard,
     PatchReview,
@@ -139,6 +143,40 @@ from models import (
 )
 from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
+
+
+def test_build_orchestrator_initial_message_omits_full_task_examples():
+    board = Blackboard(spec=minimal_migration_spec())
+    message = build_orchestrator_initial_message(board)
+    assert "task_examples" not in message
+    assert "run_code_reviewer" in message
+    assert "orchestrator_instructions" in message
+    assert "fixer_task_example" not in message
+
+
+def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    state = {"blackboard": board.model_dump(mode="json")}
+
+    class _FakeAgent:
+        def invoke(self, *_args, **_kwargs):
+            from langgraph.errors import GraphRecursionError
+
+            raise GraphRecursionError("Recursion limit of 64 reached")
+
+    monkeypatch.setattr(
+        "graph.deep_orchestrator.build_orchestrator_agent",
+        lambda *_args, **_kwargs: _FakeAgent(),
+    )
+    monkeypatch.setattr("graph.deep_orchestrator.build_pipeline_callbacks", lambda **_kwargs: [])
+    monkeypatch.setattr("graph.deep_orchestrator.run_budget_exhaustion_fallback", lambda *_args, **_kwargs: False)
+
+    result = run_deep_orchestrator_node(state)
+    outcome = result["outcome"]
+    assert outcome["status"] == "abort"
+    assert outcome["abort_reason"] == (
+        "Orchestrator finished without passing tests and approved patch review."
+    )
 
 
 def test_derive_migration_outcome_success():
@@ -241,7 +279,9 @@ def test_apply_approved_patches_sets_fixer_directives_on_failure(tmp_path):
 
 from graph.utils import (
     build_test_run_snapshot,
+    build_test_run_tool_response,
     format_test_failures_as_directives,
+    parse_collection_failures_from_raw,
     run_budget_exhaustion_fallback,
 )
 from models import Blackboard, PatchReview, ProposedPatch, ProposedPatchBatch
@@ -262,6 +302,84 @@ def test_build_test_run_snapshot_passing_pytest_output():
     snap = build_test_run_snapshot(result)
     assert snap.passed is True
     assert snap.status == "success"
+    assert snap.failure_kind == "none"
+    assert snap.total_tests == 3
+
+
+PYTEST_COLLECTION_FAILURE_OUTPUT = """\
+============================= test session starts ==============================
+platform linux -- Python 3.12.11, pytest-8.4.1, pluggy-1.6.0
+rootdir: /work
+configfile: pytest.ini
+collected 0 items / 3 errors
+
+==================================== ERRORS ====================================
+____________________ ERROR collecting tests/test_client.py _____________________
+ImportError while importing test module '/work/tests/test_client.py'.
+tests/test_common.py:4: in <module>
+    from compas.robots import Configuration
+E   ModuleNotFoundError: No module named 'compas.robots'
+=========================== short test summary info ============================
+ERROR tests/test_client.py
+ERROR tests/test_common.py
+ERROR tests/test_motion.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
+============================== 3 errors in 0.84s ===============================
+"""
+
+
+def test_build_test_run_snapshot_pytest_collection_errors():
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": PYTEST_COLLECTION_FAILURE_OUTPUT,
+            "timed_out": False,
+        }
+    )
+    assert snap.passed is False
+    assert snap.total_tests == 0
+    assert snap.failed_tests == 0
+    assert snap.collection_errors == 3
+    assert snap.failure_kind == "collection"
+
+
+def test_build_test_run_tool_response_collection_failure():
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": PYTEST_COLLECTION_FAILURE_OUTPUT,
+            "timed_out": False,
+        }
+    )
+    response = build_test_run_tool_response(snap)
+    assert response["passed"] is False
+    assert response["failure_kind"] == "collection"
+    assert response["collection_errors"] == 3
+    assert response["next_action"] == "run_fixer"
+    assert "0 tests executed" in response["summary"]
+    assert "ModuleNotFoundError" in response["output_tail"]
+
+
+def test_parse_collection_failures_from_raw_extracts_import_error():
+    failures = parse_collection_failures_from_raw(PYTEST_COLLECTION_FAILURE_OUTPUT)
+    assert len(failures) >= 1
+    assert any("compas.robots" in failure.error_message for failure in failures)
+
+
+def test_format_test_failures_as_directives_includes_collection_summary():
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": PYTEST_COLLECTION_FAILURE_OUTPUT,
+            "timed_out": False,
+        }
+    )
+    text = format_test_failures_as_directives(snap)
+    assert "collection failed with 3 error(s)" in text
+    assert "ModuleNotFoundError" in text
 
 
 def test_format_test_failures_as_directives_includes_tail():
@@ -601,3 +719,245 @@ def test_build_proposed_patch_batch_carries_forward_api_mappings():
     }
     batch = build_proposed_patch_batch(findings, wave_id=2, prior_proposed=prior)
     assert batch.api_mappings == {"old.api": "new.api"}
+
+
+from graph.orchestrator_delegate import (
+    _invoke_agent_with_structured_repair,
+    _parse_structured_candidate,
+    _structured_from_agent_result,
+    invoke_fixer,
+)
+from graph.orchestrator_tools import OrchestratorToolContext
+from graph.pipeline_errors import SubagentOutputError
+from models.code_retriever import OccurrenceManifest
+from utils.budget_tracker import BudgetLimits, BudgetTracker
+
+
+def test_structured_from_agent_result_ignores_tool_messages():
+    tool_payload = json.dumps({"status": "success", "content": "file body"})
+    result = {
+        "messages": [
+            ToolMessage(content=tool_payload, name="read_file", tool_call_id="1"),
+        ]
+    }
+    assert _structured_from_agent_result(result) is None
+
+
+def test_structured_from_agent_result_prefers_structured_response():
+    review = {"items": [], "batch_decision": "approve", "reviewer_summary": "ok"}
+    result = {
+        "structured_response": review,
+        "messages": [
+            ToolMessage(content='{"status":"success"}', name="read_file", tool_call_id="1"),
+        ],
+    }
+    assert _structured_from_agent_result(result) == review
+
+
+def test_structured_from_agent_result_accepts_ai_message():
+    result = {
+        "messages": [
+            ToolMessage(content='{"status":"success"}', name="read_file", tool_call_id="1"),
+            AIMessage(content='{"items":[],"batch_decision":"approve","reviewer_summary":"ok"}'),
+        ]
+    }
+    structured = _structured_from_agent_result(result)
+    assert isinstance(structured, str)
+    assert "approve" in structured
+
+
+def test_run_patch_reviewer_rejects_empty_proposed_batch():
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    result = ctx.run_patch_reviewer()
+    assert result["status"] == "error"
+    assert result["error_code"] == "precondition_failed"
+    assert result["next_action"] == "run_fixer"
+
+
+def test_run_patch_reviewer_blocks_repeat_failure_on_same_wave():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(
+            wave_id=3,
+            patches=[
+                ProposedPatch(
+                    file_path="app/x.py",
+                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
+                    occurrence_ids=["app/x.py:1"],
+                    rationale="fix",
+                )
+            ],
+        ),
+    )
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    ctx._reviewer_failed_for_wave = 3
+    result = ctx.run_patch_reviewer()
+    assert result["status"] == "error"
+    assert result["error_code"] == "subagent_failure"
+    assert "already failed" in result["message"]
+
+
+def test_run_fixer_allows_repeated_empty_waves(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.invoke_fixer",
+        lambda *_args, **_kwargs: {"status": "ok", "subagent": "fixer-agent", "patches": 0, "wave_id": 1},
+    )
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    assert ctx.run_fixer()["patches"] == 0
+    assert ctx.run_fixer()["patches"] == 0
+
+
+def test_run_code_reviewer_returns_error_without_blocking(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    calls = {"count": 0}
+
+    def _fail(*_args, **_kwargs):
+        calls["count"] += 1
+        raise ValueError("reviewer failed")
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_code_reviewer", _fail)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    assert ctx.run_code_reviewer()["status"] == "error"
+    assert ctx.run_code_reviewer()["status"] == "error"
+    assert calls["count"] == 2
+
+
+def test_parse_structured_candidate_accepts_model_instance():
+    manifest = OccurrenceManifest(occurrences=[], search_summary="ok", empty=True)
+    parsed, error = _parse_structured_candidate(manifest, OccurrenceManifest)
+    assert error is None
+    assert parsed is manifest
+
+
+def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
+    manifest = OccurrenceManifest(
+        occurrences=[],
+        search_summary="searched",
+        empty=True,
+        coverage="complete",
+    )
+    calls = {"count": 0}
+
+    class _FakeAgent:
+        def invoke(self, _inputs, _config):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return {"messages": [AIMessage(content="not json at all")]}
+            return {"structured_response": manifest}
+
+    result = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=OccurrenceManifest,
+        agent_name="code-reviewer-agent",
+    )
+    assert calls["count"] == 2
+    assert result.coverage == "complete"
+
+
+def test_invoke_agent_with_structured_repair_raises_after_failed_repair():
+    class _FakeAgent:
+        def invoke(self, _inputs, _config):
+            return {"messages": [AIMessage(content="still not json")]}
+
+    with pytest.raises(SubagentOutputError, match="after repair"):
+        _invoke_agent_with_structured_repair(
+            _FakeAgent(),
+            initial_messages=[HumanMessage(content="task")],
+            config={},
+            schema=OccurrenceManifest,
+            agent_name="code-reviewer-agent",
+        )
+
+
+def test_invoke_fixer_merges_empty_batch(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+
+    class _FakeGraph:
+        def invoke(self, *_args, **_kwargs):
+            return {
+                "structured_response": ProposedPatchBatch(patches=[], wave_id=1),
+                "migrator_findings": {
+                    "essential_tool_outputs": [],
+                    "compute_diff_tool_count": 0,
+                    "inline_edits_recovered": 0,
+                },
+            }
+
+    monkeypatch.setattr(
+        "graph.orchestrator_delegate.compile_fixer_graph",
+        lambda *_args, **_kwargs: _FakeGraph(),
+    )
+    result = invoke_fixer(board, tracker)
+    assert result["patches"] == 0
+    assert result["status"] == "ok"
+    assert result["reason"] == "no_edits_proposed"
+    assert "next_action" not in result
+    assert board.proposed is not None
+
+
+def test_invoke_fixer_empty_batch_after_compact_prior_does_not_crash(monkeypatch):
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(patches=[], wave_id=1, fixer_summary="prior empty"),
+    )
+    tracker = BudgetTracker(board, BudgetLimits())
+
+    class _FakeGraph:
+        def invoke(self, *_args, **_kwargs):
+            return {
+                "structured_response": ProposedPatchBatch(patches=[], wave_id=1),
+                "migrator_findings": {
+                    "essential_tool_outputs": [],
+                    "compute_diff_tool_count": 0,
+                    "inline_edits_recovered": 0,
+                },
+            }
+
+    monkeypatch.setattr(
+        "graph.orchestrator_delegate.compile_fixer_graph",
+        lambda *_args, **_kwargs: _FakeGraph(),
+    )
+    result = invoke_fixer(board, tracker)
+    assert result["status"] == "ok"
+    assert result["patches"] == 0
+
+
+def test_run_fixer_passes_orchestrator_instructions(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    captured: dict[str, str | None] = {}
+
+    def _invoke(*_args, **kwargs):
+        captured["instructions"] = kwargs.get("orchestrator_instructions")
+        return {"status": "ok", "subagent": "fixer-agent", "patches": 1, "wave_id": 1}
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_fixer", _invoke)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    ctx.run_fixer(orchestrator_instructions="Focus on test files")
+    assert captured["instructions"] == "Focus on test files"
+
+
+def test_invoke_fixer_raises_subagent_output_error_when_no_batch(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+
+    class _FakeGraph:
+        def invoke(self, *_args, **_kwargs):
+            return {"structured_response": None}
+
+    monkeypatch.setattr(
+        "graph.orchestrator_delegate.compile_fixer_graph",
+        lambda *_args, **_kwargs: _FakeGraph(),
+    )
+    with pytest.raises(SubagentOutputError, match="structured_response"):
+        invoke_fixer(board, tracker, orchestrator_instructions="fix imports")
