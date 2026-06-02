@@ -1,3 +1,6 @@
 [submodule "benchmark/timemachine-bench"]
 	path = benchmark/timemachine-bench
 	url = git@github.com:tohoku-nlp/timemachine-bench.git
+[submodule "benchmark/freshbrew"]
+	path = benchmark/freshbrew
+	url = git@github.com:mrcabbage972/freshbrew.git
