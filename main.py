@@ -37,7 +37,6 @@ def run_pipeline(spec: MigrationSpec) -> MigrationOutcome | None:
             if not isinstance(update, dict):
                 continue
             for node_name, node_update in update.items():
-                log_write(f"\n{'=' * 60}\n  NODE: {node_name}\n{'=' * 60}")
                 log_graph_node_update(node_name, node_update)
                 if isinstance(node_update, dict):
                     final_state = (final_state or {}) | node_update

@@ -67,6 +67,20 @@ def load_budget_limits(*, overrides: dict | None = None) -> BudgetLimits:
     return BudgetLimits(llm_calls_limit=llm_limit, fixer_iterations_limit=fixer_limit)
 
 
+def load_llm_timeout_seconds(*, overrides: dict | None = None) -> float:
+    """Load default httpx timeout from ``[budget].llm_timeout_seconds`` in pipeline.toml."""
+    timeout = 180.0
+    if _PIPELINE_TOML.is_file():
+        with _PIPELINE_TOML.open("rb") as handle:
+            data = tomllib.load(handle)
+        section = data.get("budget")
+        if isinstance(section, dict) and section.get("llm_timeout_seconds") is not None:
+            timeout = float(section["llm_timeout_seconds"])
+    if overrides and overrides.get("llm_timeout_seconds") is not None:
+        timeout = float(overrides["llm_timeout_seconds"])
+    return timeout
+
+
 class BudgetTracker:
     """Sync budget counters on a blackboard and enforce hard caps."""
 
@@ -118,9 +132,11 @@ def build_budget_abort_outcome(
         reason = f"Maximum LLM calls ({limits.llm_calls_limit}) reached."
     else:
         reason = f"Maximum fixer iterations ({limits.fixer_iterations_limit}) reached."
+    last_test = board.last_test
+    tests_passed = bool(last_test and last_test.passed)
     return MigrationOutcome(
         status="abort",
-        tests_passed=False,
+        tests_passed=tests_passed,
         abort_reason=reason,
         wave=board.wave,
         reviewer_rounds=board.reviewer_rounds,
@@ -129,6 +145,7 @@ def build_budget_abort_outcome(
         budget_exceeded=kind,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
+        test_summary=last_test.raw_output_tail[:500] if last_test else None,
     )
 
 

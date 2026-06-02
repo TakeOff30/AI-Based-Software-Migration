@@ -25,6 +25,7 @@ test_command = "{python} -m unittest tests.test_mortality"
 # Hard caps for the Deep Agents orchestrator pipeline (logged on outcome; eval metrics unchanged).
 max_llm_calls = 100
 max_fixer_iterations = 5
+llm_timeout_seconds = 180
 
 [venv]
 # Packages that cannot be built from source and must be swapped for

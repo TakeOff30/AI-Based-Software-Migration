@@ -9,7 +9,7 @@ Pydantic types for the migration pipeline.
 - **`research/`** — `ApiMigrationNote`, `ResearchDigest`.
 - **`patching/`** — `ProposedPatch`, `ProposedPatchBatch`, `PatchReview`.
 - **`migration_executor/`** — `PatchResult`, `ExecutionReport`.
-- **`testing/`** — `TestFailure`, `TestRunSnapshot`.
+- **`testing/`** — `TestFailure`, `TestRunSnapshot` (`collection_errors`, `failure_kind` for pytest collection vs executed test failures).
 - **`blackboard.py`** — Shared orchestrator state.
 - **`outcome.py`** — `MigrationOutcome` from `run_pipeline`.
 

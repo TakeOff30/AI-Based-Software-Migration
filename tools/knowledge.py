@@ -1,8 +1,13 @@
+import os
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from typing import Any, Callable, TypeVar
+
 import httpx
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 from utils.agent_utils import tool_guard
 
+_T = TypeVar("_T")
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
 _CHANGELOG_URL_KEYS = [
@@ -15,6 +20,49 @@ _CHANGELOG_URL_KEYS = [
     "History",
     "News",
 ]
+
+_DEFAULT_KNOWLEDGE_TIMEOUT_SECONDS = 45.0
+_DEFAULT_HTTP_TIMEOUT_SECONDS = 15.0
+_DEFAULT_CHANGELOG_MAX_BYTES = 524_288
+
+
+def knowledge_timeout_seconds() -> float:
+    """Wall-clock cap for DuckDuckGo search (``TOOL_KNOWLEDGE_TIMEOUT_SECONDS``)."""
+    raw = os.getenv("TOOL_KNOWLEDGE_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return _DEFAULT_KNOWLEDGE_TIMEOUT_SECONDS
+    return max(5.0, float(raw))
+
+
+def http_timeout_seconds() -> float:
+    """httpx timeout for PyPI/changelog fetches (``TOOL_HTTP_TIMEOUT_SECONDS``)."""
+    raw = os.getenv("TOOL_HTTP_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return _DEFAULT_HTTP_TIMEOUT_SECONDS
+    return max(3.0, float(raw))
+
+
+def changelog_max_bytes() -> int:
+    """Max downloaded changelog HTML size (``TOOL_CHANGELOG_MAX_BYTES``)."""
+    raw = os.getenv("TOOL_CHANGELOG_MAX_BYTES", "").strip()
+    if not raw:
+        return _DEFAULT_CHANGELOG_MAX_BYTES
+    return max(4096, int(raw))
+
+
+def _run_with_timeout(seconds: float, func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+    """Run a blocking callable in a worker thread with a hard wall-clock limit."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(func, *args, **kwargs)
+        try:
+            return future.result(timeout=seconds)
+        except FuturesTimeoutError as exc:
+            raise TimeoutError(f"Timed out after {seconds}s") from exc
+
+
+def _ddgs_text_search(query: str, max_results: int) -> list[dict[str, Any]]:
+    with DDGS() as ddgs:
+        return list(ddgs.text(query, max_results=max_results))
 
 
 @tool_guard
@@ -47,9 +95,10 @@ def fetch_changelog(
         }
     """
     pypi_url = f"https://pypi.org/pypi/{package_name}/json"
+    timeout = http_timeout_seconds()
 
     try:
-        response = httpx.get(pypi_url, follow_redirects=True, timeout=10.0)
+        response = httpx.get(pypi_url, follow_redirects=True, timeout=timeout)
         response.raise_for_status()
         data = response.json()
     except Exception as e:
@@ -119,9 +168,19 @@ def web_search(query: str, max_results: int = 5) -> dict:
           "total": 5
         }
     """
+    timeout = knowledge_timeout_seconds()
     try:
-        with DDGS() as ddgs:
-            hits = list(ddgs.text(query, max_results=max_results))
+        hits = _run_with_timeout(
+            timeout,
+            _ddgs_text_search,
+            query,
+            max_results,
+        )
+    except TimeoutError:
+        return {
+            "status": "error",
+            "message": f"DuckDuckGo search timed out after {timeout}s",
+        }
     except Exception as e:
         return {"status": "error", "message": f"DuckDuckGo search failed: {e}"}
 
@@ -152,10 +211,16 @@ def _find_changelog_url(project_urls: dict) -> str | None:
 
 def _fetch_url_content(url: str) -> str | None:
     """Fetch a URL and return its content as clean plain text. Returns None on any error."""
+    timeout = http_timeout_seconds()
+    max_bytes = changelog_max_bytes()
     try:
-        response = httpx.get(url, follow_redirects=True, timeout=10.0)
+        response = httpx.get(url, follow_redirects=True, timeout=timeout)
         response.raise_for_status()
-        return _html_to_text(response.text)
+        raw = response.content
+        if len(raw) > max_bytes:
+            raw = raw[:max_bytes]
+        html = raw.decode(response.encoding or "utf-8", errors="replace")
+        return _html_to_text(html)
     except Exception:
         return None
 

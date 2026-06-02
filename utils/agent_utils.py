@@ -14,8 +14,11 @@ import os
 import re
 from typing import Any
 
-from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_ollama import ChatOllama
+
+from utils.budget_tracker import load_llm_timeout_seconds
+
 
 def tool_guard(func):
     """
@@ -62,17 +65,55 @@ def tool_guard(func):
 def make_chat_ollama(
     *,
     temperature: float,
+    num_predict: int | None = None,
 ) -> ChatOllama:
     """Build a ChatOllama client from MODEL / OLLAMA_BASE_URL / OLLAMA_NUM_CTX."""
     model = os.getenv("MODEL")
     if not model:
         raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
-    return ChatOllama(
-        model=model,
-        temperature=temperature,
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-    )
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+        "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "8192")),
+    }
+
+    if num_predict is not None:
+        kwargs["num_predict"] = num_predict
+
+    timeout_raw = os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
+    timeout_seconds = float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
+    kwargs["client_kwargs"] = {"timeout": timeout_seconds}
+
+    if ollama_disable_streaming_for_agents():
+        kwargs["disable_streaming"] = True
+
+    return ChatOllama(**kwargs)
+
+
+def ollama_llm_timeout_seconds() -> float:
+    """Effective httpx timeout for ChatOllama requests (``OLLAMA_LLM_TIMEOUT`` or pipeline.toml)."""
+    timeout_raw = os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
+    return float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
+
+
+def is_timeout_like_elapsed(
+    elapsed_seconds: float,
+    timeout_seconds: float,
+    *,
+    ratio: float = 0.9,
+) -> bool:
+    """True when elapsed time is near the configured LLM timeout (streaming truncation signal)."""
+    if timeout_seconds <= 0:
+        return False
+    return elapsed_seconds >= timeout_seconds * ratio
+
+
+def ollama_disable_streaming_for_agents() -> bool:
+    """Whether agent ChatOllama clients should use non-streaming mode."""
+    raw = os.getenv("OLLAMA_DISABLE_STREAMING_FOR_AGENTS", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 def message_text(message: BaseMessage) -> str:
@@ -123,6 +164,23 @@ def tool_content_as_dict(message: ToolMessage) -> dict[str, Any] | None:
         return raw
     parsed = parse_tool_content(raw)
     return parsed if isinstance(parsed, dict) else None
+
+
+def extract_first_json_object(text: str) -> dict[str, Any] | None:
+    """Parse the first top-level JSON object, ignoring trailing prose or extra objects."""
+    if not text:
+        return None
+    cleaned = text.strip()
+    start = cleaned.find("{")
+    if start < 0:
+        return None
+    try:
+        parsed, _end = json.JSONDecoder().raw_decode(cleaned[start:])
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    return extract_last_valid_json(cleaned)
 
 
 def extract_last_valid_json(text: str) -> dict[str, Any] | None:
