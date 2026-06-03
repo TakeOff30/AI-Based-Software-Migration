@@ -75,5 +75,43 @@ services:
       - pypi-timemachine
       - ollama-pull
 
+  # Per-JDK Maven runner for FreshBrew (Temurin + Maven). Built once per target JDK.
+  freshbrew-maven-17:
+    profiles: [freshbrew]
+    build:
+      context: .
+      dockerfile: evaluation/freshbrew/Dockerfile
+      args:
+        JDK_VERSION: "17"
+    image: freshbrew-maven:17
+
+  # FreshBrew benchmark orchestrator: harness + pipeline in one container (DooD).
+  freshbrew-eval:
+    profiles: [freshbrew]
+    build:
+      context: .
+      dockerfile: evaluation/freshbrew/Dockerfile.orchestrator
+    env_file:
+      - .env
+    environment:
+      UV_CACHE_DIR: /tmp/uv-cache
+      PIPELINE_UID: ${LOCAL_UID:-1000}
+      PIPELINE_GID: ${LOCAL_GID:-1000}
+      PIPELINE_PROJECT_ROOT: /app
+      HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT:-${PWD:-.}}
+      FRESHBREW_M2_DOCKER_VOLUME: freshbrew_m2
+      PIPELINE_PYTHON: /app/.venv/bin/python
+      SSH_AUTH_SOCK: /ssh-agent
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./benchmark/freshbrew/data/experiments:/app/benchmark/freshbrew/data/experiments
+      - ./logs:/app/logs
+      - freshbrew_m2:/root/.m2
+      - ${SSH_AUTH_SOCK:-/dev/null}:/ssh-agent
+    depends_on:
+      - freshbrew-maven-17
+
 volumes:
   ollama_models:
+  freshbrew_m2:

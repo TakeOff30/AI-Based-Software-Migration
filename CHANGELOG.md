@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **FreshBrew evaluation integration:** reuse FreshBrew's `EvalRunner` harness with `PipelineAgent` (subprocess `uv run` into `evaluation.freshbrew_pipeline_entry`), synthetic JDK `SBOMDiff` adapter, per-JDK `freshbrew-maven` Docker images, and `DockerizedMaven` backend so Maven verify runs in-container without host JDKs. Docker-only orchestration via `docker compose --profile freshbrew run freshbrew-eval` (`evaluation/freshbrew/Dockerfile.orchestrator` bundles FreshBrew harness deps at build time — no host Poetry). Entry point: `evaluation/freshbrew_runner.py`; docs in `evaluation/freshbrew/README.md`.
+
 ### Changed
 
 - **Knowledge tool timeouts:** `web_search` runs DuckDuckGo in a thread with `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` (default 45s); `fetch_changelog` uses `TOOL_HTTP_TIMEOUT_SECONDS` (default 15s) and truncates changelog HTML at `TOOL_CHANGELOG_MAX_BYTES` so web-search agents return structured errors instead of hanging.

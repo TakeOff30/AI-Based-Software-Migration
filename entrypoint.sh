@@ -19,7 +19,7 @@ if [ "$(id -u)" = "0" ] && [ "$PIPELINE_UID" != "0" ]; then
         ${DOCKER_GID:+-G docker_host} -M -s /bin/bash appuser
 
     # Fix ownership of all directories the pipeline writes to
-    chown -R "$PIPELINE_UID:$PIPELINE_GID" workspace evaluation/results logs 2>/dev/null || true
+    chown -R "$PIPELINE_UID:$PIPELINE_GID" workspace evaluation/results logs benchmark/freshbrew/data/experiments .venv 2>/dev/null || true
 
     exec gosu appuser "$@"
 fi

@@ -68,3 +68,32 @@ uv run python -m evaluation.timemachine_runner --limit 3
 ```
 
 *NOTE*: To validate the migration, the single tasks' container gets executed and automatically runs unit tests. This container is executed by the agents that run on the agentic-pipeline container. The tasks' container is executed by the same Docker deamon running on the main host and needs to "see" the migrated code. To enable this, volumes containing the source and target repo are mounted and shared between the host, the agentic-pipeline container and the single tasks' containers.
+
+---
+
+## FreshBrew (Java JDK migration)
+
+The [FreshBrew](https://github.com/mrcabbage972/freshbrew) benchmark submodule lives at
+`benchmark/freshbrew/`. Unlike TimeMachine, we **reuse FreshBrew's own harness**
+(`EvalRunner`, `Worker`, `MavenBuildVerifier`, metrics, coverage guard) and plug the
+agentic pipeline in as a new `agent_type: agentic` agent.
+
+See [`evaluation/freshbrew/README.md`](freshbrew/README.md) for full details.
+
+### Prerequisites (host)
+
+- Docker Compose
+- `.env` with LLM credentials
+- SSH agent with GitHub key (for dataset repo clones)
+
+### Run (Docker-only)
+
+```bash
+eval "$(ssh-agent -s)" && ssh-add   # once per session
+
+docker compose --profile freshbrew run --rm freshbrew-eval \
+  /app/.venv/bin/python evaluation/freshbrew_runner.py --jdk 17 --num-examples 1
+```
+
+FreshBrew writes experiment output under `benchmark/freshbrew/data/experiments/` with
+per-repo `result.yaml`, `diff.patch`, and aggregate `metrics.yaml`.
