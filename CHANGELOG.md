@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Benchmark data:** corrected the `demorest/sdmpy` setup-script patch hunk (`+1,5` → `+1,6`) so `git apply` no longer drops `pip install pytest`, which caused baseline and post-apply test runs to fail with `No module named pytest`.
+
 ### Changed
 
+- **prec@1 metrics:** `evaluation/metrics.py` normalizes git diff `a/` / `b/` path prefixes when parsing `agent_diff`, so line-level precision is computed against `gold_patch` (was always 0 when paths did not match).
 - **Knowledge tool timeouts:** `web_search` runs DuckDuckGo in a thread with `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` (default 45s); `fetch_changelog` uses `TOOL_HTTP_TIMEOUT_SECONDS` (default 15s) and truncates changelog HTML at `TOOL_CHANGELOG_MAX_BYTES` so web-search agents return structured errors instead of hanging.
 - **LLM timeout config:** default httpx timeout for ChatOllama now comes from `pipeline.toml` `[budget].llm_timeout_seconds` (still overridable via `OLLAMA_LLM_TIMEOUT`).
 - **Fixer failure loop:** compact `prior_proposed` summaries no longer crash `build_proposed_patch_batch` (`patches` defaults to `[]`); when the migrator skips `compute_diff`, inline edits are recovered from the final AIMessage and validated on disk; empty fixer waves return `reason` and `next_action` to the orchestrator; fixer migrator prompt states prose-only edits are ignored.
@@ -11,7 +16,7 @@
 - **Fixer stream collection:** the migrator now streams the full conversation state (`stream_mode="values"`) instead of per-node update deltas, so the final short agent turn cannot drop earlier `compute_diff` `ToolMessage`s; this fixes `patches: 0` / `no_edits_proposed` despite successfully logged diffs.
 - **Orchestrator owns the no-patch decision:** a 0-patch fixer wave no longer imposes `next_action` (previously hard-coded to `run_web_search`). `invoke_fixer` returns only a diagnostic `reason` (`no_edits_proposed`, `edits_unmatched_on_disk`, `inline_edits_unmatched_on_disk`); the orchestrator prompt now instructs the model to decide between re-running the fixer with firmer instructions, running web search, or accepting a no-op based on the blackboard state.
 
-- **Evaluation harness:** TimeMachine benchmark patches are applied with `git apply -p0 --whitespace=nowarn` so nested paths (e.g. `docs/requirements.txt`) are not mis-resolved; apply failures include verbose `git` stderr. Poetry task Dockerfiles that inject a `[[tool.poetry.source]]` mirror block now run `poetry lock --no-interaction` before the setup script to avoid lock-file drift during image build.
+- **Evaluation harness:** TimeMachine benchmark patches are applied with `git apply -p0 --whitespace=nowarn` so nested paths (e.g. `docs/requirements.txt`) are not mis-resolved; apply failures include verbose `git` stderr. Poetry task Dockerfiles that inject a `[[tool.poetry.source]]` mirror block now run `rm -f poetry.lock && poetry lock --no-interaction` before the setup script (fixes empty legacy locks after the benchmark patch, e.g. `miracle2k/k8s-snapshots`). Setup scripts in `evaluation/data/timemachine-bench-verified.jsonl` for `demorest/sdmpy` and `joway/lemon` use explicit `pip install` plus `--no-deps` so image builds do not fail with pip hash mismatches on the time-pinned PyPI mirror. Post-pipeline docker verification is skipped when the pipeline already reported passing tests (avoids a duplicate `docker run` that could hang the benchmark loop).
 - **Test result reporting:** pytest collection failures are detected (`collection_errors`, `failure_kind=collection`); `run_tests_after_apply` returns an explicit `summary`, `output_tail`, and `next_action` so the orchestrator cannot treat `0/0` counts as success.
 - **Orchestrator handoffs:** all `run_*` subagent tools accept `orchestrator_instructions`; delegate builds a two-part HumanMessage (orchestrator brief + blackboard JSON) via `format_subagent_task_message`; structured subagent errors use `invalid_subagent_output`, `precondition_failed`, and `subagent_failure`.
 - **Orchestrator seed prompt:** removed duplicated full task JSON examples from `build_orchestrator_initial_message`; fixer `prior_proposed` is summarized (paths/count only) in `build_fixer_task`.

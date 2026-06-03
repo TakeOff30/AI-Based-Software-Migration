@@ -54,10 +54,19 @@ Metrics are computed automatically at the end of each run and saved alongside th
 
 Each JSONL row includes optional pipeline budget fields (`pipeline_llm_calls`, `pipeline_fixer_iterations`, `pipeline_budget_exceeded`, etc.) for later analysis; `evaluation/metrics.py` does not use them for pass@1 / prec@1.
 
+**prec@1** compares edited source line numbers in `agent_diff` (git format) against `gold_patch` (unified diff); git `a/` / `b/` path prefixes are stripped so paths align with gold.
+
+Recompute metrics after a run:
+
+```bash
+uv run python -m evaluation.metrics evaluation/results/<run>.jsonl evaluation/results/<run>.metrics.json
+```
+
 ### Benchmark harness details
 
 - **Patch apply:** TimeMachine task patches use full repo-relative paths (e.g. `docs/requirements.txt`, `.github/workflows/requirements.txt`). `evaluation/task_loader.py` applies them with `git apply -p0` so nested paths are not stripped incorrectly.
-- **Poetry Docker builds:** When a task Dockerfile injects a PyPI mirror block into `pyproject.toml` (`[[tool.poetry.source]]`), `timemachine_runner` inserts `poetry lock --no-interaction` after that step and before the setup script so `poetry install` does not fail on lock drift.
+- **Poetry Docker builds:** When a task Dockerfile injects a PyPI mirror block into `pyproject.toml` (`[[tool.poetry.source]]`), `timemachine_runner` inserts `rm -f poetry.lock && poetry lock --no-interaction` after that step and before the setup script so `poetry install` does not fail on an empty legacy lock file.
+- **Post-pipeline verification:** Skipped when the pipeline already reported `tests_passed` (same `docker run` would run twice otherwise).
 
 ### Without Docker (local dev)
 

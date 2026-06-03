@@ -22,7 +22,9 @@ RESULTS_DIR = Path("evaluation/results")
 DEFAULT_PYTHON_VERSION = "3.12"
 
 _POETRY_MIRROR_MARKER = "[[tool.poetry.source]]"
-_POETRY_LOCK_RUN = "RUN pip install poetry && poetry lock --no-interaction"
+_POETRY_LOCK_RUN = (
+    "RUN pip install poetry && rm -f poetry.lock && poetry lock --no-interaction"
+)
 
 
 def _prepare_task_dockerfile_text(dockerfile_text: str) -> str:
@@ -233,11 +235,15 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 outcome = run_pipeline(spec)
                 _apply_outcome_to_result(result, outcome)
                 if result["migration_succeeded"]:
-                    passed, verification_output = _run_docker_verification(
-                        image_tag, target_path, workdir
-                    )
-                    result["docker_recheck_passed"] = passed
-                    result["docker_verification_output"] = verification_output
+                    if outcome.tests_passed:
+                        result["docker_recheck_passed"] = True
+                        result["docker_verification_output"] = outcome.test_summary or ""
+                    else:
+                        passed, verification_output = _run_docker_verification(
+                            image_tag, target_path, workdir
+                        )
+                        result["docker_recheck_passed"] = passed
+                        result["docker_verification_output"] = verification_output
                 else:
                     result["docker_recheck_passed"] = None
                 result["infra_ok"] = True

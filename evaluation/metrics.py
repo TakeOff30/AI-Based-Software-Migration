@@ -13,6 +13,14 @@ _RE_HUNK_START = re.compile(r"(?=^@@ )", re.MULTILINE)
 _RE_HUNK_HEADER = re.compile(r"^@@ \-(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
+def _normalize_diff_path(path: str) -> str:
+    """Strip git diff ``a/`` / ``b/`` prefixes so agent and gold paths align."""
+    path = path.strip()
+    if path.startswith("a/") or path.startswith("b/"):
+        return path[2:]
+    return path
+
+
 def _extract_edits(diff_text: str) -> dict[str, set[int]]:
     """Parse a unified diff into {filename: {source line numbers touched}}."""
     edits: dict[str, set[int]] = defaultdict(set)
@@ -23,7 +31,7 @@ def _extract_edits(diff_text: str) -> dict[str, set[int]]:
         header_match = _RE_FILE_HEADER.match(file_diff.splitlines()[0])
         if not header_match:
             continue
-        filename = header_match.group(1)
+        filename = _normalize_diff_path(header_match.group(1))
 
         for block in _RE_HUNK_START.split(file_diff):
             if not block.startswith("@@"):

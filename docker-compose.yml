@@ -27,13 +27,13 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   # One-shot container that pulls the required model before the pipeline starts.
   ollama-pull:

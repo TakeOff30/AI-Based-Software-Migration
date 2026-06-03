@@ -1,7 +1,5 @@
 """TimeMachine evaluation: SBOM adapter, outcome mapping, results JSONL."""
 
-
-
 from evaluation.sbom_adapter import (
     build_sbom_diff_from_task,
     build_synthetic_sbom,
@@ -222,7 +220,9 @@ def test_prepare_task_dockerfile_text_inserts_poetry_lock_after_mirror_source():
     prepared = _prepare_task_dockerfile_text(dockerfile)
     lines = prepared.splitlines()
     assert lines[1].startswith("RUN printf")
-    assert lines[2] == "RUN pip install poetry && poetry lock --no-interaction"
+    assert lines[2] == (
+        "RUN pip install poetry && rm -f poetry.lock && poetry lock --no-interaction"
+    )
     assert lines[3] == "RUN bash /work/setup_repo.sh"
 
 
@@ -276,6 +276,75 @@ def test_load_completed_repo_names_truncated_line_counts_via_salvage(tmp_path: P
     )
     names = load_completed_repo_names(path)
     assert names == {"ok/one", "bad/two"}
+
+
+GOLD_UNIFIED = """\
+--- pkg/module.py
++++ pkg/module.py
+@@ -10,3 +10,3 @@
+-old
++new
+"""
+
+AGENT_GIT = """\
+diff --git a/pkg/module.py b/pkg/module.py
+index 1111111..2222222 100644
+--- a/pkg/module.py
++++ b/pkg/module.py
+@@ -10,3 +10,3 @@
+-old
++new
+"""
+
+AGENT_EXTRA_FILE = """\
+diff --git a/pkg/module.py b/pkg/module.py
+index 1111111..2222222 100644
+--- a/pkg/module.py
++++ b/pkg/module.py
+@@ -10,3 +10,3 @@
+-old
++new
+diff --git a/pkg/extra.py b/pkg/extra.py
+index 1111111..2222222 100644
+--- a/pkg/extra.py
++++ b/pkg/extra.py
+@@ -1,1 +1,1 @@
+-x
++y
+"""
+
+
+class TestPrecAt1DiffParsing:
+    def test_git_agent_diff_matches_gold_unified_paths(self):
+        from evaluation.metrics import _calc_prec, _extract_edits
+
+        gold = _extract_edits(GOLD_UNIFIED)
+        agent = _extract_edits(AGENT_GIT)
+        assert "pkg/module.py" in gold
+        assert "pkg/module.py" in agent
+        assert _calc_prec(gold, agent) == 1.0
+
+    def test_extra_agent_edits_lower_precision(self):
+        from evaluation.metrics import _calc_prec, _extract_edits
+
+        gold = _extract_edits(GOLD_UNIFIED)
+        agent = _extract_edits(AGENT_EXTRA_FILE)
+        assert 0.0 < _calc_prec(gold, agent) < 1.0
+
+    def test_compute_prec_at_1_overall_nonzero_for_scorable_rows(self):
+        from evaluation.metrics import compute_prec_at_1
+
+        results = [
+            {
+                "difficulty": "Easy",
+                "related_modules": "builtin",
+                "gold_patch": GOLD_UNIFIED,
+                "agent_diff": AGENT_GIT,
+            }
+        ]
+        metrics = compute_prec_at_1(results)
+        assert metrics["overall"] == 1.0
+        assert metrics["by_difficulty"]["Easy"] == 1.0
 
 
 def test_load_valid_result_dicts_skips_malformed_lines(tmp_path: Path) -> None:
