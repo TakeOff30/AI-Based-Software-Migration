@@ -1,10 +1,12 @@
 import csv
 import logging
-import os
+import shutil
 import subprocess
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_CODEQL_PACK_DIR = Path(__file__).resolve().parent / "codeql_pack"
 
 CODEQL_TEMPLATE = """/**
  * @name Extract Python Library Usage Dynamically
@@ -64,6 +66,31 @@ def generate_codeql_database(
     return str(db_path)
 
 
+def _prepare_query_pack(
+    library: str,
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    """Render the dynamic query inside a CodeQL pack so python imports resolve."""
+    pack_dir = output_dir / "query_pack"
+    if pack_dir.exists():
+        shutil.rmtree(pack_dir)
+    shutil.copytree(_CODEQL_PACK_DIR, pack_dir)
+
+    query_path = pack_dir / f"find_{library}_query.ql"
+    query_path.write_text(
+        CODEQL_TEMPLATE.format(library_name=library),
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        ["codeql", "pack", "install", str(pack_dir)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return pack_dir, query_path
+
+
 def query_codeql_database(
     library: str,
     db_path: str,
@@ -72,12 +99,9 @@ def query_codeql_database(
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    rendered_query = CODEQL_TEMPLATE.format(library_name=library)
-    temp_query_path = out / f"find_{library}_query.ql"
+    _, query_path = _prepare_query_pack(library, out)
     bqrs_path = out / f"{library}_usage.bqrs"
     csv_path = out / f"{library}_usage.csv"
-
-    temp_query_path.write_text(rendered_query, encoding="utf-8")
 
     try:
         logger.info("Running CodeQL query for library=%s", library)
@@ -86,10 +110,9 @@ def query_codeql_database(
                 "codeql",
                 "query",
                 "run",
-                str(temp_query_path),
+                str(query_path),
                 f"--database={db_path}",
                 f"--output={bqrs_path}",
-                "--additional-packs=codeql/python-all",
             ],
             check=True,
             capture_output=True,
@@ -119,9 +142,11 @@ def query_codeql_database(
         raise
 
     finally:
-        for path in (temp_query_path, bqrs_path):
-            if path.exists():
-                path.unlink()
+        if bqrs_path.exists():
+            bqrs_path.unlink()
+        pack_dir = out / "query_pack"
+        if pack_dir.exists():
+            shutil.rmtree(pack_dir)
 
 
 def run_codeql_analysis(

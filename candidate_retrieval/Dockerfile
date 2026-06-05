@@ -30,6 +30,7 @@ RUN pip install --no-cache-dir uv \
     && chmod -R a+rw .venv
 
 COPY candidate_retrieval/ ./candidate_retrieval/
+RUN cd candidate_retrieval/codeql_pack && codeql pack install
 COPY graph/ ./graph/
 COPY models/ ./models/
 COPY tools/ ./tools/
