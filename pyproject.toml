@@ -12,6 +12,7 @@ dependencies = [
     "unidiff>=0.7.5",
     "langgraph>=1.1.10",
     "langchain-ollama>=1.1.0",
+    "langchain-openai>=0.3.0",
     "langchain>=1.2.17",
     "deepagents>=0.5.3",
 ]

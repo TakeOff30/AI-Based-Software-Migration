@@ -22,7 +22,7 @@ from graph.migrator_findings import (
 from graph.subgraphs.fixer_state import FixerGraphState
 from system_prompts import fixer_migrator_system_prompt
 from tools import diff_tools, filesystem
-from utils.agent_utils import extract_first_json_object, make_chat_ollama
+from utils.agent_utils import extract_first_json_object, make_chat_model
 from utils.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
 
 def _build_fixer_migrator_agent():
     return create_agent(
-        model=make_chat_ollama(
+        model=make_chat_model(
             temperature=0.1,
             num_predict=fixer_num_predict(),
         ),

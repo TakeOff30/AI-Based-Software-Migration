@@ -26,7 +26,11 @@ from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
-from utils.agent_utils import make_chat_ollama
+from utils.agent_utils import (
+    is_recoverable_llm_tool_call_error,
+    make_chat_model,
+    tool_call_repair_human_message,
+)
 from utils.budget_tracker import (
     BudgetExceeded,
     BudgetTracker,
@@ -85,6 +89,72 @@ def _orchestrator_recursion_limit() -> int:
     return max(24, int(os.getenv("ORCHESTRATOR_RECURSION_LIMIT", "64")))
 
 
+def _orchestrator_tool_call_repair_attempts() -> int:
+    """Extra orchestrator invoke retries after provider-side malformed tool-call errors."""
+    return max(0, int(os.getenv("ORCHESTRATOR_TOOL_CALL_REPAIR_ATTEMPTS", "2")))
+
+
+def _invoke_orchestrator_with_tool_call_repair(
+    agent: Any,
+    user_message: str,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Invoke the deep orchestrator; on recoverable tool-call parse errors, prompt and retry."""
+    messages: list[HumanMessage] = [HumanMessage(content=user_message)]
+    max_repairs = _orchestrator_tool_call_repair_attempts()
+    last_exc: Exception | None = None
+
+    for attempt in range(max_repairs + 1):
+        try:
+            return agent.invoke({"messages": messages}, config)
+        except (BudgetExceeded, GraphRecursionError):
+            raise
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= max_repairs or not is_recoverable_llm_tool_call_error(exc):
+                raise
+            logger.warning(
+                "migration_orchestrator tool-call repair attempt %s/%s: %s",
+                attempt + 1,
+                max_repairs,
+                type(exc).__name__,
+            )
+            log_write(
+                "  [deep_orchestrator] Tool-call rejected by provider; "
+                f"repair attempt {attempt + 1}/{max_repairs}..."
+            )
+            messages.append(tool_call_repair_human_message(exc))
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("orchestrator invoke ended without result or exception")
+
+
+def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
+    baseline = board.baseline
+    if baseline is None or baseline.passed:
+        return None
+    failures: list[dict[str, Any]] = []
+    for item in baseline.failures[:5]:
+        failures.append(
+            {
+                "file_path": item.file_path,
+                "line_number": item.line_number,
+                "error_type": item.error_type,
+                "error_message": item.error_message[:300],
+                "test_id": item.test_id,
+            }
+        )
+    tail = baseline.raw_output_tail.strip()
+    return {
+        "failure_kind": baseline.failure_kind,
+        "failed_tests": baseline.failed_tests,
+        "collection_errors": baseline.collection_errors,
+        "failures": failures,
+        "output_tail": tail[:800] if tail else None,
+    }
+
+
 def build_orchestrator_initial_message(board: Blackboard) -> str:
     """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
@@ -95,26 +165,32 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "max_retries": spec.max_retries,
         },
         "baseline_passed": board.baseline.passed if board.baseline else None,
+        "baseline_failures": _baseline_failure_summary(board),
         "run_tools": [
             "run_code_reviewer",
             "run_web_search",
             "run_fixer",
             "run_patch_reviewer",
             "read_blackboard_status",
-            "apply_approved_patches",
-            "run_tests_after_apply",
         ],
+        "validation_guidance": (
+            "run_patch_reviewer reviews proposed patches and, on approval, automatically applies "
+            "them and runs tests before returning. Use the returned passed/summary/next_action "
+            "fields to decide the next step — do not run tests yourself."
+        ),
         "handoff_guidance": (
-            "Each run_* subagent tool accepts orchestrator_instructions: a concise brief "
-            "with your latest observations, priorities, and what to avoid repeating. "
-            "Task JSON is built from the blackboard automatically."
+            "Each run_* subagent tool accepts orchestrator_instructions: a thorough brief with "
+            "your latest observations, baseline failure locations, reviewer/test feedback, files "
+            "and APIs to prioritize, and what to avoid repeating. Task JSON is built from the "
+            "blackboard automatically."
         ),
     }
     return (
         "Run the migration orchestration workflow to completion. "
         "Use run_* tools only — do not use task, read_file, ls, glob, or other filesystem tools. "
-        "Always pass orchestrator_instructions on subagent handoffs summarizing current goal, "
-        "recent tool results, reviewer/test feedback, and files or APIs to prioritize.\n\n"
+        "Always pass orchestrator_instructions on subagent handoffs with enough detail for the "
+        "subagent to act: current goal, recent tool results, baseline failure locations, "
+        "reviewer/test feedback, and files or APIs to prioritize.\n\n"
         f"{json.dumps(payload, indent=2, default=str)}"
     )
 
@@ -190,7 +266,7 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_ollama(temperature=0.1)
+    model = make_chat_model(temperature=0.1)
     subagents = [
         build_code_reviewer_subagent(),
         build_web_search_subagent(),
@@ -247,8 +323,9 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         {"user_message_chars": len(user_message)},
     )
     try:
-        result = agent.invoke(
-            {"messages": [HumanMessage(content=user_message)]},
+        result = _invoke_orchestrator_with_tool_call_repair(
+            agent,
+            user_message,
             started_config,
         )
         log_agent_invoke_end("migration_orchestrator", started_at, result)

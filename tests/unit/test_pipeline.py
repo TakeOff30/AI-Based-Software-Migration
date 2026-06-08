@@ -152,6 +152,9 @@ def test_build_orchestrator_initial_message_omits_full_task_examples():
     assert "run_code_reviewer" in message
     assert "orchestrator_instructions" in message
     assert "fixer_task_example" not in message
+    assert "apply_approved_patches" not in message
+    assert "run_tests_after_apply" not in message
+    assert "validation_guidance" in message
 
 
 def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
@@ -231,7 +234,7 @@ from tests.conftest import minimal_migration_spec
 from utils.budget_tracker import BudgetTracker
 
 
-def test_apply_approved_patches_sets_fixer_directives_on_failure(tmp_path):
+def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failure(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
     app_py = target / "app.py"
@@ -265,19 +268,22 @@ def test_apply_approved_patches_sets_fixer_directives_on_failure(tmp_path):
             reviewer_summary="ok",
         ),
     )
-    tracker = BudgetTracker(board)
-    ctx = OrchestratorToolContext(board=board, tracker=tracker)
-    result = ctx.apply_approved_patches()
+    from graph.utils import apply_approved_batch_and_run_tests
+
+    result = apply_approved_batch_and_run_tests(board)
     assert result["status"] == "ok"
-    assert result["failed"] == 1
-    assert result["applied"] == 0
-    assert len(result["errors"]) == 1
+    assert result["tests_ran"] is False
+    assert result["next_action"] == "run_fixer"
+    assert result["apply"]["failed"] == 1
+    assert result["apply"]["applied"] == 0
+    assert len(result["apply"]["errors"]) == 1
     assert board.fixer_directives
     assert "Patch apply failed" in board.fixer_directives
 
 
 
 from graph.utils import (
+    apply_approved_batch_and_run_tests,
     build_test_run_snapshot,
     build_test_run_tool_response,
     format_test_failures_as_directives,
@@ -798,6 +804,192 @@ def test_run_patch_reviewer_blocks_repeat_failure_on_same_wave():
     assert result["status"] == "error"
     assert result["error_code"] == "subagent_failure"
     assert "already failed" in result["message"]
+
+
+def _board_with_approved_patch(target, unified_diff: str) -> Blackboard:
+    app_py = target / "app.py"
+    return Blackboard(
+        spec=minimal_migration_spec(
+            source_repo_path=target.parent / "source",
+            target_repo_path=target,
+        ),
+        proposed=ProposedPatchBatch(
+            patches=[
+                ProposedPatch(
+                    file_path=str(app_py),
+                    unified_diff=unified_diff,
+                    occurrence_ids=["app.py:1"],
+                    rationale="test",
+                )
+            ],
+            wave_id=1,
+        ),
+        last_review=PatchReview(
+            items=[],
+            batch_decision="approve",
+            reviewer_summary="ok",
+        ),
+    )
+
+
+def test_run_patch_reviewer_on_approve_applies_and_runs_tests(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    app_py = target / "app.py"
+    app_py.write_text("a = 1\n", encoding="utf-8")
+    diff_result = compute_diff(
+        str(app_py),
+        original_content="a = 1\n",
+        modified_content="a = 2\n",
+    )
+    board = _board_with_approved_patch(target, diff_result["unified_diff"])
+
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.invoke_patch_reviewer",
+        lambda *_args, **_kwargs: {
+            "status": "ok",
+            "subagent": "patch-reviewer-agent",
+            "batch_decision": "approve",
+        },
+    )
+
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    def _passing_tests(board):
+        snapshot = TestRunSnapshot(
+            status="success", passed=True, total_tests=1, passed_tests=1
+        )
+        board.last_test = snapshot
+        return snapshot
+
+    monkeypatch.setattr("graph.utils.run_migration_tests", _passing_tests)
+
+    result = ctx.run_patch_reviewer()
+    assert result["batch_decision"] == "approve"
+    assert result["passed"] is True
+    assert result["next_action"] is None
+    assert result["validation"]["tests_ran"] is True
+    assert "a = 2" in app_py.read_text(encoding="utf-8")
+    assert board.last_test is not None
+    assert board.last_test.passed is True
+
+
+def test_run_patch_reviewer_on_approve_sets_directives_when_tests_fail(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    app_py = target / "app.py"
+    app_py.write_text("a = 1\n", encoding="utf-8")
+    diff_result = compute_diff(
+        str(app_py),
+        original_content="a = 1\n",
+        modified_content="a = 2\n",
+    )
+    board = _board_with_approved_patch(target, diff_result["unified_diff"])
+    failing_snapshot = TestRunSnapshot(
+        status="failure",
+        passed=False,
+        failed_tests=1,
+        total_tests=1,
+        raw_output_tail="FAILED test_app.py::test_x - AssertionError",
+    )
+
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.invoke_patch_reviewer",
+        lambda *_args, **_kwargs: {
+            "status": "ok",
+            "subagent": "patch-reviewer-agent",
+            "batch_decision": "approve",
+        },
+    )
+    def _failing_tests(board):
+        board.last_test = failing_snapshot
+        return failing_snapshot
+
+    monkeypatch.setattr("graph.utils.run_migration_tests", _failing_tests)
+
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    result = ctx.run_patch_reviewer()
+
+    assert result["passed"] is False
+    assert result["next_action"] == "run_fixer"
+    assert board.last_test is failing_snapshot
+    assert board.fixer_directives
+    assert "FAILED" in board.fixer_directives or "failed" in board.fixer_directives.lower()
+
+
+def test_run_patch_reviewer_on_revise_does_not_apply_or_test(monkeypatch):
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(
+            wave_id=1,
+            patches=[
+                ProposedPatch(
+                    file_path="app/x.py",
+                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
+                    occurrence_ids=["app/x.py:1"],
+                    rationale="fix",
+                )
+            ],
+        ),
+    )
+    apply_called = {"count": 0}
+    test_called = {"count": 0}
+
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.invoke_patch_reviewer",
+        lambda *_args, **_kwargs: {
+            "status": "ok",
+            "subagent": "patch-reviewer-agent",
+            "batch_decision": "revise",
+        },
+    )
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.apply_approved_batch_and_run_tests",
+        lambda *_args, **_kwargs: apply_called.__setitem__("count", apply_called["count"] + 1) or {},
+    )
+    monkeypatch.setattr(
+        "graph.utils.run_migration_tests",
+        lambda *_args, **_kwargs: test_called.__setitem__("count", test_called["count"] + 1),
+    )
+
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    result = ctx.run_patch_reviewer()
+
+    assert result["batch_decision"] == "revise"
+    assert result["next_action"] == "run_fixer"
+    assert apply_called["count"] == 0
+    assert test_called["count"] == 0
+    assert "validation" not in result
+
+
+def test_apply_approved_batch_and_run_tests_success_after_apply(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    app_py = target / "app.py"
+    app_py.write_text("a = 1\n", encoding="utf-8")
+    diff_result = compute_diff(
+        str(app_py),
+        original_content="a = 1\n",
+        modified_content="a = 2\n",
+    )
+    board = _board_with_approved_patch(target, diff_result["unified_diff"])
+    def _passing_tests(board):
+        snapshot = TestRunSnapshot(
+            status="success", passed=True, total_tests=2, passed_tests=2
+        )
+        board.last_test = snapshot
+        return snapshot
+
+    monkeypatch.setattr("graph.utils.run_migration_tests", _passing_tests)
+
+    result = apply_approved_batch_and_run_tests(board)
+    assert result["tests_ran"] is True
+    assert result["passed"] is True
+    assert result["next_action"] is None
+    assert board.last_test is not None
+    assert board.last_test.passed is True
 
 
 def test_run_fixer_allows_repeated_empty_waves(monkeypatch):

@@ -21,12 +21,7 @@ from graph.pipeline_errors import (
     build_subagent_error_response,
     subagent_error_from_exception,
 )
-from graph.utils import (
-    apply_proposed_batch,
-    build_test_run_tool_response,
-    format_test_failures_as_directives,
-    run_migration_tests,
-)
+from graph.utils import apply_approved_batch_and_run_tests
 from models import Blackboard
 from models.patching import PatchReview
 from utils.budget_tracker import BudgetExceeded, BudgetTracker
@@ -68,41 +63,6 @@ class OrchestratorToolContext:
         """Return wave, manifest coverage, proposed patches, and last review/test snapshot."""
         self._check_llm_budget()
         return {"status": "ok", "blackboard": _board_summary(self.board)}
-
-    def apply_approved_patches(self) -> dict[str, Any]:
-        """Apply the current ProposedPatchBatch to the target repo (orchestrator after patch review)."""
-        self._check_llm_budget()
-        try:
-            report = apply_proposed_batch(self.board)
-        except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
-        errors = [
-            {"file_path": r.file_path, "error": r.error}
-            for r in report.results
-            if r.status == "failed" and r.error
-        ]
-        failed = sum(1 for r in report.results if r.status == "failed")
-        if failed > 0:
-            lines = [
-                f"Patch apply failed for {item['file_path']}: {item['error']}"
-                for item in errors
-            ]
-            self.board.fixer_directives = "\n".join(lines) if lines else "Patch apply failed."
-        return {
-            "status": "ok",
-            "applied": sum(1 for r in report.results if r.status == "applied"),
-            "failed": failed,
-            "skipped": sum(1 for r in report.results if r.status == "skipped"),
-            "errors": errors,
-        }
-
-    def run_tests_after_apply(self) -> dict[str, Any]:
-        """Run migration tests on the target repo and set fixer_directives when tests fail."""
-        self._check_llm_budget()
-        snapshot = run_migration_tests(self.board)
-        if not snapshot.passed:
-            self.board.fixer_directives = format_test_failures_as_directives(snapshot)
-        return build_test_run_tool_response(snapshot)
 
     def run_code_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run code-reviewer-agent from the current blackboard (built-in task JSON)."""
@@ -164,7 +124,7 @@ class OrchestratorToolContext:
         return result
 
     def run_patch_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
-        """Run patch-reviewer-agent from the current blackboard (built-in task JSON)."""
+        """Review patches; on approval, deterministically apply and run tests before returning."""
         self._check_llm_budget()
         if self.board.proposed is None or not self.board.proposed.patches:
             return build_subagent_error_response(
@@ -189,7 +149,7 @@ class OrchestratorToolContext:
             )
 
         try:
-            return invoke_patch_reviewer(
+            result = invoke_patch_reviewer(
                 self.board,
                 self.tracker,
                 orchestrator_instructions=orchestrator_instructions or None,
@@ -225,6 +185,30 @@ class OrchestratorToolContext:
                 next_action="run_fixer",
             )
 
+        batch_decision = result.get("batch_decision")
+        if batch_decision == "approve":
+            validation = apply_approved_batch_and_run_tests(self.board)
+            result["validation"] = validation
+            result["next_action"] = validation.get("next_action")
+            if validation.get("tests_ran"):
+                for key in (
+                    "passed",
+                    "total_tests",
+                    "failed_tests",
+                    "collection_errors",
+                    "failure_kind",
+                    "summary",
+                    "output_tail",
+                ):
+                    if key in validation:
+                        result[key] = validation[key]
+        elif batch_decision == "revise":
+            result["next_action"] = "run_fixer"
+        else:
+            result["next_action"] = None
+
+        return result
+
 
 def build_orchestrator_tools(
     board: Blackboard,
@@ -239,6 +223,4 @@ def build_orchestrator_tools(
         StructuredTool.from_function(ctx.run_web_search),
         StructuredTool.from_function(ctx.run_fixer),
         StructuredTool.from_function(ctx.run_patch_reviewer),
-        StructuredTool.from_function(ctx.apply_approved_patches),
-        StructuredTool.from_function(ctx.run_tests_after_apply),
     ]

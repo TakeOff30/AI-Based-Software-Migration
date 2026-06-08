@@ -31,7 +31,7 @@ The `pass@1` / `prec@1` metric implementations in `metrics.py` are adapted from
 ### Prerequisites
 
 - Docker 24.0+ with Compose v2
-- A `.env` file with `MODEL`, `OLLAMA_MODEL`, and any required API keys
+- A `.env` file with `LLM_PROVIDER`, `MODEL`, and provider-specific settings (`OLLAMA_*` for Ollama, `OPENROUTER_API_KEY` for OpenRouter, etc.; see `.env.example`)
 
 ### Start the stack
 

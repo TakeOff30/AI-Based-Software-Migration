@@ -21,6 +21,12 @@ max_retries = 5
 # {python} is replaced at runtime with the absolute path to the venv interpreter.
 test_command = "{python} -m unittest tests.test_mortality"
 
+[llm]
+# Active backend: ollama | vllm | openrouter (override with LLM_PROVIDER in .env)
+provider = "ollama"
+model = "qwen3.5:cloud"
+# base_url = "http://localhost:11435"   # optional; provider default if omitted
+
 [budget]
 # Hard caps for the Deep Agents orchestrator pipeline (logged on outcome; eval metrics unchanged).
 max_llm_calls = 100

@@ -293,6 +293,68 @@ def build_test_run_tool_response(snapshot: TestRunSnapshot) -> dict[str, Any]:
     return response
 
 
+def _build_apply_report_response(report: ExecutionReport) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    errors = [
+        {"file_path": r.file_path, "error": r.error}
+        for r in report.results
+        if r.status == "failed" and r.error
+    ]
+    return (
+        {
+            "applied": sum(1 for r in report.results if r.status == "applied"),
+            "failed": sum(1 for r in report.results if r.status == "failed"),
+            "skipped": sum(1 for r in report.results if r.status == "skipped"),
+            "errors": errors,
+        },
+        errors,
+    )
+
+
+def _format_apply_errors_as_directives(errors: list[dict[str, str]]) -> str:
+    if not errors:
+        return "Patch apply failed."
+    lines = [
+        f"Patch apply failed for {item['file_path']}: {item['error']}"
+        for item in errors
+    ]
+    return "\n".join(lines)
+
+
+def apply_approved_batch_and_run_tests(board: Blackboard) -> dict[str, Any]:
+    """
+    Apply the current approved ProposedPatchBatch, then run migration tests when apply succeeds.
+
+    Sets ``board.fixer_directives`` on apply or test failure. Returns a structured response
+    for the orchestrator with apply stats, optional test results, and ``next_action``.
+    """
+    try:
+        report = apply_proposed_batch(board)
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc), "next_action": None}
+
+    apply_payload, errors = _build_apply_report_response(report)
+    if apply_payload["failed"] > 0:
+        board.fixer_directives = _format_apply_errors_as_directives(errors)
+        return {
+            "status": "ok",
+            "apply": apply_payload,
+            "tests_ran": False,
+            "next_action": "run_fixer",
+        }
+
+    snapshot = run_migration_tests(board)
+    if not snapshot.passed:
+        board.fixer_directives = format_test_failures_as_directives(snapshot)
+
+    response: dict[str, Any] = {
+        "status": "ok",
+        "apply": apply_payload,
+        "tests_ran": True,
+        **build_test_run_tool_response(snapshot),
+    }
+    return response
+
+
 def run_budget_exhaustion_fallback(board: Blackboard, tracker: BudgetTracker) -> bool:
     """
     When the fixer iteration budget is exhausted but patch review is still ``revise``,

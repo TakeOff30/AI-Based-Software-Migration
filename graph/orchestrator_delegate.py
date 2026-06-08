@@ -45,7 +45,7 @@ from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_utils import make_chat_ollama
+from utils.agent_utils import make_chat_model
 from utils.budget_tracker import BudgetTracker
 
 T = TypeVar("T", bound=BaseModel)
@@ -181,7 +181,7 @@ def invoke_code_reviewer(
     """Run code-reviewer-agent and merge OccurrenceManifest onto the blackboard."""
     instructions = orchestrator_instructions if orchestrator_instructions is not None else orchestrator_hints
     agent = create_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_model(temperature=0.1),
         tools=code_reviewer_tools(),
         system_prompt=code_reviewer_system_prompt,
         response_format=OccurrenceManifest,
@@ -225,7 +225,7 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_model(temperature=0.1),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,
@@ -327,7 +327,7 @@ def invoke_patch_reviewer(
         }
 
     agent = create_agent(
-        model=make_chat_ollama(
+        model=make_chat_model(
             temperature=0.1,
             num_predict=patch_reviewer_num_predict(),
         ),

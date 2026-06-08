@@ -1,7 +1,7 @@
 """Utilities for LangGraph/LangChain agents and pipeline tools.
 
-Includes tool decorators, ChatOllama construction, LangChain message parsing,
-best-effort JSON extraction from noisy LLM output.
+Includes tool decorators, chat model factory (Ollama / OpenAI-compatible),
+LangChain message parsing, best-effort JSON extraction from noisy LLM output.
 """
 
 from __future__ import annotations
@@ -14,10 +14,13 @@ import os
 import re
 from typing import Any
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 
 from utils.budget_tracker import load_llm_timeout_seconds
+from utils.llm_config import LlmSettings, load_llm_settings
 
 
 def tool_guard(func):
@@ -62,40 +65,77 @@ def tool_guard(func):
     return wrapper
 
 
+def make_chat_model(
+    *,
+    temperature: float,
+    num_predict: int | None = None,
+) -> BaseChatModel:
+    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, or openrouter)."""
+    settings = load_llm_settings()
+    if settings.provider == "ollama":
+        return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
+    return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
+
+
 def make_chat_ollama(
     *,
     temperature: float,
     num_predict: int | None = None,
-) -> ChatOllama:
-    """Build a ChatOllama client from MODEL / OLLAMA_BASE_URL / OLLAMA_NUM_CTX."""
-    model = os.getenv("MODEL")
-    if not model:
-        raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
+) -> BaseChatModel:
+    """Deprecated alias for :func:`make_chat_model`."""
+    return make_chat_model(temperature=temperature, num_predict=num_predict)
 
+
+def _build_chat_ollama(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> ChatOllama:
     kwargs: dict[str, Any] = {
-        "model": model,
+        "model": settings.model,
         "temperature": temperature,
-        "base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+        "base_url": settings.base_url,
         "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "8192")),
     }
-
     if num_predict is not None:
         kwargs["num_predict"] = num_predict
-
-    timeout_raw = os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
-    timeout_seconds = float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
-    kwargs["client_kwargs"] = {"timeout": timeout_seconds}
-
+    kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
-
     return ChatOllama(**kwargs)
 
 
-def ollama_llm_timeout_seconds() -> float:
-    """Effective httpx timeout for ChatOllama requests (``OLLAMA_LLM_TIMEOUT`` or pipeline.toml)."""
-    timeout_raw = os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
+def _build_chat_openai(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> ChatOpenAI:
+    kwargs: dict[str, Any] = {
+        "model": settings.model,
+        "temperature": temperature,
+        "base_url": settings.base_url,
+        "api_key": settings.api_key or "EMPTY",
+        "timeout": settings.timeout_seconds,
+    }
+    if num_predict is not None:
+        kwargs["max_tokens"] = num_predict
+    return ChatOpenAI(**kwargs)
+
+
+def llm_timeout_seconds() -> float:
+    """Effective LLM request timeout (``LLM_TIMEOUT``, ``OLLAMA_LLM_TIMEOUT``, or pipeline.toml)."""
+    timeout_raw = (
+        os.getenv("LLM_TIMEOUT", "").strip()
+        or os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
+    )
     return float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
+
+
+def ollama_llm_timeout_seconds() -> float:
+    """Deprecated alias for :func:`llm_timeout_seconds`."""
+    return llm_timeout_seconds()
 
 
 def is_timeout_like_elapsed(
@@ -114,6 +154,69 @@ def ollama_disable_streaming_for_agents() -> bool:
     """Whether agent ChatOllama clients should use non-streaming mode."""
     raw = os.getenv("OLLAMA_DISABLE_STREAMING_FOR_AGENTS", "").strip().lower()
     return raw in ("1", "true", "yes", "on")
+
+
+_NON_RECOVERABLE_LLM_ERROR_MARKERS = (
+    "model requires more system memory",
+    "connection refused",
+    "connection error",
+    "rate limit",
+    "quota exceeded",
+    "authentication",
+    "unauthorized",
+    "forbidden",
+    "not found",
+)
+
+_RECOVERABLE_LLM_TOOL_CALL_MARKERS = (
+    "error parsing tool call",
+    "no data received from ollama stream",
+    "failed to parse tool call",
+    "invalid tool call",
+)
+
+
+def _exception_message(exc: BaseException) -> str:
+    return str(exc).strip()
+
+
+def is_recoverable_llm_tool_call_error(exc: BaseException) -> bool:
+    """True when the provider rejected malformed tool-call JSON (or empty stream) and a retry may help."""
+    message = _exception_message(exc).lower()
+    if not message:
+        return False
+    for marker in _NON_RECOVERABLE_LLM_ERROR_MARKERS:
+        if marker in message:
+            return False
+    for marker in _RECOVERABLE_LLM_TOOL_CALL_MARKERS:
+        if marker in message:
+            return True
+    return False
+
+
+def sanitize_llm_error_for_repair(exc: BaseException, *, max_chars: int = 800) -> str:
+    """Short error summary for orchestrator repair prompts (avoids huge raw tool-call dumps)."""
+    text = _exception_message(exc)
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 3] + "..."
+
+
+def tool_call_repair_human_message(exc: BaseException) -> HumanMessage:
+    """Prompt the orchestrator to retry with a single valid tool call after provider parse failure."""
+    summary = sanitize_llm_error_for_repair(exc)
+    return HumanMessage(
+        content=(
+            "Your previous tool call was rejected by the LLM provider before it could run.\n"
+            f"Provider error:\n{summary}\n\n"
+            "Retry now with exactly ONE tool call. Requirements:\n"
+            "- Use a supported run_* or deterministic tool name only.\n"
+            "- Arguments must be valid JSON (no prose, markdown, or nested JSON inside strings).\n"
+            "- For subagent handoffs, pass orchestrator_instructions as a plain string value "
+            "(not a second JSON object or tool-call snippet).\n"
+            "- Do not echo raw tool-call syntax or duplicate keys like orchestrator_ininstructions."
+        )
+    )
 
 
 def message_text(message: BaseMessage) -> str:

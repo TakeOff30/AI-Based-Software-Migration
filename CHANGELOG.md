@@ -2,12 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **Deterministic post-review validation:** `run_patch_reviewer` now automatically applies approved patches and runs tests via `apply_approved_batch_and_run_tests` before returning to the orchestrator; apply/test failures set `fixer_directives` and `last_test` for the next fixer wave.
+- **Multi-provider LLM:** switch backends via `LLM_PROVIDER` (`ollama`, `vllm`, `openrouter`) and `pipeline.toml` `[llm]`; `make_chat_model()` returns ChatOllama or ChatOpenAI (OpenAI-compatible for vLLM/OpenRouter). `make_chat_ollama()` kept as a deprecated alias.
+
 ### Fixed
 
+- **Orchestrator tool-call recovery:** provider-side malformed tool-call JSON (Ollama `error parsing tool call`) and empty Ollama streams no longer abort the whole benchmark row on first failure; `deep_orchestrator` retries with a repair prompt up to `ORCHESTRATOR_TOOL_CALL_REPAIR_ATTEMPTS` (default 2). Non-recoverable provider errors (e.g. insufficient memory) still fail fast.
 - **Benchmark data:** corrected the `demorest/sdmpy` setup-script patch hunk (`+1,5` → `+1,6`) so `git apply` no longer drops `pip install pytest`, which caused baseline and post-apply test runs to fail with `No module named pytest`.
 
 ### Changed
 
+- **Orchestrator tool surface:** removed LLM-facing `apply_approved_patches` and `run_tests_after_apply`; post-approval apply and test run inside `run_patch_reviewer`. Orchestrator prompt and seed message updated accordingly.
+- **Orchestrator prompts:** expected workflow describes the usual fixer → patch review → apply → test path; code-review discipline avoids blind reviewer retries; handoffs should carry enough context for subagents (not shortened briefs).
+- **Code reviewer prompt:** grep-first manifest building — use grep match text as snippets, read files only when needed, return manifest once changed packages are covered.
+- **Orchestrator seed message:** includes `baseline_failures` (failing files, lines, error excerpts, output tail) when baseline tests did not pass.
+- **Subagent prompts:** code reviewer and fixer migrator prompts now discourage repeated file reads and redundant searches so agents return sooner with grounded occurrences or `compute_diff` outputs.
 - **prec@1 metrics:** `evaluation/metrics.py` normalizes git diff `a/` / `b/` path prefixes when parsing `agent_diff`, so line-level precision is computed against `gold_patch` (was always 0 when paths did not match).
 - **Knowledge tool timeouts:** `web_search` runs DuckDuckGo in a thread with `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` (default 45s); `fetch_changelog` uses `TOOL_HTTP_TIMEOUT_SECONDS` (default 15s) and truncates changelog HTML at `TOOL_CHANGELOG_MAX_BYTES` so web-search agents return structured errors instead of hanging.
 - **LLM timeout config:** default httpx timeout for ChatOllama now comes from `pipeline.toml` `[budget].llm_timeout_seconds` (still overridable via `OLLAMA_LLM_TIMEOUT`).

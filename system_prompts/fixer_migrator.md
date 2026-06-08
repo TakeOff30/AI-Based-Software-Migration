@@ -23,6 +23,13 @@ before unrelated modules.
 Edits written only in your final message (prose or JSON) are ignored. You must emit every
 change through `compute_diff` tool calls.
 
+# Efficiency
+
+- `read_file` each path at most once unless `compute_diff` failed with `old_string_not_found`.
+- After a successful `compute_diff`, move on — do not re-read that file to verify.
+- Propose all edits with `compute_diff` in sequence; avoid read–think–re-read loops before patching.
+- Finish and return once manifest/directive/test-targeted changes are covered — do not re-scan the repo.
+
 # compute_diff
 
 - `old_string` must match the file on disk exactly (enough context to be unique).

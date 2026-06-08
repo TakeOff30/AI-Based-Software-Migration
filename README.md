@@ -29,7 +29,7 @@ Inside **`deep_orchestrator`** (Deep Agents + `task` subagents):
 1. **Discovery** — `code-reviewer-agent` → `OccurrenceManifest`; `web-search-agent` when coverage is partial.
 2. **Fix** — `fixer-agent` (compiled subgraph) → `ProposedPatchBatch`.
 3. **Review** — `patch-reviewer-agent` → `PatchReview` (prec@1 gate).
-4. **Apply / test** — `apply_approved_patches`, `run_tests_after_apply` (deterministic).
+4. **Validate** — `run_patch_reviewer` approves patches, then deterministically applies them and runs tests before returning.
 
 Shared state is **`Blackboard`**. Subagent `response_format` JSON is merged from `task` tool messages via [`graph/blackboard_sync.py`](graph/blackboard_sync.py).
 
@@ -56,12 +56,18 @@ python_version = "3.12"
 max_retries = 5
 test_command = "{python} -m pytest -q"
 
+[llm]
+provider = "ollama"
+model = "qwen3.5:cloud"
+
 [budget]
 max_llm_calls = 100
 max_fixer_iterations = 5
 ```
 
-**Environment** — `MODEL`, `OLLAMA_BASE_URL` (default `http://localhost:11434`). Optional: `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS`, LangSmith tracing (`LANGCHAIN_TRACING_V2`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`).
+**LLM** — `LLM_PROVIDER` (`ollama` | `vllm` | `openrouter`), `MODEL`, and provider-specific vars (`OLLAMA_BASE_URL`, `OPENAI_API_BASE`, `OPENROUTER_API_KEY`). Defaults in `pipeline.toml` `[llm]`; `.env` overrides. See `.env.example`.
+
+**Environment** — Optional: `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS`, LangSmith tracing (`LANGCHAIN_TRACING_V2`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`).
 
 Runs append a timestamped log under **`logs/`**.
 

@@ -28,9 +28,10 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 | Source | Keys |
 |--------|------|
 | [`pipeline.toml`](../pipeline.toml) `[budget]` | `max_llm_calls`, `max_fixer_iterations`, `llm_timeout_seconds` |
-| Environment | `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS` (override TOML) |
+| [`pipeline.toml`](../pipeline.toml) `[llm]` | `provider`, `model`, optional `base_url` |
+| Environment | `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS` (override TOML budget); `LLM_PROVIDER`, `MODEL`, keys (override TOML llm) |
 
-- `load_llm_timeout_seconds()` — default httpx timeout from `[budget].llm_timeout_seconds` (used by `agent_utils`; override with `OLLAMA_LLM_TIMEOUT`)
+- `load_llm_timeout_seconds()` — default httpx timeout from `[budget].llm_timeout_seconds` (used by `llm_config` / `agent_utils`; override with `LLM_TIMEOUT` or `OLLAMA_LLM_TIMEOUT`)
 
 - `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`
 - `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval
@@ -39,12 +40,20 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 
 When fixer iterations are exhausted with patch review still at `revise`, `graph/utils.run_budget_exhaustion_fallback` applies the latest batch and runs tests once before aborting.
 
+## LLM config (`llm_config.py`)
+
+- `load_llm_settings()` — `pipeline.toml` `[llm]` then env (`LLM_PROVIDER`, `MODEL`, `OPENAI_API_BASE`, `OPENROUTER_API_KEY` / `OPENAI_API_KEY`)
+- Providers: `ollama` (ChatOllama), `vllm` / `openrouter` (ChatOpenAI, OpenAI-compatible API)
+
 ## Agent utils (`agent_utils.py`)
 
-- `make_chat_ollama()` — reads `MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_NUM_CTX`, optional per-call `num_predict`, `OLLAMA_LLM_TIMEOUT` (default from `pipeline.toml` `[budget].llm_timeout_seconds` via httpx `client_kwargs`), optional `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
-- `ollama_llm_timeout_seconds()` — effective httpx timeout (`OLLAMA_LLM_TIMEOUT` env, else `pipeline.toml`)
+- `make_chat_model()` — builds ChatOllama or ChatOpenAI from `load_llm_settings()`; optional per-call token cap (`num_predict` / `max_tokens`)
+- `make_chat_ollama()` — deprecated alias for `make_chat_model()`
+- `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
+- Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
 - Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default 2048; set `none`/`off` to disable)
 - Fixer token cap — `FIXER_NUM_PREDICT` (default 4096; set `none`/`off` to disable)
+- Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream
 
 Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are written by `evaluation/timemachine_runner.py`; metrics formulas are unchanged.
 
