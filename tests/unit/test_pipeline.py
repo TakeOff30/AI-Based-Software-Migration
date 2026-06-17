@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from graph.blackboard_utils import merge_manifest, normalize_occurrence_ids
+from graph.blackboard_utils import merge_manifest, merge_patch_review, normalize_occurrence_ids
 from models import Blackboard, CodeOccurrence, OccurrenceManifest
 from tests.conftest import minimal_migration_spec
 
@@ -63,6 +63,41 @@ def test_merge_manifest_sets_manifest_and_ids():
     assert board.manifest is not None
     assert board.manifest.occurrences[0].id == "b.py:1"
     assert board.manifest.uncovered_packages == ["scipy"]
+
+
+def test_merge_patch_review_sets_fixer_directives_only_when_tests_fail():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="failure", passed=False),
+    )
+    merge_patch_review(
+        board,
+        PatchReview(
+            items=[],
+            batch_decision="revise",
+            reviewer_summary="fix imports",
+        ),
+    )
+    assert board.fixer_directives == "fix imports"
+
+
+def test_merge_patch_review_skips_fixer_directives_when_tests_pass():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="success", passed=True),
+        fixer_directives="prior",
+    )
+    merge_patch_review(
+        board,
+        PatchReview(
+            items=[],
+            batch_decision="revise",
+            reviewer_summary="tighten scope",
+        ),
+    )
+    assert board.fixer_directives == "prior"
+    assert board.last_review is not None
+    assert board.last_review.reviewer_summary == "tighten scope"
 
 
 
@@ -132,17 +167,22 @@ def test_sync_merges_fixer_and_patch_reviewer_task_results():
 
 
 from graph.deep_orchestrator import (
+    _register_migration_harness,
     build_orchestrator_initial_message,
     derive_migration_outcome,
     run_deep_orchestrator_node,
+    run_deterministic_finish_hook,
 )
+from graph.utils import patches_already_applied_for_wave
 from models import (
     Blackboard,
     PatchReview,
+    ProposedPatch,
     ProposedPatchBatch,
 )
 from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
+from utils.budget_tracker import BudgetTracker
 
 
 def test_build_orchestrator_initial_message_omits_full_task_examples():
@@ -152,9 +192,117 @@ def test_build_orchestrator_initial_message_omits_full_task_examples():
     assert "run_code_reviewer" in message
     assert "orchestrator_instructions" in message
     assert "fixer_task_example" not in message
+    assert "completion_gate" in message
+    assert "run_fixer" in message
     assert "apply_approved_patches" not in message
-    assert "run_tests_after_apply" not in message
-    assert "validation_guidance" in message
+
+
+def test_build_orchestrator_initial_message_includes_baseline_summary():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        baseline=TestRunSnapshot(
+            status="timeout",
+            passed=False,
+            raw_output_tail="Test run timed out after 120s",
+        ),
+    )
+    message = build_orchestrator_initial_message(board)
+    assert "baseline_summary" in message
+    assert "timed out" in message
+
+
+def test_build_orchestrator_initial_message_includes_task_prompt():
+    spec = minimal_migration_spec()
+    spec = spec.model_copy(update={"task_prompt": "Custom FreshBrew task brief."})
+    board = Blackboard(spec=spec)
+    message = build_orchestrator_initial_message(board)
+    assert message.startswith("Custom FreshBrew task brief.")
+    assert "Run the migration orchestration workflow" in message
+
+
+def test_register_migration_harness_includes_openai_keys(monkeypatch):
+    import graph.deep_orchestrator as deep_orchestrator_module
+    from deepagents.profiles.harness.harness_profiles import _get_harness_profile
+
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("MODEL", "gpt-oss-120b")
+    deep_orchestrator_module._HARNESS_REGISTERED = False
+    _register_migration_harness()
+    assert _get_harness_profile("openai") is not None
+    assert _get_harness_profile("openrouter") is not None
+    assert _get_harness_profile("openai:gpt-oss-120b") is not None
+
+
+def test_run_deterministic_finish_hook_applies_and_tests(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    patch_file = target / "app.py"
+    patch_file.write_text("a = 1\n", encoding="utf-8")
+    board = Blackboard(
+        spec=minimal_migration_spec(
+            source_repo_path=tmp_path / "source",
+            target_repo_path=target,
+            test_command="echo ok",
+        ),
+        proposed=ProposedPatchBatch(
+            patches=[
+                ProposedPatch(
+                    file_path=str(patch_file),
+                    unified_diff="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-a = 1\n+a = 2\n",
+                    occurrence_ids=["app.py:1"],
+                    rationale="test",
+                )
+            ],
+            wave_id=1,
+        ),
+        last_test=TestRunSnapshot(status="failure", passed=False),
+    )
+    tracker = BudgetTracker(board)
+    calls: list[str] = []
+
+    def _chain(board_arg):
+        calls.append("chain")
+        board_arg.last_test = TestRunSnapshot(status="success", passed=True)
+        return {"applied": 1, "failed": 0, "tests_passed": True, "tests": {"passed": True}}
+
+    monkeypatch.setattr("graph.deep_orchestrator.apply_and_test_proposed_batch", _chain)
+
+    assert run_deterministic_finish_hook(board, tracker) is True
+    assert calls == ["chain"]
+
+
+def test_run_deterministic_finish_hook_skips_when_tests_green(tmp_path):
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(
+            patches=[
+                ProposedPatch(
+                    file_path="app.py",
+                    unified_diff="--- a\n+++ b\n",
+                    occurrence_ids=["app.py:1"],
+                    rationale="test",
+                )
+            ],
+            wave_id=1,
+        ),
+        last_test=TestRunSnapshot(status="success", passed=True),
+    )
+    tracker = BudgetTracker(board)
+    assert run_deterministic_finish_hook(board, tracker) is False
+
+
+def test_patches_already_applied_for_wave():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(patches=[], wave_id=3),
+    )
+    from models.migration_executor import ExecutionReport, PatchResult
+
+    board.last_apply = ExecutionReport(
+        results=[PatchResult(file_path="a.py", status="applied")],
+        iteration=3,
+    )
+    assert patches_already_applied_for_wave(board) is True
 
 
 def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
@@ -172,25 +320,16 @@ def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
         lambda *_args, **_kwargs: _FakeAgent(),
     )
     monkeypatch.setattr("graph.deep_orchestrator.build_pipeline_callbacks", lambda **_kwargs: [])
-    monkeypatch.setattr("graph.deep_orchestrator.run_budget_exhaustion_fallback", lambda *_args, **_kwargs: False)
 
     result = run_deep_orchestrator_node(state)
     outcome = result["outcome"]
     assert outcome["status"] == "abort"
-    assert outcome["abort_reason"] == (
-        "Orchestrator finished without passing tests and approved patch review."
-    )
+    assert outcome["abort_reason"] == "Tests still failing after apply."
 
 
 def test_derive_migration_outcome_success():
     board = Blackboard(
         spec=minimal_migration_spec(),
-        proposed=ProposedPatchBatch(patches=[], wave_id=1),
-        last_review=PatchReview(
-            items=[],
-            batch_decision="approve",
-            reviewer_summary="ok",
-        ),
         last_test=TestRunSnapshot(status="success", passed=True),
     )
     outcome = derive_migration_outcome(board)
@@ -208,17 +347,15 @@ def test_derive_migration_outcome_abort_on_failed_tests():
     assert outcome.tests_passed is False
 
 
-def test_derive_migration_outcome_success_when_review_bypassed_and_tests_pass():
+def test_derive_migration_outcome_success_with_revise_review_and_passing_tests():
     board = Blackboard(
         spec=minimal_migration_spec(),
-        proposed=ProposedPatchBatch(patches=[], wave_id=1),
         last_review=PatchReview(
             items=[],
             batch_decision="revise",
-            reviewer_summary="still revising",
+            reviewer_summary="could tighten",
         ),
         last_test=TestRunSnapshot(status="success", passed=True),
-        review_bypassed=True,
     )
     outcome = derive_migration_outcome(board)
     assert outcome.status == "success"
@@ -234,7 +371,7 @@ from tests.conftest import minimal_migration_spec
 from utils.budget_tracker import BudgetTracker
 
 
-def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failure(tmp_path):
+def test_apply_and_test_proposed_batch_sets_fixer_directives_on_apply_failure(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
     app_py = target / "app.py"
@@ -255,40 +392,20 @@ def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failu
             ],
             wave_id=1,
         ),
-        last_review=PatchReview(
-            items=[
-                PatchReviewItem(
-                    file_path=str(app_py),
-                    decision="approve",
-                    scope_ok=True,
-                    minimal_ok=True,
-                )
-            ],
-            batch_decision="approve",
-            reviewer_summary="ok",
-        ),
     )
-    from graph.utils import apply_approved_batch_and_run_tests
-
-    result = apply_approved_batch_and_run_tests(board)
-    assert result["status"] == "ok"
-    assert result["tests_ran"] is False
-    assert result["next_action"] == "run_fixer"
-    assert result["apply"]["failed"] == 1
-    assert result["apply"]["applied"] == 0
-    assert len(result["apply"]["errors"]) == 1
+    result = apply_and_test_proposed_batch(board)
+    assert result["failed"] == 1
+    assert result["applied"] == 0
     assert board.fixer_directives
-    assert "Patch apply failed" in board.fixer_directives
 
 
 
 from graph.utils import (
-    apply_approved_batch_and_run_tests,
+    apply_and_test_proposed_batch,
     build_test_run_snapshot,
     build_test_run_tool_response,
     format_test_failures_as_directives,
     parse_collection_failures_from_raw,
-    run_budget_exhaustion_fallback,
 )
 from models import Blackboard, PatchReview, ProposedPatch, ProposedPatchBatch
 from models.patching import PatchReviewItem
@@ -296,6 +413,112 @@ from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
 from tools.diff_tools import compute_diff
 from utils.budget_tracker import BudgetLimits, BudgetTracker
+
+
+def test_build_test_run_snapshot_maven_surefire_errors():
+    raw = (
+        "[INFO] --- maven-surefire-plugin:2.12.4:test (default-test) @ demo ---\n"
+        "Tests run: 42, Failures: 0, Errors: 11, Skipped: 0\n"
+        "[INFO] BUILD FAILURE\n"
+    )
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": raw,
+            "timed_out": False,
+        }
+    )
+    assert snap.passed is False
+    assert snap.total_tests == 42
+    assert snap.failed_tests == 11
+    assert snap.passed_tests == 31
+    assert snap.failure_kind == "test_failure"
+    response = build_test_run_tool_response(snap)
+    assert "11 of 42 test(s) failed" in response["summary"]
+
+
+UNITTEST_FAILED_ERRORS_OUTPUT = """\
+======================================================================
+ERROR: test_prony (tests.test_prony.TestProny.test_prony)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/tests/test_prony.py", line 26, in test_prony
+    bp, ap = adsp.prony(x, 2, 2)
+AttributeError: `np.mat` was removed in the NumPy 2.0 release.
+
+----------------------------------------------------------------------
+Ran 55 tests in 11.054s
+
+FAILED (errors=2)
+"""
+
+
+def test_build_test_run_snapshot_unittest_failed_errors():
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": UNITTEST_FAILED_ERRORS_OUTPUT,
+            "timed_out": False,
+        }
+    )
+    assert snap.total_tests == 55
+    assert snap.failed_tests == 2
+    assert snap.passed_tests == 53
+    response = build_test_run_tool_response(snap)
+    assert "2 of 55 test(s) failed" in response["summary"]
+
+
+MAVEN_REACTOR_FAILURE_OUTPUT = """\
+for rome-parent 0.0.0-SNAPSHOT:
+[INFO]
+[INFO] rome-parent ........................................ SUCCESS [  5.062 s]
+[INFO] rome-utils ......................................... SUCCESS [  8.218 s]
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0
+[INFO] rome ............................................... FAILURE [  7.564 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:2.12.4:test (default-test) on project rome: There are test failures.
+"""
+
+
+def test_build_test_run_snapshot_maven_reactor_failure_without_module_counts():
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": MAVEN_REACTOR_FAILURE_OUTPUT,
+            "timed_out": False,
+        }
+    )
+    assert snap.total_tests == 12
+    assert snap.failed_tests == 1
+    response = build_test_run_tool_response(snap)
+    assert "failed" in response["summary"].lower()
+
+
+def test_build_test_run_snapshot_maven_build_failure_no_surefire_line():
+    raw = (
+        "[INFO] rome ............................................... FAILURE [  2.930 s]\n"
+        "[INFO] ------------------------------------------------------------------------\n"
+        "[INFO] BUILD FAILURE\n"
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:2.12.4:test "
+        "(default-test) on project rome: There are test failures.\n"
+    )
+    snap = build_test_run_snapshot(
+        {
+            "status": "success",
+            "passed": False,
+            "raw_output": raw,
+            "timed_out": False,
+        }
+    )
+    assert snap.total_tests == 0
+    assert snap.failed_tests == 1
+    response = build_test_run_tool_response(snap)
+    assert "Maven build failed with test failures" in response["summary"]
 
 
 def test_build_test_run_snapshot_passing_pytest_output():
@@ -399,76 +622,6 @@ def test_format_test_failures_as_directives_includes_tail():
     )
     text = format_test_failures_as_directives(snap)
     assert "FAILED" in text or "failed" in text.lower()
-
-
-def test_run_budget_exhaustion_fallback_applies_and_runs_tests(tmp_path, monkeypatch):
-    target = tmp_path / "target"
-    target.mkdir()
-    app_py = target / "app.py"
-    app_py.write_text("a = 1\n", encoding="utf-8")
-    diff_result = compute_diff(
-        str(app_py),
-        original_content="a = 1\n",
-        modified_content="a = 2\n",
-    )
-    board = Blackboard(
-        spec=minimal_migration_spec(
-            source_repo_path=tmp_path / "source",
-            target_repo_path=target,
-        ),
-        proposed=ProposedPatchBatch(
-            patches=[
-                ProposedPatch(
-                    file_path=str(app_py),
-                    unified_diff=diff_result["unified_diff"],
-                    occurrence_ids=["app.py:1"],
-                    rationale="test",
-                )
-            ],
-            wave_id=1,
-        ),
-        last_review=PatchReview(
-            items=[
-                PatchReviewItem(
-                    file_path=str(app_py),
-                    decision="revise",
-                    scope_ok=True,
-                    minimal_ok=True,
-                    revise_instructions="nit",
-                )
-            ],
-            batch_decision="revise",
-            reviewer_summary="please tweak",
-        ),
-        fixer_iterations=5,
-    )
-    tracker = BudgetTracker(board, BudgetLimits(fixer_iterations_limit=5))
-
-    monkeypatch.setattr(
-        "graph.utils.run_migration_tests",
-        lambda b: TestRunSnapshot(status="success", passed=True, total_tests=1, passed_tests=1),
-    )
-
-    assert run_budget_exhaustion_fallback(board, tracker) is True
-    assert board.review_bypassed is True
-    assert "a = 2" in app_py.read_text(encoding="utf-8")
-
-
-def test_run_budget_exhaustion_fallback_skips_when_budget_remaining(tmp_path):
-    target = tmp_path / "target"
-    target.mkdir()
-    board = Blackboard(
-        spec=minimal_migration_spec(target_repo_path=target),
-        proposed=ProposedPatchBatch(patches=[], wave_id=1),
-        last_review=PatchReview(
-            items=[],
-            batch_decision="revise",
-            reviewer_summary="revise",
-        ),
-        fixer_iterations=1,
-    )
-    tracker = BudgetTracker(board, BudgetLimits(fixer_iterations_limit=5))
-    assert run_budget_exhaustion_fallback(board, tracker) is False
 
 
 
@@ -782,11 +935,11 @@ def test_run_patch_reviewer_rejects_empty_proposed_batch():
     assert result["next_action"] == "run_fixer"
 
 
-def test_run_patch_reviewer_blocks_repeat_failure_on_same_wave():
+def test_run_patch_reviewer_budget_exceeded_is_advisory_when_tests_pass(monkeypatch):
     board = Blackboard(
         spec=minimal_migration_spec(),
         proposed=ProposedPatchBatch(
-            wave_id=3,
+            wave_id=1,
             patches=[
                 ProposedPatch(
                     file_path="app/x.py",
@@ -796,14 +949,46 @@ def test_run_patch_reviewer_blocks_repeat_failure_on_same_wave():
                 )
             ],
         ),
+        last_test=TestRunSnapshot(status="success", passed=True),
     )
-    tracker = BudgetTracker(board, BudgetLimits())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=0))
     ctx = OrchestratorToolContext(board=board, tracker=tracker)
-    ctx._reviewer_failed_for_wave = 3
     result = ctx.run_patch_reviewer()
     assert result["status"] == "error"
-    assert result["error_code"] == "subagent_failure"
-    assert "already failed" in result["message"]
+    assert result["error_code"] == "budget_exceeded"
+    assert result["advisory"] is True
+    assert result["tests_passed"] is True
+
+
+def test_run_fixer_chains_apply_and_test(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.invoke_fixer",
+        lambda *_args, **_kwargs: {
+            "status": "ok",
+            "subagent": "fixer-agent",
+            "patches": 2,
+            "wave_id": 3,
+        },
+    )
+    monkeypatch.setattr(
+        "graph.orchestrator_tools.apply_and_test_proposed_batch",
+        lambda _board: {
+            "applied": 2,
+            "failed": 0,
+            "skipped": 0,
+            "errors": [],
+            "tests": {"passed": False, "total_tests": 5},
+            "tests_passed": False,
+        },
+    )
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    result = ctx.run_fixer()
+    assert result["patches"] == 2
+    assert result["tests_passed"] is False
+    assert result["apply"]["applied"] == 2
 
 
 def _board_with_approved_patch(target, unified_diff: str) -> Blackboard:

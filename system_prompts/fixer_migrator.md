@@ -7,8 +7,12 @@ You do not apply patches or run tests.
 
 # Inputs
 
-The user message is JSON with `migration_spec`, `occurrence_manifest`, `knowledge`,
-optional `prior_proposed`, `fixer_directives`, and optional `last_test`.
+The user message is JSON with `migration_spec`, `resolved_paths` (`target_repo`,
+`source_repo`), `occurrence_manifest`, `knowledge`, optional `prior_proposed`,
+`fixer_directives`, and optional `last_test`.
+
+Use **`resolved_paths.target_repo`** as the prefix for all `read_file` and
+`compute_diff` paths (same as the code reviewer).
 
 When `fixer_directives` or `last_test` failures are set, prioritize those files and errors
 before unrelated modules.

@@ -56,12 +56,16 @@ def merge_research(board: Blackboard, digest: ResearchDigest) -> None:
 def merge_patch_review(board: Blackboard, review: PatchReview) -> None:
     board.last_review = review
     board.reviewer_rounds += 1
-    if review.batch_decision == "revise":
-        parts = [review.reviewer_summary.strip()] if review.reviewer_summary.strip() else []
-        for item in review.items:
-            if item.decision == "revise" and item.revise_instructions:
-                parts.append(f"{item.file_path}: {item.revise_instructions}")
-        board.fixer_directives = "\n".join(parts) if parts else review.reviewer_summary
+    if review.batch_decision != "revise":
+        return
+    tests_failing = board.last_test is not None and not board.last_test.passed
+    if not tests_failing:
+        return
+    parts = [review.reviewer_summary.strip()] if review.reviewer_summary.strip() else []
+    for item in review.items:
+        if item.decision == "revise" and item.revise_instructions:
+            parts.append(f"{item.file_path}: {item.revise_instructions}")
+    board.fixer_directives = "\n".join(parts) if parts else review.reviewer_summary
 
 
 def merge_proposed(board: Blackboard, batch) -> None:
@@ -71,3 +75,4 @@ def merge_proposed(board: Blackboard, batch) -> None:
         batch = ProposedPatchBatch.model_validate(batch)
     board.proposed = batch
     board.wave = max(board.wave, batch.wave_id)
+    board.last_review = None

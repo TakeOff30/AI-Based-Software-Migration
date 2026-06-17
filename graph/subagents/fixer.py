@@ -8,6 +8,7 @@ from typing import Any
 from deepagents.middleware.subagents import CompiledSubAgent
 
 from graph.blackboard_utils import merge_proposed
+from graph.subagents.code_reviewer import _resolve_repo_path
 from graph.subagent_results import parse_subagent_structured_output
 from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, ProposedPatchBatch
@@ -60,6 +61,10 @@ def build_fixer_task(
     knowledge_payload = [n.model_dump(mode="json") for n in board.knowledge]
     payload = {
         "migration_spec": spec,
+        "resolved_paths": {
+            "target_repo": _resolve_repo_path(board.spec.target_repo_path),
+            "source_repo": _resolve_repo_path(board.spec.source_repo_path),
+        },
         "occurrence_manifest": manifest_payload,
         "knowledge": knowledge_payload,
         "prior_proposed": prior_payload,

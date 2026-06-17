@@ -14,9 +14,8 @@ _RE_HUNK_HEADER = re.compile(r"^@@ \-(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
 def _normalize_diff_path(path: str) -> str:
-    """Strip git diff ``a/`` / ``b/`` prefixes so agent and gold paths align."""
-    path = path.strip()
-    if path.startswith("a/") or path.startswith("b/"):
+    """Strip git diff ``a/`` / ``b/`` prefixes so paths match gold patches."""
+    if path.startswith(("a/", "b/")):
         return path[2:]
     return path
 

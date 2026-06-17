@@ -1,0 +1,5 @@
+agent_type: agentic
+max_num_steps: 100
+tools: []
+model_name: unused-for-agentic-pipeline
+target_jdk_version: 17

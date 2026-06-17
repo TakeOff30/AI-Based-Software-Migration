@@ -30,7 +30,7 @@ model = "qwen3.5:cloud"
 [budget]
 # Hard caps for the Deep Agents orchestrator pipeline (logged on outcome; eval metrics unchanged).
 max_llm_calls = 100
-max_fixer_iterations = 5
+max_fixer_iterations = 10
 llm_timeout_seconds = 180
 
 [venv]

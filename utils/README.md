@@ -38,7 +38,7 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 - `format_budget_log_block()` — append to `logs/run_*.log`
 - `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly)
 
-When fixer iterations are exhausted with patch review still at `revise`, `graph/utils.run_budget_exhaustion_fallback` applies the latest batch and runs tests once before aborting.
+When the orchestrator exits with pending patches and failing tests, `run_deterministic_finish_hook` applies the latest batch and runs tests once via `apply_and_test_proposed_batch`.
 
 ## LLM config (`llm_config.py`)
 
@@ -47,10 +47,9 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 
 ## Agent utils (`agent_utils.py`)
 
-- `make_chat_model()` — builds ChatOllama or ChatOpenAI from `load_llm_settings()`; optional per-call token cap (`num_predict` / `max_tokens`)
-- `make_chat_ollama()` — deprecated alias for `make_chat_model()`
-- `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
-- Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
+- `make_chat_ollama()` — default Ollama (`MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_NUM_CTX`); or OpenAI-compatible APIs when `LLM_PROVIDER=openrouter` (`OPENROUTER_API_KEY`, optional `OPENROUTER_API_BASE`) or `vllm`/`openai` (`OPENAI_API_BASE`, `OPENAI_API_KEY`). Shared: per-call `num_predict` / `max_tokens`, `OLLAMA_LLM_TIMEOUT`, optional `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` (Ollama only)
+- `structured_response_format(schema)` — returns `ToolStrategy` for OpenRouter/vLLM/OpenAI (avoids provider-native JSON binding failures); raw Pydantic schema for Ollama
+- `ollama_llm_timeout_seconds()` — effective httpx timeout (`OLLAMA_LLM_TIMEOUT` env, else `pipeline.toml`)
 - Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default 2048; set `none`/`off` to disable)
 - Fixer token cap — `FIXER_NUM_PREDICT` (default 4096; set `none`/`off` to disable)
 - Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream

@@ -357,3 +357,55 @@ def test_load_valid_result_dicts_skips_malformed_lines(tmp_path: Path) -> None:
     )
     rows = load_valid_result_dicts(path)
     assert [r["repo_name"] for r in rows] == ["a", "b"]
+
+
+GOLD_PATCH = """\
+--- shortbus/components.py
++++ shortbus/components.py
+@@ -2,7 +2,8 @@
+ import re
+ import warnings
+-from collections import OrderedDict, Callable
++from collections import OrderedDict
++from collections.abc import Callable
+"""
+
+GIT_AGENT_DIFF = """\
+diff --git a/shortbus/components.py b/shortbus/components.py
+index eb26ac3..dda4496 100644
+--- a/shortbus/components.py
++++ b/shortbus/components.py
+@@ -2,7 +2,8 @@
+ import re
+ import warnings
+-from collections import OrderedDict, Callable
++from collections import OrderedDict
++from collections.abc import Callable
+"""
+
+
+def test_extract_edits_strips_git_path_prefix() -> None:
+    from evaluation.metrics import _calc_prec, _extract_edits
+
+    gold = _extract_edits(GOLD_PATCH)
+    agent = _extract_edits(GIT_AGENT_DIFF)
+    assert list(gold.keys()) == list(agent.keys()) == ["shortbus/components.py"]
+    assert _calc_prec(gold, agent) == 1.0
+
+
+def test_compute_prec_at_1_with_git_agent_diff() -> None:
+    from evaluation.metrics import compute_prec_at_1
+
+    results = [
+        {
+            "passed": True,
+            "difficulty": "Easy",
+            "related_modules": "builtin",
+            "gold_patch": GOLD_PATCH,
+            "agent_diff": GIT_AGENT_DIFF,
+        }
+    ]
+    metrics = compute_prec_at_1(results)
+    assert metrics["overall"] == 1.0
+    assert metrics["by_difficulty"]["Easy"] == 1.0
+    assert metrics["by_module"]["builtin"] == 1.0

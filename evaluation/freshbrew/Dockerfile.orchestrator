@@ -1,0 +1,48 @@
+# FreshBrew evaluation orchestrator: pipeline (uv) + FreshBrew harness deps, no host Poetry.
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git gosu openssh-client patch \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /etc/ssh \
+    && ssh-keyscan github.com >> /etc/ssh/ssh_known_hosts
+
+COPY --from=docker:latest /usr/local/bin/docker /usr/local/bin/docker
+
+WORKDIR /app
+
+# Pipeline environment (uv)
+COPY pyproject.toml uv.lock ./
+RUN pip install uv && uv sync --frozen --no-dev && chmod -R a+rw .venv
+
+# FreshBrew harness dependencies (export at build time; Poetry not needed at runtime)
+COPY benchmark/freshbrew/pyproject.toml benchmark/freshbrew/poetry.lock /tmp/freshbrew/
+RUN pip install "poetry==1.8.2" \
+    && cd /tmp/freshbrew \
+    && poetry export -f requirements.txt --without-hashes --only main -o /tmp/freshbrew-requirements.txt \
+    && uv pip install --python /app/.venv/bin/python -r /tmp/freshbrew-requirements.txt \
+    && uv pip install --python /app/.venv/bin/python "typing-extensions==4.15.0" \
+    && pip uninstall -y poetry \
+    && rm -rf /tmp/freshbrew /root/.cache/pypoetry
+
+# Application code
+COPY graph/ ./graph/
+COPY models/ ./models/
+COPY tools/ ./tools/
+COPY utils/ ./utils/
+COPY system_prompts/ ./system_prompts/
+COPY resources/ ./resources/
+COPY evaluation/ ./evaluation/
+COPY benchmark/freshbrew/ ./benchmark/freshbrew/
+COPY pipeline.toml main.py ./
+COPY entrypoint.sh /entrypoint.sh
+
+ENV PIPELINE_PROJECT_ROOT=/app
+ENV PYTHONPATH=/app/benchmark/freshbrew
+
+RUN mkdir -p logs workspace evaluation/results benchmark/freshbrew/data/experiments \
+    && chmod +x /entrypoint.sh \
+    && chmod -R a+rw logs workspace evaluation/results benchmark/freshbrew/data/experiments
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["/app/.venv/bin/python", "evaluation/freshbrew_runner.py", "--jdk", "17", "--num-examples", "1"]

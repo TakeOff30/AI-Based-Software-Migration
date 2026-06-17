@@ -28,6 +28,9 @@ def test_build_fixer_task_includes_orchestrator_instructions():
         build_fixer_task(board, orchestrator_instructions="Prioritize tests/test_foo.py")
     )
     assert payload["orchestrator_instructions"] == "Prioritize tests/test_foo.py"
+    assert "resolved_paths" in payload
+    assert payload["resolved_paths"]["target_repo"]
+    assert payload["resolved_paths"]["source_repo"]
 
 
 def test_format_subagent_task_message_includes_prose_and_json():
@@ -133,6 +136,41 @@ def test_parse_inline_migrator_edits_drops_invalid_on_disk(tmp_path):
     assert batch.patches == []
 
 
+def test_apply_fixer_result_clears_stale_patch_review():
+    from models.patching import PatchReview, PatchReviewItem
+
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        wave=1,
+        last_review=PatchReview(
+            items=[
+                PatchReviewItem(
+                    file_path="app/x.py",
+                    decision="approve",
+                    scope_ok=True,
+                    minimal_ok=True,
+                )
+            ],
+            batch_decision="approve",
+            reviewer_summary="ok",
+        ),
+    )
+    batch = ProposedPatchBatch(
+        patches=[
+            ProposedPatch(
+                file_path="/tmp/target/app.py",
+                unified_diff="--- a\n+++ b\n",
+                occurrence_ids=["app.py:10"],
+                rationale="Update import",
+            )
+        ],
+        wave_id=2,
+        fixer_summary="One file",
+    )
+    apply_fixer_result(board, json.dumps(batch.model_dump(mode="json")))
+    assert board.last_review is None
+
+
 def test_apply_fixer_result_merges_proposed_batch():
     board = Blackboard(spec=minimal_migration_spec(), wave=1)
     batch = ProposedPatchBatch(
@@ -214,12 +252,14 @@ from models import (
     ProposedPatch,
     ProposedPatchBatch,
 )
+from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
 
 
 def test_apply_patch_reviewer_revise_sets_fixer_directives():
     board = Blackboard(
         spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="failure", passed=False),
         proposed=ProposedPatchBatch(
             wave_id=1,
             patches=[

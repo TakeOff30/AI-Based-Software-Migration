@@ -12,15 +12,20 @@ import inspect
 import json
 import os
 import re
-from typing import Any
+from typing import Any, TypeVar
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import BaseModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
 from utils.budget_tracker import load_llm_timeout_seconds
 from utils.llm_config import LlmSettings, load_llm_settings
+
+OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+
+T = TypeVar("T", bound=BaseModel)
 
 
 def tool_guard(func):
@@ -65,16 +70,62 @@ def tool_guard(func):
     return wrapper
 
 
-def make_chat_model(
+def llm_provider() -> str:
+    """Active LLM backend: ``ollama`` (default), ``openrouter``, or ``vllm``."""
+    return os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+
+
+def uses_openai_compatible_structured_output() -> bool:
+    """Whether structured subagents should avoid provider-native JSON binding."""
+    return llm_provider() in ("openrouter", "vllm", "openai")
+
+
+def structured_response_format(schema: type[T]) -> type[T] | Any:
+    """Return ToolStrategy for OpenAI-compatible APIs; raw schema for Ollama (AutoStrategy)."""
+    if uses_openai_compatible_structured_output():
+        from langchain.agents.structured_output import ToolStrategy
+
+        return ToolStrategy(schema=schema)
+    return schema
+
+
+def _llm_timeout_seconds() -> float:
+    timeout_raw = os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
+    return float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
+
+
+def _make_openai_compatible_chat(
     *,
     temperature: float,
-    num_predict: int | None = None,
+    num_predict: int | None,
+    timeout_seconds: float,
 ) -> BaseChatModel:
-    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, or openrouter)."""
-    settings = load_llm_settings()
-    if settings.provider == "ollama":
-        return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
-    return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
+    from langchain_openai import ChatOpenAI
+
+    model = os.getenv("MODEL")
+    if not model:
+        raise ValueError("MODEL env var is required for LangGraph LLM nodes")
+
+    provider = llm_provider()
+    if provider == "openrouter":
+        base_url = os.getenv("OPENROUTER_API_BASE", OPENROUTER_DEFAULT_BASE_URL).strip()
+        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise ValueError("OPENROUTER_API_KEY (or OPENAI_API_KEY) is required when LLM_PROVIDER=openrouter")
+    else:
+        base_url = os.getenv("OPENAI_API_BASE", "http://localhost:8000/v1").strip()
+        api_key = os.getenv("OPENAI_API_KEY", "EMPTY")
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "base_url": base_url,
+        "api_key": api_key,
+        "timeout": timeout_seconds,
+    }
+    if num_predict is not None:
+        kwargs["max_tokens"] = num_predict
+    return ChatOpenAI(**kwargs)
 
 
 def make_chat_ollama(
@@ -82,8 +133,20 @@ def make_chat_ollama(
     temperature: float,
     num_predict: int | None = None,
 ) -> BaseChatModel:
-    """Deprecated alias for :func:`make_chat_model`."""
-    return make_chat_model(temperature=temperature, num_predict=num_predict)
+    """Build the pipeline chat model (Ollama by default, or OpenAI-compatible APIs)."""
+    provider = llm_provider()
+    timeout_seconds = _llm_timeout_seconds()
+
+    if provider in ("openrouter", "vllm", "openai"):
+        return _make_openai_compatible_chat(
+            temperature=temperature,
+            num_predict=num_predict,
+            timeout_seconds=timeout_seconds,
+        )
+
+    model = os.getenv("MODEL")
+    if not model:
+        raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
 
 
 def _build_chat_ollama(
@@ -100,37 +163,17 @@ def _build_chat_ollama(
     }
     if num_predict is not None:
         kwargs["num_predict"] = num_predict
-    kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
+
+    kwargs["client_kwargs"] = {"timeout": timeout_seconds}
+
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
     return ChatOllama(**kwargs)
 
 
-def _build_chat_openai(
-    settings: LlmSettings,
-    *,
-    temperature: float,
-    num_predict: int | None,
-) -> ChatOpenAI:
-    kwargs: dict[str, Any] = {
-        "model": settings.model,
-        "temperature": temperature,
-        "base_url": settings.base_url,
-        "api_key": settings.api_key or "EMPTY",
-        "timeout": settings.timeout_seconds,
-    }
-    if num_predict is not None:
-        kwargs["max_tokens"] = num_predict
-    return ChatOpenAI(**kwargs)
-
-
-def llm_timeout_seconds() -> float:
-    """Effective LLM request timeout (``LLM_TIMEOUT``, ``OLLAMA_LLM_TIMEOUT``, or pipeline.toml)."""
-    timeout_raw = (
-        os.getenv("LLM_TIMEOUT", "").strip()
-        or os.getenv("OLLAMA_LLM_TIMEOUT", "").strip()
-    )
-    return float(timeout_raw) if timeout_raw else load_llm_timeout_seconds()
+def ollama_llm_timeout_seconds() -> float:
+    """Effective LLM request timeout (``OLLAMA_LLM_TIMEOUT`` or pipeline.toml)."""
+    return _llm_timeout_seconds()
 
 
 def ollama_llm_timeout_seconds() -> float:

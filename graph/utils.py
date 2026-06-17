@@ -10,7 +10,6 @@ from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
 from models.testing import TestFailure, TestRunSnapshot
 from models.input_layer import MigrationSpec
 from tools import diff_tools, execution, write_tools
-from utils.budget_tracker import BudgetTracker
 
 _TEST_TAIL_LINES = 2500
 _REPORT_RAW_MAX_LINES = 150
@@ -141,6 +140,76 @@ def apply_proposed_batch(board: Blackboard, *, allow_revise: bool = False) -> Ex
     return report
 
 
+def patches_already_applied_for_wave(board: Blackboard) -> bool:
+    if board.proposed is None or board.last_apply is None:
+        return False
+    if board.last_apply.iteration != board.proposed.wave_id:
+        return False
+    if not board.last_apply.results:
+        return False
+    return all(r.status == "applied" for r in board.last_apply.results)
+
+
+def apply_and_test_proposed_batch(board: Blackboard) -> dict[str, Any]:
+    """
+    Apply the current proposed batch (without patch-review approval) and run migration tests.
+
+    Skips apply when the batch is empty or already applied for the current wave_id.
+    """
+    if board.proposed is None or not board.proposed.patches:
+        return {
+            "applied": 0,
+            "failed": 0,
+            "skipped": True,
+            "errors": [],
+            "tests": None,
+            "tests_passed": None,
+        }
+
+    apply_payload: dict[str, Any] = {"applied": 0, "failed": 0, "skipped": 0, "errors": []}
+    if not patches_already_applied_for_wave(board):
+        try:
+            report = apply_proposed_batch(board, allow_revise=True)
+        except ValueError as exc:
+            return {
+                "applied": 0,
+                "failed": 0,
+                "skipped": False,
+                "errors": [],
+                "error": str(exc),
+                "tests": None,
+                "tests_passed": False,
+            }
+        errors = [
+            {"file_path": r.file_path, "error": r.error}
+            for r in report.results
+            if r.status == "failed" and r.error
+        ]
+        failed = sum(1 for r in report.results if r.status == "failed")
+        if failed > 0:
+            lines = [
+                f"Patch apply failed for {item['file_path']}: {item['error']}"
+                for item in errors
+            ]
+            board.fixer_directives = "\n".join(lines) if lines else "Patch apply failed."
+        apply_payload = {
+            "applied": sum(1 for r in report.results if r.status == "applied"),
+            "failed": failed,
+            "skipped": sum(1 for r in report.results if r.status == "skipped"),
+            "errors": errors,
+        }
+
+    snapshot = run_migration_tests(board)
+    if not snapshot.passed:
+        board.fixer_directives = format_test_failures_as_directives(snapshot)
+    tests_response = build_test_run_tool_response(snapshot)
+    return {
+        **apply_payload,
+        "tests": tests_response,
+        "tests_passed": snapshot.passed,
+    }
+
+
 def _infer_collection_errors(raw_output: str) -> int:
     if not raw_output.strip():
         return 0
@@ -162,24 +231,113 @@ def _infer_collection_errors(raw_output: str) -> int:
     return len(re.findall(r"ERROR collecting", tail, flags=re.IGNORECASE))
 
 
-def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
-    if not raw_output.strip():
-        return (0, 0, 0)
-    tail = raw_output[-16000:]
-    pytest_matches = re.findall(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", tail, flags=re.IGNORECASE)
+_MAVEN_SUREFIRE_RE = re.compile(
+    r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)"
+    r"(?:,\s*Skipped:\s*(\d+))?",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_maven_test_output(tail: str) -> bool:
+    return bool(
+        re.search(
+            r"\[INFO\]\s+BUILD|\[ERROR\]\s+Failed to execute goal.*maven|Tests run:",
+            tail,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _maven_build_has_test_failures(tail: str) -> bool:
+    if not re.search(r"\[INFO\]\s+BUILD FAILURE", tail, flags=re.IGNORECASE):
+        return False
+    return bool(
+        re.search(
+            r"There are test failures|maven-surefire-plugin.*MojoFailure",
+            tail,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _infer_maven_test_counts(tail: str) -> tuple[int, int, int] | None:
+    matches = _MAVEN_SUREFIRE_RE.findall(tail)
+    if not matches:
+        return None
+    total = passed_n = failed_n = 0
+    for run_s, fail_s, err_s, skip_s in matches:
+        run = int(run_s)
+        failures = int(fail_s)
+        errors = int(err_s)
+        skipped = int(skip_s or 0)
+        total += run
+        module_failed = failures + errors
+        failed_n += module_failed
+        passed_n += max(0, run - module_failed - skipped)
+    if _maven_build_has_test_failures(tail) and failed_n == 0:
+        failed_n = 1
+    return (total, passed_n, failed_n)
+
+
+def _infer_unittest_test_counts(tail: str) -> tuple[int, int, int] | None:
+    ran = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
+    if not ran:
+        return None
+    total = int(ran.group(1))
+    summary = tail[-800:]
+    if re.search(r"\bOK\b", summary, flags=re.MULTILINE):
+        return (total, total, 0)
+    failed = re.search(
+        r"FAILED\s*\(\s*(?:failures=(\d+))?(?:,\s*)?(?:errors=(\d+))?\s*\)",
+        summary,
+        flags=re.IGNORECASE,
+    )
+    if failed:
+        failures = int(failed.group(1) or 0)
+        errors = int(failed.group(2) or 0)
+        failed_n = failures + errors or total
+        return (total, max(0, total - failed_n), failed_n)
+    return None
+
+
+def _infer_pytest_test_counts(tail: str) -> tuple[int, int, int] | None:
+    pytest_matches = re.findall(
+        r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?(?:\s+in\b|\s*$)",
+        tail,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
     if pytest_matches:
         p_s, f_s = pytest_matches[-1]
         passed_n, failed_n = int(p_s), int(f_s or 0)
         return (passed_n + failed_n, passed_n, failed_n)
-    failed_only = re.search(r"(\d+)\s+failed(?:,\s*(\d+)\s+passed)?", tail, flags=re.IGNORECASE)
+    failed_only = re.search(
+        r"(\d+)\s+failed(?:,\s*(\d+)\s+passed)?(?:\s+in\b|\s*$)",
+        tail,
+        flags=re.IGNORECASE,
+    )
     if failed_only:
         failed_n = int(failed_only.group(1))
         passed_n = int(failed_only.group(2) or 0)
         return (passed_n + failed_n, passed_n, failed_n)
-    m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
-    if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
-        n = int(m.group(1))
-        return (n, n, 0)
+    return None
+
+
+def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
+    if not raw_output.strip():
+        return (0, 0, 0)
+    tail = raw_output[-16000:]
+    if _is_maven_test_output(tail):
+        maven_counts = _infer_maven_test_counts(tail)
+        if maven_counts is not None:
+            return maven_counts
+        if _maven_build_has_test_failures(tail):
+            return (0, 0, 1)
+    unittest_counts = _infer_unittest_test_counts(tail)
+    if unittest_counts is not None:
+        return unittest_counts
+    pytest_counts = _infer_pytest_test_counts(tail)
+    if pytest_counts is not None:
+        return pytest_counts
     return (0, 0, 0)
 
 
@@ -271,8 +429,14 @@ def build_test_run_summary(snapshot: TestRunSnapshot) -> str:
     if snapshot.failure_kind == "error":
         return "Test command failed to run."
     if snapshot.failed_tests:
-        return f"{snapshot.failed_tests} of {snapshot.total_tests} test(s) failed."
+        if snapshot.total_tests:
+            return f"{snapshot.failed_tests} of {snapshot.total_tests} test(s) failed."
+        if _maven_build_has_test_failures(snapshot.raw_output_tail):
+            return "Maven build failed with test failures (counts not in log tail)."
+        return "Tests did not pass (failure count unknown; see output_tail)."
     if snapshot.total_tests == 0:
+        if _maven_build_has_test_failures(snapshot.raw_output_tail):
+            return "Maven build failed with test failures (counts not in log tail)."
         return "Tests did not pass; no tests were executed (see output_tail)."
     return "Tests did not pass."
 
@@ -291,93 +455,6 @@ def build_test_run_tool_response(snapshot: TestRunSnapshot) -> dict[str, Any]:
     if not snapshot.passed and snapshot.raw_output_tail.strip():
         response["output_tail"] = snapshot.raw_output_tail[-_ORCHESTRATOR_OUTPUT_TAIL_CHARS:]
     return response
-
-
-def _build_apply_report_response(report: ExecutionReport) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    errors = [
-        {"file_path": r.file_path, "error": r.error}
-        for r in report.results
-        if r.status == "failed" and r.error
-    ]
-    return (
-        {
-            "applied": sum(1 for r in report.results if r.status == "applied"),
-            "failed": sum(1 for r in report.results if r.status == "failed"),
-            "skipped": sum(1 for r in report.results if r.status == "skipped"),
-            "errors": errors,
-        },
-        errors,
-    )
-
-
-def _format_apply_errors_as_directives(errors: list[dict[str, str]]) -> str:
-    if not errors:
-        return "Patch apply failed."
-    lines = [
-        f"Patch apply failed for {item['file_path']}: {item['error']}"
-        for item in errors
-    ]
-    return "\n".join(lines)
-
-
-def apply_approved_batch_and_run_tests(board: Blackboard) -> dict[str, Any]:
-    """
-    Apply the current approved ProposedPatchBatch, then run migration tests when apply succeeds.
-
-    Sets ``board.fixer_directives`` on apply or test failure. Returns a structured response
-    for the orchestrator with apply stats, optional test results, and ``next_action``.
-    """
-    try:
-        report = apply_proposed_batch(board)
-    except ValueError as exc:
-        return {"status": "error", "message": str(exc), "next_action": None}
-
-    apply_payload, errors = _build_apply_report_response(report)
-    if apply_payload["failed"] > 0:
-        board.fixer_directives = _format_apply_errors_as_directives(errors)
-        return {
-            "status": "ok",
-            "apply": apply_payload,
-            "tests_ran": False,
-            "next_action": "run_fixer",
-        }
-
-    snapshot = run_migration_tests(board)
-    if not snapshot.passed:
-        board.fixer_directives = format_test_failures_as_directives(snapshot)
-
-    response: dict[str, Any] = {
-        "status": "ok",
-        "apply": apply_payload,
-        "tests_ran": True,
-        **build_test_run_tool_response(snapshot),
-    }
-    return response
-
-
-def run_budget_exhaustion_fallback(board: Blackboard, tracker: BudgetTracker) -> bool:
-    """
-    When the fixer iteration budget is exhausted but patch review is still ``revise``,
-    apply the latest proposed batch once and run tests.
-
-    Returns True when tests pass after this fallback apply.
-    """
-    if board.proposed is None or not board.proposed.patches:
-        return False
-    review = board.last_review
-    if review is None or review.batch_decision != "revise":
-        return False
-    if tracker.check_fixer_budget() is None:
-        return False
-
-    try:
-        apply_proposed_batch(board, allow_revise=True)
-        board.review_bypassed = True
-    except ValueError:
-        return False
-
-    snapshot = run_migration_tests(board)
-    return snapshot.passed
 
 
 def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
