@@ -210,7 +210,12 @@ def _is_assistant_message(message: Any) -> bool:
     return _message_type(message) == "AIMessage"
 
 
-def log_agent_final_response(agent_name: str, messages: list[Any]) -> None:
+def log_agent_final_response(
+    agent_name: str,
+    messages: list[Any],
+    *,
+    last_test_passed: bool | None = None,
+) -> None:
     """
     Log the orchestrator's final assistant text once callbacks have already
     recorded tool and LLM activity during invoke.
@@ -225,7 +230,13 @@ def log_agent_final_response(agent_name: str, messages: list[Any]) -> None:
             continue
         text = _assistant_text(message)
         if text:
-            write(f"  [{agent_name}] FINAL RESP  {text}")
+            if last_test_passed is False:
+                write(
+                    f"  [{agent_name}] WARN  Agent ended without passing tests "
+                    f"(last_test_passed=false): {text}"
+                )
+            else:
+                write(f"  [{agent_name}] FINAL RESP  {text}")
             return
     write(f"  [{agent_name}] INFO  No final assistant text in message history.")
 

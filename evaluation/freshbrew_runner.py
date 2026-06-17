@@ -47,6 +47,12 @@ def main() -> int:
     )
     parser.add_argument("--concurrency", "-c", type=int, default=1)
     parser.add_argument(
+        "--timeout-seconds",
+        type=int,
+        default=int(os.environ.get("FRESHBREW_TIMEOUT_SECONDS", "1800")),
+        help="FreshBrew per-job timeout in seconds (default: env FRESHBREW_TIMEOUT_SECONDS or 1800).",
+    )
+    parser.add_argument(
         "--num-examples",
         "-n",
         type=int,
@@ -59,6 +65,15 @@ def main() -> int:
         default=FRESHBREW_ROOT / "data" / "experiments",
         help="Root directory for FreshBrew experiment output.",
     )
+    parser.add_argument(
+        "--experiment-name",
+        type=str,
+        default=None,
+        help=(
+            "Resume into an existing experiment directory under --experiment-root "
+            "(e.g. 2026-06-10/20-13-32-intelligent-volhard). Omit to create a new run."
+        ),
+    )
     args = parser.parse_args()
 
     if str(FRESHBREW_ROOT) not in sys.path:
@@ -69,8 +84,10 @@ def main() -> int:
         args.agent_config.resolve(),
         target_jdk_version=args.jdk,
         concurrency=args.concurrency,
+        timeout_seconds=args.timeout_seconds,
         max_examples=args.num_examples,
         experiment_root_dir=args.experiment_root.resolve(),
+        experiment_name=args.experiment_name,
         pipeline_repo_root=PIPELINE_REPO_ROOT,
     )
     print(f"Experiment output dir: {experiment_dir}")

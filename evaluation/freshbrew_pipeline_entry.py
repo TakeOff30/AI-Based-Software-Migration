@@ -36,7 +36,9 @@ def main() -> int:
     outcome = run_pipeline(spec)
     payload = outcome.model_dump(mode="json") if isinstance(outcome, MigrationOutcome) else {"status": None}
     print(json.dumps(payload))
-    return 0 if outcome and outcome.status == "success" else 1
+    # Exit 0 when the pipeline finished and returned an outcome (success or abort).
+    # Non-zero is reserved for crashes before an outcome is produced.
+    return 0 if isinstance(outcome, MigrationOutcome) else 1
 
 
 if __name__ == "__main__":

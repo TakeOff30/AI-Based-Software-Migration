@@ -2,5 +2,4 @@ agent_type: agentic
 max_num_steps: 100
 tools: []
 model_name: unused-for-agentic-pipeline
-prompt: Upgrade the Maven project rooted at the current working dir to use JDK 17. Ensure that the build and the tests pass.
 target_jdk_version: 17

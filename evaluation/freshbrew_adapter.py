@@ -7,6 +7,7 @@ from pathlib import Path
 
 from evaluation.freshbrew.constants import DEFAULT_SOURCE_JDK, SOURCE_MIRROR_DIRNAME
 from evaluation.freshbrew.docker_utils import docker_verify_command
+from evaluation.freshbrew.orchestrator_task_prompt import build_freshbrew_orchestrator_task_prompt
 from evaluation.sbom_adapter import build_synthetic_sbom
 from models import MigrationSpec, SBOMDiff
 
@@ -42,11 +43,17 @@ def build_migration_spec(
     *,
     source_jdk: int | str = DEFAULT_SOURCE_JDK,
     python_version: str = "3.12",
+    task_prompt: str | None = None,
 ) -> MigrationSpec:
     repo_path = repo_path.resolve()
     source_mirror = ensure_source_mirror(repo_path)
     sbom_diff = build_jdk_sbom_diff(str(source_jdk), str(target_jdk))
     test_command = docker_verify_command(repo_path, target_jdk, clean=False)
+    if task_prompt is None:
+        task_prompt = build_freshbrew_orchestrator_task_prompt(
+            target_jdk,
+            source_jdk=source_jdk,
+        )
 
     return MigrationSpec(
         migration_type="version",
@@ -56,4 +63,5 @@ def build_migration_spec(
         python_executable=None,
         test_command=test_command,
         python_version=python_version,
+        task_prompt=task_prompt,
     )

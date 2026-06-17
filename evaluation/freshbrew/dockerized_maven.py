@@ -24,11 +24,15 @@ class DockerizedMaven(Maven):
         ).exists()
 
     def _run_in_docker(self, repo_path: Path, mvn_args: list[str]) -> CliResult:
+        use_wrapper = self._use_wrapper(repo_path)
+        if use_wrapper:
+            self._ensure_mvnw_executable(repo_path)
+
         cmd = docker_maven_command(
             repo_path,
             self.target_java_version,
             mvn_args,
-            use_wrapper=self._use_wrapper(repo_path),
+            use_wrapper=use_wrapper,
         )
         result = subprocess.run(cmd, capture_output=True, cwd=str(repo_path))
         return CliResult(

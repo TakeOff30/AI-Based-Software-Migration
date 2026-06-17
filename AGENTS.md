@@ -1,6 +1,9 @@
-# CLAUDE.md
+# AGENTS.md
 
 This file provides guidance to Cursor agents when working with code in this repository.
+
+When asked to provide information answer in the most direct and rational way, do not do overcomplicated things you were not asked to do.
+Do not pitch explanations, keep the explanation simple and straight to the point without fancy writing style.
 
 ## Coding guidelines
 

@@ -8,6 +8,3 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
-
-# Default entrypoint; callers pass mvn subcommands (compile, verify, ...).
-ENTRYPOINT ["mvn"]

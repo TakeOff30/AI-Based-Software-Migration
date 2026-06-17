@@ -66,6 +66,14 @@ def build_patch_reviewer_task(
         ),
         "knowledge": [n.model_dump(mode="json") for n in board.knowledge],
         "proposed": board.proposed.model_dump(mode="json"),
+        "last_test": (
+            board.last_test.model_dump(mode="json") if board.last_test else None
+        ),
+        "review_mode": (
+            "precision"
+            if board.last_test and board.last_test.passed
+            else "advisory"
+        ),
         "orchestrator_instructions": orchestrator_instructions,
     }
     return json.dumps(payload, indent=2, default=str)

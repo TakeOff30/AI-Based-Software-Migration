@@ -1,8 +1,52 @@
 #!/bin/bash
 set -e
 
-PIPELINE_UID=${PIPELINE_UID:-0}
-PIPELINE_GID=${PIPELINE_GID:-0}
+_owner_from_path() {
+    local path="$1"
+    if [ -e "$path" ]; then
+        stat -c '%u:%g' "$path" 2>/dev/null || true
+    fi
+}
+
+_resolve_pipeline_uid_gid() {
+    # Explicit LOCAL_UID / PIPELINE_UID wins when set to a non-root user.
+    if [ -n "${PIPELINE_UID:-}" ] && [ -n "${PIPELINE_GID:-}" ] && [ "$PIPELINE_UID" != "0" ]; then
+        echo "${PIPELINE_UID}:${PIPELINE_GID}"
+        return
+    fi
+
+    # Infer from mounted bind-mount dirs (reflect host ownership).
+    for path in logs evaluation/results workspace benchmark/freshbrew/data/experiments; do
+        owner="$(_owner_from_path "$path")"
+        if [ -n "$owner" ]; then
+            uid="${owner%%:*}"
+            gid="${owner##*:}"
+            if [ -n "$uid" ] && [ "$uid" != "0" ]; then
+                echo "${uid}:${gid}"
+                return
+            fi
+        fi
+    done
+
+    # FreshBrew: SSH agent socket owner when the agent is mounted.
+    if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+        owner="$(_owner_from_path "$SSH_AUTH_SOCK")"
+        if [ -n "$owner" ]; then
+            uid="${owner%%:*}"
+            gid="${owner##*:}"
+            if [ -n "$uid" ] && [ "$uid" != "0" ]; then
+                echo "${uid}:${gid}"
+                return
+            fi
+        fi
+    fi
+
+    echo "0:0"
+}
+
+resolved="$(_resolve_pipeline_uid_gid)"
+PIPELINE_UID="${resolved%%:*}"
+PIPELINE_GID="${resolved##*:}"
 
 # Only drop privileges if a target user is configured
 if [ "$(id -u)" = "0" ] && [ "$PIPELINE_UID" != "0" ]; then

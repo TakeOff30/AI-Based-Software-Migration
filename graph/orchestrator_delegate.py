@@ -45,7 +45,7 @@ from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_utils import make_chat_ollama
+from utils.agent_utils import make_chat_ollama, structured_response_format
 from utils.budget_tracker import BudgetTracker
 
 T = TypeVar("T", bound=BaseModel)
@@ -184,7 +184,7 @@ def invoke_code_reviewer(
         model=make_chat_ollama(temperature=0.1),
         tools=code_reviewer_tools(),
         system_prompt=code_reviewer_system_prompt,
-        response_format=OccurrenceManifest,
+        response_format=structured_response_format(OccurrenceManifest),
         name=CODE_REVIEWER_AGENT_NAME,
     )
     config = _invoke_config(
@@ -228,7 +228,7 @@ def invoke_web_search(
         model=make_chat_ollama(temperature=0.1),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
-        response_format=ResearchDigest,
+        response_format=structured_response_format(ResearchDigest),
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
@@ -333,7 +333,7 @@ def invoke_patch_reviewer(
         ),
         tools=patch_reviewer_tools(),
         system_prompt=patch_reviewer_system_prompt,
-        response_format=PatchReview,
+        response_format=structured_response_format(PatchReview),
         name=PATCH_REVIEWER_AGENT_NAME,
     )
     config = _invoke_config(

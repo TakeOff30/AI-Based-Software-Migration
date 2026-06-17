@@ -248,20 +248,53 @@ from graph.subgraphs.fixer_graph import _extract_task_payload
 from utils.agent_utils import (
     extract_first_json_object,
     is_timeout_like_elapsed,
+    llm_provider,
     make_chat_ollama,
     ollama_disable_streaming_for_agents,
     ollama_llm_timeout_seconds,
+    structured_response_format,
 )
+from langchain.agents.structured_output import ToolStrategy
+from models import OccurrenceManifest
 
 
 def test_make_chat_ollama_sets_default_timeout(monkeypatch):
     monkeypatch.delenv("OLLAMA_LLM_TIMEOUT", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.setenv("MODEL", "test-model")
     client = make_chat_ollama(temperature=0.1)
+    assert llm_provider() == "ollama"
     assert client.client_kwargs["timeout"] == 180.0
 
 
+def test_structured_response_format_uses_tool_strategy_for_openrouter(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    fmt = structured_response_format(OccurrenceManifest)
+    assert isinstance(fmt, ToolStrategy)
+
+
+def test_structured_response_format_uses_schema_for_ollama(monkeypatch):
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    assert structured_response_format(OccurrenceManifest) is OccurrenceManifest
+
+
+def test_make_chat_ollama_openrouter_uses_chat_openai(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("MODEL", "openai/gpt-oss-120b:free")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("OLLAMA_LLM_TIMEOUT", "120")
+
+    client = make_chat_ollama(temperature=0.1, num_predict=512)
+
+    assert client.__class__.__name__ == "ChatOpenAI"
+    assert client.model_name == "openai/gpt-oss-120b:free"
+    assert client.openai_api_base == "https://openrouter.ai/api/v1"
+    assert client.max_tokens == 512
+    assert client.request_timeout == 120.0
+
+
 def test_make_chat_ollama_respects_timeout_env_override(monkeypatch):
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.setenv("MODEL", "test-model")
     monkeypatch.setenv("OLLAMA_LLM_TIMEOUT", "90")
     client = make_chat_ollama(temperature=0.1)
@@ -289,6 +322,7 @@ def test_is_timeout_like_elapsed_near_configured_timeout():
 
 
 def test_make_chat_ollama_disable_streaming_env(monkeypatch):
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.setenv("MODEL", "test-model")
     monkeypatch.setenv("OLLAMA_DISABLE_STREAMING_FOR_AGENTS", "true")
     client = make_chat_ollama(temperature=0.1)

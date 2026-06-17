@@ -29,7 +29,7 @@ Inside **`deep_orchestrator`** (Deep Agents + `task` subagents):
 1. **Discovery** — `code-reviewer-agent` → `OccurrenceManifest`; `web-search-agent` when coverage is partial.
 2. **Fix** — `fixer-agent` (compiled subgraph) → `ProposedPatchBatch`.
 3. **Review** — `patch-reviewer-agent` → `PatchReview` (prec@1 gate).
-4. **Apply / test** — `apply_approved_patches`, `run_tests_after_apply` (deterministic).
+4. **Apply / test** — automatic after each `run_fixer` wave with patches; optional `run_patch_reviewer` for advisory/precision feedback.
 
 Shared state is **`Blackboard`**. Subagent `response_format` JSON is merged from `task` tool messages via [`graph/blackboard_sync.py`](graph/blackboard_sync.py).
 

@@ -21,7 +21,6 @@ class Blackboard(BaseModel):
     last_test: TestRunSnapshot | None = None
 
     fixer_directives: str | None = None
-    review_bypassed: bool = False
     wave: int = 0
     reviewer_rounds: int = 0
     fixer_iterations: int = 0

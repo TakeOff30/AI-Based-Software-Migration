@@ -33,6 +33,15 @@ def host_bind_mount_path(container_path: Path) -> Path:
     return (Path(host_root).resolve() / relative).resolve()
 
 
+def _docker_user_args() -> list[str]:
+    """Run Maven containers as the pipeline user when UID/GID are configured."""
+    uid = os.environ.get("PIPELINE_UID", "").strip()
+    gid = os.environ.get("PIPELINE_GID", "").strip()
+    if uid and gid and uid != "0":
+        return ["--user", f"{uid}:{gid}"]
+    return []
+
+
 def _m2_volume_mount() -> str:
     named_volume = os.environ.get("FRESHBREW_M2_DOCKER_VOLUME", "").strip()
     if named_volume:
@@ -95,6 +104,7 @@ def docker_maven_command(
         "docker",
         "run",
         "--rm",
+        *_docker_user_args(),
         "-v",
         f"{repo_host}:/work",
         "-w",

@@ -14,8 +14,9 @@ typically under `/app/workspace/repos/target/...`).
 
 - `list_files`, `get_imports`, `grep_pattern`, `parse_ast_calls`, `read_file`
 
-Use `file_extensions` like `["py"]` for Python. If grep misses a pattern visible in `read_file`,
-record the occurrence from `read_file` content.
+Choose file extensions based on the repository/runtime: for example `["py"]` for Python,
+or `["java", "xml", "properties"]` for Java/Maven repositories. If grep misses a pattern
+visible in `read_file`, record the occurrence from `read_file` content.
 
 # Strategy
 

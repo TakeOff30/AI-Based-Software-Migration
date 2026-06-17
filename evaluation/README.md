@@ -54,6 +54,8 @@ Metrics are computed automatically at the end of each run and saved alongside th
 
 Each JSONL row includes optional pipeline budget fields (`pipeline_llm_calls`, `pipeline_fixer_iterations`, `pipeline_budget_exceeded`, etc.) for later analysis; `evaluation/metrics.py` does not use them for pass@1 / prec@1.
 
+**prec@1 diff parsing:** `agent_diff` is captured with `git diff` (paths like `a/foo.py`); gold patches use repo-relative paths (`foo.py`). Metrics normalize both before line-level comparison.
+
 ### Benchmark harness details
 
 - **Patch apply:** TimeMachine task patches use full repo-relative paths (e.g. `docs/requirements.txt`, `.github/workflows/requirements.txt`). `evaluation/task_loader.py` applies them with `git apply -p0` so nested paths are not stripped incorrectly.

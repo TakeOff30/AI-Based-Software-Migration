@@ -21,6 +21,7 @@ RUN pip install "poetry==1.8.2" \
     && cd /tmp/freshbrew \
     && poetry export -f requirements.txt --without-hashes --only main -o /tmp/freshbrew-requirements.txt \
     && uv pip install --python /app/.venv/bin/python -r /tmp/freshbrew-requirements.txt \
+    && uv pip install --python /app/.venv/bin/python "typing-extensions==4.15.0" \
     && pip uninstall -y poetry \
     && rm -rf /tmp/freshbrew /root/.cache/pypoetry
 

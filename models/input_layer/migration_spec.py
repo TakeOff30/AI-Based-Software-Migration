@@ -22,6 +22,9 @@ class MigrationSpec(BaseModel):
     test_command: str
     python_version: str
 
+    # Optional evaluation/task brief injected into the orchestrator initial user message.
+    task_prompt: Optional[str] = None
+
     # Caps how many validation reports may be emitted before the pipeline stops retrying
     # (see migration.max_retries in pipeline.toml).
     max_retries: int = 5

@@ -27,13 +27,13 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   # One-shot container that pulls the required model before the pipeline starts.
   ollama-pull:
@@ -54,8 +54,8 @@ services:
       - .env
     environment:
       UV_CACHE_DIR: /tmp/uv-cache
-      PIPELINE_UID: ${LOCAL_UID:-1000}
-      PIPELINE_GID: ${LOCAL_GID:-1000}
+      PIPELINE_UID: ${LOCAL_UID:-}
+      PIPELINE_GID: ${LOCAL_GID:-}
       # Stable root for relative paths (matches Dockerfile WORKDIR). The pipeline uses e.g. workspace/repos/target/...
       PIPELINE_PROJECT_ROOT: /app
       # Docker-on-Docker: host directory that mirrors this container prefix (same as ``docker compose`` project dir
@@ -95,12 +95,13 @@ services:
       - .env
     environment:
       UV_CACHE_DIR: /tmp/uv-cache
-      PIPELINE_UID: ${LOCAL_UID:-1000}
-      PIPELINE_GID: ${LOCAL_GID:-1000}
+      PIPELINE_UID: ${LOCAL_UID:-}
+      PIPELINE_GID: ${LOCAL_GID:-}
       PIPELINE_PROJECT_ROOT: /app
       HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT:-${PWD:-.}}
       FRESHBREW_M2_DOCKER_VOLUME: freshbrew_m2
       PIPELINE_PYTHON: /app/.venv/bin/python
+      MAX_FIXER_ITERATIONS: "10"
       SSH_AUTH_SOCK: /ssh-agent
     network_mode: host
     volumes:

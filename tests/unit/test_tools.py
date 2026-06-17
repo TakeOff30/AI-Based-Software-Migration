@@ -158,6 +158,22 @@ class TestApplyDiff:
         result = apply_diff(str(target_file), "not a valid diff", str(source))
         assert result["status"] == "error"
 
+    def test_apply_diff_normalizes_line_endings_on_retry(self, source_target_dirs):
+        source, target = source_target_dirs
+        target_file = target / "App.java"
+        target_file.write_bytes(b"    foo();\r\n    bar();\r\n")
+        diff = (
+            "--- a/App.java\n"
+            "+++ b/App.java\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-    foo();\n"
+            "+    foo_fixed();\n"
+            "     bar();\n"
+        )
+        result = apply_diff(str(target_file), diff, str(source))
+        assert result["status"] == "success"
+        assert "foo_fixed();" in target_file.read_text(encoding="utf-8")
+
     def test_multi_hunk_diff(self, source_target_dirs):
         source, target = source_target_dirs
         filler = "".join(f"    line_{i} = {i}\n" for i in range(20))

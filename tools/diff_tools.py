@@ -147,6 +147,10 @@ def compute_diff(
     }
 
 
+def _normalize_line_endings(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _normalize_diff_headers(unified_diff: str, basename: str) -> str:
     """Rewrite diff paths to ``a/{basename}`` / ``b/{basename}`` for ``patch -p0``."""
     lines = unified_diff.splitlines(keepends=True)
@@ -205,22 +209,35 @@ def apply_diff(
     backup = path.read_text(encoding="utf-8")
     normalized_diff = _normalize_diff_headers(unified_diff, path.name)
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
-        tmp.write(normalized_diff)
-        tmp_path = tmp.name
+    def _attempt_patch(*, normalize_endings: bool) -> subprocess.CompletedProcess[str]:
+        if normalize_endings:
+            path.write_text(_normalize_line_endings(backup), encoding="utf-8", newline="\n")
+            patch_text = _normalize_line_endings(normalized_diff)
+        else:
+            path.write_text(backup, encoding="utf-8")
+            patch_text = normalized_diff
 
-    try:
-        result = subprocess.run(
-            ["patch", "--forward", "-p0", str(path), tmp_path],
-            capture_output=True,
-            text=True,
-        )
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
+            tmp.write(patch_text)
+            tmp_path = tmp.name
+
+        try:
+            return subprocess.run(
+                ["patch", "--forward", "-p0", str(path), tmp_path],
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    result = _attempt_patch(normalize_endings=False)
+    detail = result.stderr.strip() or result.stdout.strip()
+    if result.returncode != 0 and "line ending" in detail.lower():
+        result = _attempt_patch(normalize_endings=True)
+        detail = result.stderr.strip() or result.stdout.strip()
 
     if result.returncode != 0:
         path.write_text(backup, encoding="utf-8")
-        detail = result.stderr.strip() or result.stdout.strip()
         return {
             "status": "error",
             "message": f"Patch failed: {detail}",
