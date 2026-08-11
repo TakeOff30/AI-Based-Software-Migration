@@ -4,7 +4,7 @@
 
 ### Added
 
-- **`candidate_retrieval/`** — MVP pipeline to discover alternative Python libraries: CodeQL usage extraction, LLM keyword/query generation (`coerce_structured_output`), deterministic Libraries.io search, Deep Agents orchestrator with `library_search` subagent (`web_search` tool), and CLI (`python -m candidate_retrieval.main`). On orchestrator failure or empty output, falls back to Libraries.io-only candidates. See `candidate_retrieval/README.md`.
+- **`candidate_retrieval/`** — MVP pipeline to discover alternative Python libraries: CodeQL usage extraction, LLM keyword/query generation, Libraries.io search, Deep Agents orchestrator that delegates `library_search` subagents via the `task` tool and merges results, and CLI. On orchestrator failure, falls back to Libraries.io plus any web findings collected during delegation.
 
 ### Changed
 

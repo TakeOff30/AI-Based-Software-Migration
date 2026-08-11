@@ -14,8 +14,9 @@ web_search_tool = StructuredTool.from_function(knowledge.web_search)
 library_search_subagent = {
     "name": "library_search",
     "description": (
-        "Searches the web for one query and returns Python library names "
-        "mentioned as alternatives."
+        "Searches the web for Python library alternatives, migration targets, "
+        "and security-patched versions. Returns structured library names and "
+        "evidence URLs for one orchestrator-assigned search task."
     ),
     "system_prompt": library_search_system_prompt,
     "tools": [web_search_tool],

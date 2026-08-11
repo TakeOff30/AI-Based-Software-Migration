@@ -9,7 +9,7 @@ load_dotenv()
 
 from candidate_retrieval.codeql_analysis import run_codeql_analysis
 from candidate_retrieval.graph.keyword_extractor import extract_keywords
-from candidate_retrieval.run import libraries_io_to_candidates, run_web_search_orchestrator
+from candidate_retrieval.run import mixed_sources_to_candidates, run_web_search_orchestrator
 from candidate_retrieval.services.libraries_io import search_libraries
 
 logging.basicConfig(
@@ -88,16 +88,22 @@ def main() -> int:
 
     libraries_io_hits = search_libraries(semantic.keywords, platform="pypi")
 
-    orchestrator_result = run_web_search_orchestrator(
+    orchestrator_result, web_findings = run_web_search_orchestrator(
         args.library_name,
         args.library_version,
         search_queries,
         libraries_io_hits,
+        capabilities=semantic.capabilities,
+        codeql_rows=codeql_rows,
         top_k=args.top_k,
     )
     if orchestrator_result is None:
-        logger.warning("Using Libraries.io-only candidate fallback")
-        candidates = libraries_io_to_candidates(libraries_io_hits, top_k=args.top_k)
+        logger.warning("Using mixed Libraries.io + web candidate fallback")
+        candidates = mixed_sources_to_candidates(
+            libraries_io_hits,
+            web_findings,
+            top_k=args.top_k,
+        )
     else:
         candidates = orchestrator_result
 
@@ -108,6 +114,7 @@ def main() -> int:
         "keywords": semantic.model_dump(),
         "search_queries": search_queries.model_dump(),
         "libraries_io_hits": [h.model_dump() for h in libraries_io_hits],
+        "web_findings": [f.model_dump() for f in web_findings],
         "candidates": candidates.model_dump(),
         "top_k": args.top_k,
     }
