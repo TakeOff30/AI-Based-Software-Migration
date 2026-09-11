@@ -3,7 +3,7 @@
 
 FROM python:3.12-slim
 
-ARG CODEQL_VERSION=2.23.7
+ARG CODEQL_VERSION=2.27.0
 ENV CODEQL_DIST=/opt/codeql \
     PATH="/opt/codeql:${PATH}" \
     PYTHONUNBUFFERED=1

@@ -75,19 +75,6 @@ def make_chat_ollama(*, temperature: float) -> ChatOllama:
     )
 
 
-def message_text(message: BaseMessage) -> str:
-    content = message.content
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        chunks: list[str] = []
-        for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                chunks.append(part["text"])
-        return "\n".join(chunks)
-    return str(content)
-
-
 def parse_tool_content(raw: Any) -> Any:
     """Decode JSON strings, then try Python literal dicts (e.g. LangChain ``repr`` payloads)."""
     if isinstance(raw, str):

@@ -11,20 +11,22 @@ _CODEQL_PACK_DIR = Path(__file__).resolve().parent / "codeql_pack"
 CODEQL_TEMPLATE = """/**
  * @name Extract Python Library Usage Dynamically
  * @description Finds all calls to a dynamically injected library name.
- * @kind problem
+ * @kind table
  * @id python/extract-dynamic-library-api
  */
 
 import python
 import semmle.python.ApiGraphs
 
-from API::CallNode callNode, string memberName
+from API::CallNode callNode, string memberName, Location loc
 where
-  callNode = API::moduleImport("{library_name}").getMember(memberName).getACall()
+  callNode = API::moduleImport("{library_name}").getMember(memberName).getACall() and
+  loc = callNode.getLocation()
 
-select callNode.getLocation(),
-       memberName,
-       "The codebase calls the '" + memberName + "' method from {library_name}."
+select loc.getFile().getAbsolutePath() as filePath,
+       loc.getStartLine() as startLine,
+       loc.getEndLine() as endLine,
+       memberName
 """
 
 DEFAULT_OUTPUT_DIR = Path("./codeql_analysis")

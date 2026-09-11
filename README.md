@@ -14,7 +14,7 @@ Evaluation is performed against the [TimeMachine-bench](https://arxiv.org/abs/25
 - **`system_prompts/`** — Prompt text loaded at runtime.
 - **`utils/`** — Config loading, logging, venv setup for the target repo.
 - **`evaluation/`** — TimeMachine runner, metrics, task data.
-- **`candidate_retrieval/`** — Standalone pipeline to find substitute libraries (CodeQL → keywords → Libraries.io + Deep Agents web search). See `candidate_retrieval/README.md`.
+- **`candidate_retrieval/`** — Standalone pipeline to find substitute libraries (CodeQL → keywords → Libraries.io + Deep Agents web search). See `candidate_retrieval/README.md`. Its `codeql_analysis.py` is also used by `graph/code_retriever_node.py`.
 - **`main.py`** — Builds `MigrationSpec` from `pipeline.toml`, runs the graph, prints the final `ValidationReport`.
 
 ---
@@ -22,18 +22,18 @@ Evaluation is performed against the [TimeMachine-bench](https://arxiv.org/abs/25
 ## Pipeline (LangGraph)
 
 ```
-START → baseline_tests → retrieve_code → format_manifest → migrate_code
+START → baseline_tests → retrieve_code → migrate_code
     → format_plan → execute_migration → validate_migration
     → (retry migrate…validate or END)
 ```
 
 - **baseline_tests** — Runs the configured test command once on the target repo before migration (baseline output for later nodes).
-- **retrieve_code / format_manifest** — Find affected files and emit a typed `OccurrenceManifest` (formatter enforces structured output).
+- **retrieve_code** — Deterministic CodeQL scan of the target repo for call sites of every package in the SBOM diff, mapped straight to a typed `OccurrenceManifest`. No LLM in this step, so retrieval is reproducible and cannot invent occurrences. Requires the `codeql` CLI (present in the Docker image).
 - **migrate_code / format_plan** — Produce patches / `MigrationPlan` (formatter enforces structured output).
 - **execute_migration** — Apply patches with guardrails (no writes to source or test trees unless allowed by tools).
 - **validate_migration** — Re-run tests, parse failures, set `next_action`: `success`, `retry`, or `abort`.
 
-State is a single `PipelineState` carrying `migration_spec`, manifests, plans, execution and validation reports, and retry counters.
+State is a single `PipelineState` carrying `migration_spec`, the `OccurrenceManifest`, plans, execution and validation reports, and retry counters.
 
 ---
 

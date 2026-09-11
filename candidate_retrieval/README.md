@@ -21,7 +21,9 @@ The pipeline does not guarantee safety; rationales are hints for downstream revi
 
 ## Pipeline
 
-1. **CodeQL** — how this library is used in the repo
+1. **CodeQL** — how this library is used in the repo. Rows carry named columns
+   (`filePath`, `startLine`, `endLine`, `memberName`); `codeql_analysis.py` is shared
+   with the migration pipeline's `graph/code_retriever_node.py`.
 2. **Keyword extractor (LLM)** — search terms and queries (uses name + version)
 3. **Libraries.io** — related packages (deterministic)
 4. **Orchestrator (Deep Agents)** — delegates `library_search` subagents via the `task` tool with rich prompts; decides when web evidence is sufficient; merges Libraries.io and web results

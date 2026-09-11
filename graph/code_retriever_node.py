@@ -1,101 +1,168 @@
-import json
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from langchain.agents import create_agent
-from langchain_core.messages import BaseMessage
-from langchain_core.tools import StructuredTool
-
+from candidate_retrieval.codeql_analysis import (
+    generate_codeql_database,
+    query_codeql_database,
+)
 from models import OccurrenceManifest
+from models.input_layer import MigrationSpec
 from models.pipeline_state import PipelineState
-from system_prompts import code_retriever_system_prompt, manifest_formatter_system_prompt
-from tools import filesystem, reporting
 from utils import (
-    log_agent_actions,
     log_agent_invoke_end,
     log_agent_invoke_error,
     log_agent_invoke_start,
-    log_structured_output,
 )
-from utils.agent_utils import make_chat_ollama
-from utils.retrieval_findings import collect_retriever_findings
-
-from .structured_output import coerce_structured_output
-
-
-def _build_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(filesystem.list_files),
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(filesystem.get_imports),
-        StructuredTool.from_function(filesystem.grep_pattern),
-        StructuredTool.from_function(filesystem.parse_ast_calls),
-        StructuredTool.from_function(reporting.append_report_section),
-    ]
-
-
-_RETRIEVER_AGENT = create_agent(
-    model=make_chat_ollama(temperature=0.1),
-    tools=_build_tools(),
-    system_prompt=code_retriever_system_prompt,
-    name="code_retriever_agent",
+from utils.code_retrieval import (
+    build_search_summary,
+    dedupe_and_cap,
+    import_name_for,
+    load_code_retrieval_limits,
+    occurrence_from_row,
 )
 
-_FORMATTER_MODEL = make_chat_ollama(temperature=0.1)
+logger = logging.getLogger(__name__)
+
+_NODE_NAME = "code_retriever_codeql"
+
+
+def _packages_to_scan(spec: MigrationSpec) -> list[str]:
+    if spec.migration_type == "substitution" and spec.source_library:
+        return [spec.source_library]
+    return sorted(spec.sbom_diff.all_changed_packages)
+
+
+def _codeql_output_dir() -> tuple[Path, bool]:
+    """Working dir for the database and query artifacts, and whether we own it.
+
+    The module default (``./codeql_analysis``) resolves to ``/app`` in the
+    container, which ``entrypoint.sh`` never chowns before dropping privileges.
+    """
+    configured = os.getenv("CODEQL_OUTPUT_DIR")
+    if configured:
+        path = Path(configured)
+        path.mkdir(parents=True, exist_ok=True)
+        return path, False
+    return Path(tempfile.mkdtemp(prefix="codeql_retrieval_")), True
+
+
+def _empty_manifest(summary: str) -> OccurrenceManifest:
+    return OccurrenceManifest(occurrences=[], search_summary=summary, empty=True)
+
+
+def _build_database(target_root: Path, output_dir: Path) -> str:
+    try:
+        return generate_codeql_database(str(target_root), output_dir=output_dir)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f"CodeQL database creation failed for {target_root}: {exc.stderr}"
+        ) from exc
+
+
+def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
+    target_root = Path(spec.target_repo_path).resolve()
+    limits = load_code_retrieval_limits()
+    packages = _packages_to_scan(spec)
+
+    if not packages:
+        return _empty_manifest(
+            f"CodeQL scan of {target_root} skipped: the SBOM diff lists no changed packages."
+        )
+
+    db_path = _build_database(target_root, output_dir)
+
+    occurrences = []
+    hits_per_package: dict[str, int] = {}
+    failed_packages: list[str] = []
+    file_cache: dict[Path, list[str] | None] = {}
+    raw_rows = 0
+    queried: dict[str, str] = {}
+
+    for package in packages:
+        import_name = import_name_for(package)
+        if import_name in queried:
+            logger.info(
+                "Skipping %s: import root %r already queried for %s",
+                package,
+                import_name,
+                queried[import_name],
+            )
+            continue
+        queried[import_name] = package
+
+        try:
+            rows = query_codeql_database(import_name, db_path, output_dir=output_dir)
+        except subprocess.CalledProcessError as exc:
+            logger.warning("CodeQL query failed for %s (%s): %s", package, import_name, exc.stderr)
+            failed_packages.append(package)
+            continue
+
+        raw_rows += len(rows)
+        found = [
+            occurrence
+            for occurrence in (
+                occurrence_from_row(
+                    row,
+                    package_name=package,
+                    target_root=target_root,
+                    limits=limits,
+                    file_cache=file_cache,
+                )
+                for row in rows
+            )
+            if occurrence is not None
+        ]
+        hits_per_package[package] = len(found)
+        occurrences.extend(found)
+
+    kept, dropped = dedupe_and_cap(occurrences, limits)
+    summary = build_search_summary(
+        target_root=target_root,
+        hits_per_package=hits_per_package,
+        raw_rows=raw_rows,
+        kept=len(kept),
+        files=len({occurrence.file_path for occurrence in kept}),
+        dropped=raw_rows - len(kept),
+        failed_packages=failed_packages,
+    )
+    logger.info(
+        "CodeQL retrieval complete: %d occurrences, %d dropped by dedupe/caps",
+        len(kept),
+        dropped,
+    )
+    return OccurrenceManifest(occurrences=kept, search_summary=summary, empty=not kept)
 
 
 def code_retriever_node(state: PipelineState) -> dict[str, Any]:
-    """Worker node: runs the ReAct search loop and stores raw findings in state."""
-    migration_spec = state.migration_spec.model_dump(mode="json")
-    spec_json = json.dumps(migration_spec, indent=2, default=str)
-    baseline_payload = (
-        json.dumps(state.baseline_test_report, indent=2, default=str)
-        if state.baseline_test_report is not None
-        else "null"
-    )
-    user_message = (
-        "Migration Specification:\n"
-        f"{spec_json}\n\n"
-        "Baseline test run output (suite executed once before retrieval; mirrors "
-        "validator semantics — same command and cwd):\n"
-        f"{baseline_payload}\n\n"
-        "Begin retrieval. Use the read-only tools to locate migration-relevant "
-        "uses of packages that changed per the SBOM diff. Finish with one clear "
-        "final assistant message that summarizes findings (files, snippets, APIs) "
-        "for the downstream formatter; list concrete evidence from tools, do not invent."
-    )
+    """Locate migration-relevant call sites with CodeQL, with no model in the loop."""
+    spec = state.migration_spec
+
+    if shutil.which("codeql") is None:
+        raise RuntimeError(
+            "codeql is not installed or not on PATH - cannot retrieve occurrences"
+        )
 
     started_at = log_agent_invoke_start(
-        "code_retriever_agent",
+        _NODE_NAME,
         {
-            "user_message_chars": len(user_message),
-            "target_repo_path": migration_spec.get("target_repo_path"),
+            "target_repo_path": str(spec.target_repo_path),
+            "packages": _packages_to_scan(spec),
         },
     )
+    output_dir, owned = _codeql_output_dir()
     try:
-        result = _RETRIEVER_AGENT.invoke(
-            {"messages": [{"role": "user", "content": user_message}]}
-        )
-        log_agent_invoke_end("code_retriever_agent", started_at, result)
+        manifest = _retrieve(spec, output_dir)
+        log_agent_invoke_end(_NODE_NAME, started_at, manifest.model_dump(mode="json"))
     except Exception as exc:
-        log_agent_invoke_error("code_retriever_agent", started_at, exc)
+        log_agent_invoke_error(_NODE_NAME, started_at, exc)
         raise
+    finally:
+        if owned:
+            shutil.rmtree(output_dir, ignore_errors=True)
 
-    messages: list[BaseMessage] = result.get("messages", [])
-    log_agent_actions("code_retriever_agent", messages)
-
-    findings = collect_retriever_findings(messages)
-    return {"retriever_findings": findings}
-
-
-def manifest_formatter_node(state: PipelineState) -> dict[str, Any]:
-    """Formatter node: coerces retriever findings into a validated `OccurrenceManifest`."""
-    findings = state.retriever_findings or {}
-    manifest = coerce_structured_output(
-        model=_FORMATTER_MODEL,
-        schema=OccurrenceManifest,
-        system_prompt=manifest_formatter_system_prompt,
-        findings=findings,
-        formatter_name="manifest_formatter_agent",
-    )
-    log_structured_output("manifest_formatter_agent", manifest)
     return {"occurrence_manifest": manifest}
