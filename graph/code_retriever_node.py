@@ -6,10 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from candidate_retrieval.codeql_analysis import (
-    generate_codeql_database,
-    query_codeql_database,
-)
+from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
+from candidate_retrieval.ecosystems import PyPIEcosystem
 from models import OccurrenceManifest
 from models.input_layer import MigrationSpec
 from models.pipeline_state import PipelineState
@@ -55,9 +53,9 @@ def _empty_manifest(summary: str) -> OccurrenceManifest:
     return OccurrenceManifest(occurrences=[], search_summary=summary, empty=True)
 
 
-def _build_database(target_root: Path, output_dir: Path) -> str:
+def _build_database(analyzer: CodeQLAnalyzer, target_root: Path) -> str:
     try:
-        return generate_codeql_database(str(target_root), output_dir=output_dir)
+        return analyzer.create_database(target_root)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(
             f"CodeQL database creation failed for {target_root}: {exc.stderr}"
@@ -74,7 +72,8 @@ def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
             f"CodeQL scan of {target_root} skipped: the SBOM diff lists no changed packages."
         )
 
-    db_path = _build_database(target_root, output_dir)
+    analyzer = CodeQLAnalyzer(PyPIEcosystem(), output_dir=output_dir)
+    db_path = _build_database(analyzer, target_root)
 
     occurrences = []
     hits_per_package: dict[str, int] = {}
@@ -96,7 +95,7 @@ def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
         queried[import_name] = package
 
         try:
-            rows = query_codeql_database(import_name, db_path, output_dir=output_dir)
+            rows = analyzer.query([import_name], db_path, label=import_name)
         except subprocess.CalledProcessError as exc:
             logger.warning("CodeQL query failed for %s (%s): %s", package, import_name, exc.stderr)
             failed_packages.append(package)

@@ -28,3 +28,17 @@ test_command = "{python} -m unittest tests.test_mortality"
 binary_substitutions = {}
 # Extra packages always injected during venv setup.
 extra_packages = []
+
+# Candidate retrieval: deterministic security ranking of substitute dependencies.
+# Weights are declared here so the ranking can be re-run under a sensitivity analysis.
+# [candidate_retrieval.ranking]
+# min_coverage = 0.2          # drop candidates covering less of the used API than this
+# [candidate_retrieval.ranking.weights]
+# vd_cvss = 1.0                       # CVSS-weighted vulnerability density (higher = riskier)
+# epss_exposure = 1.0                 # summed EPSS probabilities (higher = riskier)
+# kev_hits = 1.0                      # CVEs on CISA KEV (higher = riskier)
+# open_vuln_count = 0.5
+# transitive_count = 0.5              # attack surface
+# shared_transitives_with_source = 0.5  # lost diversity vs the source
+# scorecard_overall = 0.5             # OpenSSF Scorecard (higher = safer)
+# dependents = 0.3                    # adoption (higher = safer)

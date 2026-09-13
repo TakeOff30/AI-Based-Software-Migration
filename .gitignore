@@ -32,3 +32,9 @@ evaluation/results/*
 # cloned benchmark repos
 workspace/repos/
 
+# Migration-prior datasets and the fused index built from them.
+# MigrationHelper's ground truth is GPL-3.0, so the fused prior is GPL-derived:
+# rebuild it locally with `python -m candidate_retrieval.datasets.fetch`.
+/data/priors/
+# Recorded external lookups, frozen corpora and run manifests.
+/snapshots/

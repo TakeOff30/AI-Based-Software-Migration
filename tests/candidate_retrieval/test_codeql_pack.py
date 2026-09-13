@@ -1,13 +1,80 @@
 from pathlib import Path
+from unittest.mock import patch
 
-from candidate_retrieval.codeql_analysis import _prepare_query_pack
+import pytest
+
+from candidate_retrieval.codeql_analysis import CodeQLAnalyzer, _artifact_slug
+from candidate_retrieval.ecosystems import MavenEcosystem, PyPIEcosystem
 
 
-def test_prepare_query_pack_writes_qlpack_and_query(tmp_path: Path):
-    pack_dir, query_path = _prepare_query_pack("Sphinx", tmp_path)
+@pytest.fixture
+def no_pack_install():
+    """`codeql pack install` needs the CLI; the pack layout is what we assert on."""
+    with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
+        yield run
 
-    assert pack_dir == tmp_path / "query_pack"
-    assert query_path.name == "find_Sphinx_query.ql"
-    assert (pack_dir / "qlpack.yml").exists()
-    assert "Sphinx" in query_path.read_text(encoding="utf-8")
-    assert "codeql/python-all" in (pack_dir / "qlpack.yml").read_text(encoding="utf-8")
+
+class TestPrepareQueryPack:
+    def test_python_pack_carries_its_dependency_and_rendered_query(
+        self, tmp_path: Path, no_pack_install
+    ):
+        analyzer = CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path)
+
+        pack_dir, query_path = analyzer.prepare_query_pack(["sphinx"], label="sphinx")
+
+        assert pack_dir == tmp_path / "query_pack"
+        assert query_path.name == "find_sphinx_query.ql"
+        assert '"sphinx"' in query_path.read_text(encoding="utf-8")
+        assert "codeql/python-all" in (pack_dir / "qlpack.yml").read_text(encoding="utf-8")
+
+    def test_java_pack_carries_the_java_dependency(self, tmp_path: Path, no_pack_install):
+        analyzer = CodeQLAnalyzer(MavenEcosystem(), output_dir=tmp_path)
+
+        pack_dir, query_path = analyzer.prepare_query_pack(
+            ["org.apache.http"], label="org.apache.httpcomponents:httpclient"
+        )
+
+        assert query_path.name == "find_org.apache.httpcomponents_httpclient_query.ql"
+        assert 'pkg = "org.apache.http"' in query_path.read_text(encoding="utf-8")
+        assert "codeql/java-all" in (pack_dir / "qlpack.yml").read_text(encoding="utf-8")
+
+    def test_rebuilding_replaces_a_stale_pack(self, tmp_path: Path, no_pack_install):
+        analyzer = CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path)
+        analyzer.prepare_query_pack(["yaml"], label="pyyaml")
+
+        _, query_path = analyzer.prepare_query_pack(["bs4"], label="beautifulsoup4")
+
+        assert not (tmp_path / "query_pack" / "find_pyyaml_query.ql").exists()
+        assert query_path.exists()
+
+
+class TestArtifactSlug:
+    @pytest.mark.parametrize(
+        "label,expected",
+        [
+            ("requests", "requests"),
+            ("org.apache.httpcomponents:httpclient", "org.apache.httpcomponents_httpclient"),
+            ("../../etc/passwd", "etc_passwd"),
+            (":::", "usage"),
+        ],
+    )
+    def test_keeps_labels_filesystem_safe(self, label, expected):
+        assert _artifact_slug(label) == expected
+
+
+class TestDatabaseCreation:
+    def test_java_databases_skip_the_project_build(self, tmp_path: Path):
+        with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
+            CodeQLAnalyzer(MavenEcosystem(), output_dir=tmp_path).create_database("/repo")
+
+        command = run.call_args.args[0]
+        assert "--language=java" in command
+        assert "--build-mode=none" in command
+
+    def test_python_databases_pass_no_build_mode(self, tmp_path: Path):
+        with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
+            CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path).create_database("/repo")
+
+        command = run.call_args.args[0]
+        assert "--language=python" in command
+        assert not any(arg.startswith("--build-mode") for arg in command)

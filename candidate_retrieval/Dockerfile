@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
+    default-jdk-headless \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -20,7 +21,8 @@ RUN curl -fsSL -o /tmp/codeql.zip \
     && unzip -q /tmp/codeql.zip -d /opt \
     && rm /tmp/codeql.zip \
     && codeql version \
-    && codeql pack download codeql/python-all
+    && codeql pack download codeql/python-all \
+    && codeql pack download codeql/java-all
 
 WORKDIR /app
 
@@ -30,7 +32,8 @@ RUN pip install --no-cache-dir uv \
     && chmod -R a+rw .venv
 
 COPY candidate_retrieval/ ./candidate_retrieval/
-RUN cd candidate_retrieval/codeql_pack && codeql pack install
+RUN codeql pack install candidate_retrieval/codeql_pack/python \
+    && codeql pack install candidate_retrieval/codeql_pack/java
 COPY graph/ ./graph/
 COPY models/ ./models/
 COPY tools/ ./tools/

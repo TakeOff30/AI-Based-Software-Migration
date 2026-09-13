@@ -29,7 +29,7 @@ COPY pyproject.toml uv.lock ./
 RUN pip install uv && uv sync --frozen --no-dev && chmod -R a+rw .venv
 
 COPY candidate_retrieval/ ./candidate_retrieval/
-RUN cd candidate_retrieval/codeql_pack && codeql pack install
+RUN codeql pack install candidate_retrieval/codeql_pack/python
 
 COPY graph/ ./graph/
 COPY models/ ./models/

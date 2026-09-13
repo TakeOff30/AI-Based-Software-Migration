@@ -1,4 +1,4 @@
-name: candidate-retrieval/dynamic-query
+name: candidate-retrieval/dynamic-query-python
 version: 0.0.1
 dependencies:
   codeql/python-all: "*"

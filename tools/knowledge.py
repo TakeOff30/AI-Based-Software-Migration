@@ -1,6 +1,6 @@
 import httpx
 from bs4 import BeautifulSoup
-from ddgs import DDGS
+from tools.search_backend import active_backend
 from utils.agent_utils import tool_guard
 
 
@@ -91,9 +91,8 @@ def fetch_changelog(
 def web_search(query: str, max_results: int = 5) -> dict:
     """
     Search the web for information about API changes, deprecations, and
-    migration patterns using the DuckDuckGo Instant Answer API. Use this
-    when fetch_changelog does not provide enough detail about a specific
-    breaking change.
+    migration patterns. Use this when fetch_changelog does not provide enough
+    detail about a specific breaking change.
 
     Good queries combine the package name, old API name, and migration
     keywords. Examples:
@@ -112,7 +111,8 @@ def web_search(query: str, max_results: int = 5) -> dict:
             {
               "title": "...",
               "url": "...",
-              "snippet": "..."
+              "snippet": "...",
+              "doc_id": "3f9a..."   # only when the backend is a frozen corpus
             },
             ...
           ],
@@ -120,21 +120,41 @@ def web_search(query: str, max_results: int = 5) -> dict:
         }
     """
     try:
-        with DDGS() as ddgs:
-            hits = list(ddgs.text(query, max_results=max_results))
+        results = active_backend().search(query, max_results)
     except Exception as e:
-        return {"status": "error", "message": f"DuckDuckGo search failed: {e}"}
+        return {"status": "error", "message": f"Search failed: {e}"}
 
-    results = [
-        {"title": h.get("title", ""), "url": h.get("href", ""), "snippet": h.get("body", "")}
-        for h in hits
-    ]
-
+    payloads = [result.as_payload() for result in results]
     return {
         "status": "success",
-        "results": results,
-        "total": len(results),
+        "results": payloads,
+        "total": len(payloads),
     }
+
+
+@tool_guard
+def get_document(doc_id: str) -> dict:
+    """
+    Fetch the full text behind a search result, by the `doc_id` that
+    `web_search` returned. Use it when a snippet is too short to decide
+    whether a page really names a substitute library.
+
+    Only available when searching a frozen corpus; live search has no
+    document store and always reports an error.
+
+    Args:
+        doc_id: The `doc_id` field of a `web_search` result.
+
+    Returns:
+        {"status": "success", "doc_id": "...", "text": "..."}
+    """
+    text = active_backend().get_document(doc_id)
+    if text is None:
+        return {
+            "status": "error",
+            "message": f"No document {doc_id!r} in the active search backend",
+        }
+    return {"status": "success", "doc_id": doc_id, "text": text}
 
 
 def _find_changelog_url(project_urls: dict) -> str | None:

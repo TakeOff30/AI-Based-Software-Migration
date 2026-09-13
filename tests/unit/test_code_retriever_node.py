@@ -54,20 +54,25 @@ def codeql_on_path(monkeypatch):
     monkeypatch.setattr(node.shutil, "which", lambda _: "/opt/codeql/codeql")
 
 
-def stub_codeql(monkeypatch, *, rows_by_import, calls):
-    def fake_generate(repo, output_dir):
-        calls.setdefault("build", []).append((repo, Path(output_dir)))
-        return "/db/repo-db"
+def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
+    class FakeAnalyzer:
+        def __init__(self, ecosystem, *, output_dir):
+            self.output_dir = Path(output_dir)
 
-    def fake_query(library, db_path, output_dir):
-        calls.setdefault("query", []).append((library, db_path))
-        result = rows_by_import.get(library, [])
-        if isinstance(result, Exception):
-            raise result
-        return result
+        def create_database(self, repo_path):
+            calls.setdefault("build", []).append((str(repo_path), self.output_dir))
+            if build_error is not None:
+                raise build_error
+            return "/db/repo-db"
 
-    monkeypatch.setattr(node, "generate_codeql_database", fake_generate)
-    monkeypatch.setattr(node, "query_codeql_database", fake_query)
+        def query(self, prefixes, db_path, *, label):
+            calls.setdefault("query", []).append((label, db_path))
+            result = rows_by_import.get(label, [])
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
     return calls
 
 
@@ -173,12 +178,12 @@ def test_missing_codeql_cli_raises_before_any_subprocess(tmp_path, monkeypatch):
 
 def test_database_build_failure_raises_and_skips_queries(tmp_path, monkeypatch):
     calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
-
-    def fail_build(repo, output_dir):
-        raise subprocess.CalledProcessError(1, "codeql", stderr="extraction failed")
-
-    monkeypatch.setattr(node, "generate_codeql_database", fail_build)
+    stub_codeql(
+        monkeypatch,
+        rows_by_import={},
+        calls=calls,
+        build_error=subprocess.CalledProcessError(1, "codeql", stderr="extraction failed"),
+    )
 
     with pytest.raises(RuntimeError, match="extraction failed"):
         node.code_retriever_node(build_state(tmp_path))

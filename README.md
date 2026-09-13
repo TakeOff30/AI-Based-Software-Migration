@@ -14,7 +14,7 @@ Evaluation is performed against the [TimeMachine-bench](https://arxiv.org/abs/25
 - **`system_prompts/`** — Prompt text loaded at runtime.
 - **`utils/`** — Config loading, logging, venv setup for the target repo.
 - **`evaluation/`** — TimeMachine runner, metrics, task data.
-- **`candidate_retrieval/`** — Standalone pipeline to find substitute libraries (CodeQL → keywords → Libraries.io + Deep Agents web search). See `candidate_retrieval/README.md`. Its `codeql_analysis.py` is also used by `graph/code_retriever_node.py`.
+- **`candidate_retrieval/`** — Standalone pipeline to find substitute dependencies on PyPI and Maven: CodeQL usage → keywords → OSV version candidates + Deep Agents web discovery → deterministic analogical gate → security ranking. Agents discover and cite; they never rank. Runs `live`, `record` or `replay` against a frozen corpus. See `candidate_retrieval/README.md`. Its `CodeQLAnalyzer` is also used by `graph/code_retriever_node.py`, and `tools/search_backend.py` gives the migration pipeline's `web_search` the same three modes.
 - **`main.py`** — Builds `MigrationSpec` from `pipeline.toml`, runs the graph, prints the final `ValidationReport`.
 
 ---

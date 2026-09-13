@@ -1,0 +1,266 @@
+"""What API a candidate actually exposes, and how much of the source's API it covers.
+
+This is the deterministic half of the analogical gate. For a version upgrade the
+member names are the same, so coverage is set intersection. For a substitute the
+names differ and a mapping is needed — but the mapping an LLM proposes is checked
+against this surface, which turns an open-ended claim into a membership test: a
+target path that is not here is rejected, whatever the model said.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+from candidate_retrieval.ecosystems import Ecosystem, PackageRef
+from candidate_retrieval.snapshot import SnapshotStore
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "api_surface"
+MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
+
+
+@dataclass(frozen=True)
+class ApiObject:
+    path: str
+    kind: str
+    parameters: tuple[str, ...] = ()
+
+
+def _as_surface(payload: dict) -> dict[str, ApiObject]:
+    return {
+        path: ApiObject(path=path, kind=entry["kind"], parameters=tuple(entry["parameters"]))
+        for path, entry in payload.items()
+    }
+
+
+def _as_payload(surface: dict[str, ApiObject]) -> dict:
+    return {
+        path: {"kind": obj.kind, "parameters": list(obj.parameters)}
+        for path, obj in surface.items()
+    }
+
+
+def matches(member: str, path: str) -> bool:
+    """Whether a CodeQL member name refers to `path`.
+
+    CodeQL reports `read_csv` or `HttpClient.execute`; a surface path is fully
+    qualified, so the comparison is on the tail.
+    """
+    return path == member or path.endswith(f".{member}")
+
+
+def coverage(members: list[str], surface: dict[str, ApiObject]) -> float:
+    """Share of the source's used API members that exist in `surface`."""
+    if not members:
+        return 0.0
+    paths = list(surface)
+    covered = sum(1 for member in set(members) if any(matches(member, p) for p in paths))
+    return covered / len(set(members))
+
+
+def verify_mapping(
+    mapping: dict[str, str],
+    surface: dict[str, ApiObject],
+) -> dict[str, str]:
+    """Keep only proposed targets that really exist in the candidate's API."""
+    return {
+        member: target
+        for member, target in mapping.items()
+        if target in surface or any(matches(target, path) for path in surface)
+    }
+
+
+class PyPIApiSurface:
+    """Loads a distribution's public API with griffe, without importing it."""
+
+    def __init__(self, ecosystem: Ecosystem, store: SnapshotStore, *, timeout: float = 300.0):
+        self._ecosystem = ecosystem
+        self._store = store
+        self._timeout = timeout
+
+    def surface(self, ref: PackageRef) -> dict[str, ApiObject]:
+        key = f"pypi/{ref.name}@{ref.version}"
+        return _as_surface(self._store.fetch(SOURCE, key, lambda: self._extract(ref)))
+
+    def surface_from_path(self, search_path: str | Path, ref: PackageRef) -> dict[str, ApiObject]:
+        """Public API of `ref` as installed under `search_path`. Static, no import."""
+        import griffe
+
+        surface: dict[str, dict] = {}
+        for root in self._ecosystem.code_prefixes(ref):
+            try:
+                module = griffe.load(
+                    root, search_paths=[str(search_path)], allow_inspection=False
+                )
+            except Exception as exc:
+                logger.warning("griffe could not load %s: %s", root, exc)
+                continue
+            _collect(module, surface)
+        return _as_surface(surface)
+
+    def _extract(self, ref: PackageRef) -> dict:
+        requirement = f"{ref.name}=={ref.version}" if ref.version else ref.name
+        with tempfile.TemporaryDirectory(prefix="api_surface_") as target:
+            try:
+                subprocess.run(
+                    ["uv", "pip", "install", "--no-deps", "--target", target, requirement],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=self._timeout,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                logger.warning("Could not install %s for API extraction: %s", requirement, exc)
+                return {}
+
+            return _as_payload(self.surface_from_path(target, ref))
+
+
+def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:
+    """Walk public members, recording paths, kinds and parameter names."""
+    if depth > 4:
+        return
+    for member in obj.all_members.values():
+        try:
+            if not member.is_public:
+                continue
+            kind = str(member.kind).split(".")[-1].lower()
+            parameters = (
+                [p.name for p in member.parameters] if hasattr(member, "parameters") else []
+            )
+            surface[member.path] = {"kind": kind, "parameters": parameters}
+            if kind in {"module", "class"}:
+                _collect(member, surface, depth + 1)
+        except Exception:
+            continue
+
+
+class MavenApiSurface:
+    """Reads an artifact's public API from its jar with `javap`."""
+
+    def __init__(self, ecosystem: Ecosystem, store: SnapshotStore, *, timeout: float = 300.0):
+        self._ecosystem = ecosystem
+        self._store = store
+        self._timeout = timeout
+
+    def surface(self, ref: PackageRef) -> dict[str, ApiObject]:
+        key = f"maven/{ref.name}@{ref.version}"
+        return _as_surface(self._store.fetch(SOURCE, key, lambda: self._extract(ref)))
+
+    def _extract(self, ref: PackageRef) -> dict:
+        if shutil.which("javap") is None:
+            logger.warning("javap is not installed; Maven API surface unavailable")
+            return {}
+
+        jar_bytes = _download_jar(self._ecosystem.canonical(ref.name), ref.version)
+        if jar_bytes is None:
+            return {}
+
+        with tempfile.TemporaryDirectory(prefix="api_surface_") as workdir:
+            jar_path = Path(workdir) / "artifact.jar"
+            jar_path.write_bytes(jar_bytes)
+            with zipfile.ZipFile(jar_path) as archive:
+                class_names = [
+                    name[: -len(".class")].replace("/", ".")
+                    for name in archive.namelist()
+                    if name.endswith(".class")
+                    and "$" not in name
+                    and not name.startswith("META-INF/")
+                ]
+            return _javap_surface(jar_path, class_names, self._timeout)
+
+
+def _download_jar(coordinates: str, version: str | None) -> bytes | None:
+    if version is None:
+        return None
+    group, artifact = coordinates.split(":")
+    url = f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar"
+    try:
+        response = httpx.get(url, follow_redirects=True, timeout=60.0)
+        response.raise_for_status()
+        return response.content
+    except Exception as exc:
+        logger.warning("Could not download %s: %s", url, exc)
+        return None
+
+
+def _javap_surface(jar_path: Path, class_names: list[str], timeout: float) -> dict:
+    surface: dict[str, dict] = {}
+    for batch_start in range(0, len(class_names), 100):
+        batch = class_names[batch_start : batch_start + 100]
+        try:
+            completed = subprocess.run(
+                ["javap", "-public", "-classpath", str(jar_path), *batch],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning("javap timed out on %s", jar_path)
+            break
+        surface.update(parse_javap(completed.stdout))
+    return surface
+
+
+def parse_javap(output: str) -> dict[str, dict]:
+    """Turn `javap -public` output into `{dotted.Type.member: {...}}`."""
+    surface: dict[str, dict] = {}
+    current_type: str | None = None
+
+    for raw in output.splitlines():
+        line = raw.strip().rstrip(";")
+        if not line or line.startswith("Compiled from"):
+            continue
+
+        if line.endswith("{"):
+            current_type = _type_name(line)
+            if current_type:
+                surface[current_type] = {"kind": "class", "parameters": []}
+            continue
+        if line == "}":
+            current_type = None
+            continue
+        if current_type is None:
+            continue
+
+        member, parameters = _member_signature(line, current_type)
+        if member:
+            surface[f"{current_type}.{member}"] = {
+                "kind": "method",
+                "parameters": parameters,
+            }
+    return surface
+
+
+def _type_name(line: str) -> str | None:
+    declaration = line[:-1].strip()
+    for separator in (" extends ", " implements "):
+        declaration = declaration.split(separator)[0]
+    tokens = declaration.split()
+    return tokens[-1].split("<")[0] if tokens else None
+
+
+def _member_signature(line: str, current_type: str) -> tuple[str | None, list[str]]:
+    if "(" not in line:
+        return None, []
+    head, _, tail = line.partition("(")
+    parameters = [p.strip() for p in tail.split(")")[0].split(",") if p.strip()]
+    name = head.split()[-1].split("<")[0] if head.split() else ""
+    if not name:
+        return None, []
+    # javap spells a constructor with the fully-qualified type name. CodeQL reports
+    # it as `SimpleType.SimpleType`, so use the simple name or the two never match.
+    if name == current_type:
+        name = current_type.rsplit(".", 1)[-1]
+    return name, parameters

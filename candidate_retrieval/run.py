@@ -1,3 +1,13 @@
+"""Web discovery stage: ask the orchestrator to name and label candidates.
+
+The orchestrator is a discovery device, not a ranker. It receives no security
+metrics and returns only names, relation labels and the evidence ids behind them;
+everything after this stage is deterministic. A candidate whose citations cannot be
+resolved is dropped here, so an unsupported name never reaches the ranking.
+"""
+
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -5,6 +15,7 @@ import os
 from langchain_core.messages import ToolMessage
 from pydantic import ValidationError
 
+from candidate_retrieval.ecosystems import Ecosystem
 from candidate_retrieval.graph.agents import build_orchestrator
 from candidate_retrieval.graph.library_search import (
     build_search_task_prompt,
@@ -12,70 +23,24 @@ from candidate_retrieval.graph.library_search import (
 )
 from candidate_retrieval.models import (
     LibrariesIoHit,
-    LibraryCandidate,
-    LibraryCandidateList,
     QueryWebFindings,
+    RelationLabel,
     SearchQueries,
+    WebCandidate,
+    WebCandidateSet,
 )
 
 logger = logging.getLogger(__name__)
 
-
-def libraries_io_to_candidates(
-    hits: list[LibrariesIoHit],
-    *,
-    top_k: int,
-) -> LibraryCandidateList:
-    return mixed_sources_to_candidates(hits, [], top_k=top_k)
+DEFAULT_RECURSION_LIMIT = 64
 
 
-def mixed_sources_to_candidates(
-    libraries_io_hits: list[LibrariesIoHit],
-    web_findings: list[QueryWebFindings],
-    *,
-    top_k: int,
-) -> LibraryCandidateList:
-    """Build candidates from Libraries.io hits and web findings without an LLM."""
-    candidates: list[LibraryCandidate] = []
-    seen: set[str] = set()
-
-    for hit in libraries_io_hits:
-        key = hit.name.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append(
-            LibraryCandidate(
-                name=hit.name,
-                sources=["libraries_io"],
-                rationale=(
-                    f"Libraries.io match (platform={hit.platform}, rank={hit.rank})"
-                ),
-            )
-        )
-        if len(candidates) >= top_k:
-            return LibraryCandidateList(candidates=candidates)
-
-    for finding in web_findings:
-        for library in finding.libraries:
-            key = library.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(
-                LibraryCandidate(
-                    name=library,
-                    sources=["web"],
-                    rationale=f"Mentioned in web search for: {finding.query}",
-                )
-            )
-            if len(candidates) >= top_k:
-                return LibraryCandidateList(candidates=candidates)
-
-    return LibraryCandidateList(candidates=candidates)
+class OrchestratorFailed(RuntimeError):
+    """Discovery produced nothing usable. The run fails rather than degrading silently."""
 
 
 def build_orchestrator_payload(
+    ecosystem: Ecosystem,
     source_library: str,
     source_version: str,
     search_queries: SearchQueries,
@@ -88,7 +53,7 @@ def build_orchestrator_payload(
     members = codeql_members_from_rows(codeql_rows)
     example_query = search_queries.queries[0] if search_queries.queries else ""
     example_task = build_search_task_prompt(
-        example_query or f"{source_library} alternatives python",
+        example_query or f"{source_library} alternatives",
         source_library=source_library,
         source_version=source_version,
         capabilities=capabilities,
@@ -97,38 +62,27 @@ def build_orchestrator_payload(
 
     return json.dumps(
         {
+            "ecosystem": ecosystem.name,
             "source_library": source_library,
             "source_version": source_version,
             "search_queries": search_queries.queries,
             "capabilities": capabilities or [],
             "codeql_members": members,
-            "libraries_io_hits": [h.model_dump() for h in libraries_io_hits],
+            "libraries_io_hits": [hit.model_dump() for hit in libraries_io_hits],
             "example_subagent_task": example_task,
             "top_k": top_k,
+            "relation_labels": [label.value for label in RelationLabel],
         },
         indent=2,
     )
 
 
-def _parse_structured_response(result: dict) -> LibraryCandidateList | None:
-    structured = result.get("structured_response")
-    if structured is None:
-        return None
-
-    if isinstance(structured, LibraryCandidateList):
-        return structured
-
-    if isinstance(structured, dict):
-        try:
-            return LibraryCandidateList.model_validate(structured)
-        except ValidationError:
-            return None
-
-    return None
+def recursion_limit() -> int:
+    return int(os.getenv("CANDIDATE_RETRIEVAL_RECURSION_LIMIT", str(DEFAULT_RECURSION_LIMIT)))
 
 
-def _extract_web_findings_from_result(result: dict) -> list[QueryWebFindings]:
-    """Parse library_search subagent ToolMessages from an orchestrator invoke result."""
+def subagent_findings(result: dict) -> list[QueryWebFindings]:
+    """`library_search` results, recovered from the orchestrator's tool messages."""
     findings: list[QueryWebFindings] = []
     for message in result.get("messages") or []:
         if not isinstance(message, ToolMessage):
@@ -137,14 +91,80 @@ def _extract_web_findings_from_result(result: dict) -> list[QueryWebFindings]:
         if not isinstance(content, str) or not content.strip():
             continue
         try:
-            payload = json.loads(content)
-            findings.append(QueryWebFindings.model_validate(payload))
+            findings.append(QueryWebFindings.model_validate(json.loads(content)))
         except (json.JSONDecodeError, ValidationError, TypeError):
             continue
     return findings
 
 
-def run_web_search_orchestrator(
+def parse_candidate_set(result: dict) -> WebCandidateSet | None:
+    structured = result.get("structured_response")
+    if isinstance(structured, WebCandidateSet):
+        return structured
+    if isinstance(structured, dict):
+        try:
+            return WebCandidateSet.model_validate(structured)
+        except ValidationError:
+            return None
+    return None
+
+
+def merge_candidates(
+    ecosystem: Ecosystem,
+    candidate_set: WebCandidateSet,
+    findings: list[QueryWebFindings],
+) -> list[WebCandidate]:
+    """One entry per package, with the citations from every angle that named it.
+
+    Subagent findings are merged in because the orchestrator's own summary routinely
+    drops evidence ids its subagents collected.
+    """
+    merged: dict[str, WebCandidate] = {}
+
+    for candidate in list(candidate_set.candidates) + [
+        candidate for finding in findings for candidate in finding.candidates
+    ]:
+        try:
+            name = ecosystem.canonical(candidate.name)
+        except ValueError:
+            logger.debug("Dropping unusable candidate name %r", candidate.name)
+            continue
+
+        existing = merged.get(name)
+        if existing is None:
+            merged[name] = candidate.model_copy(update={"name": name})
+            continue
+
+        existing.evidence_ids = sorted(set(existing.evidence_ids) | set(candidate.evidence_ids))
+        if existing.version is None:
+            existing.version = candidate.version
+
+    return [merged[name] for name in sorted(merged)]
+
+
+def keep_cited(
+    candidates: list[WebCandidate],
+    known_evidence_ids: set[str] | None,
+) -> list[WebCandidate]:
+    """Drop uncited candidates, and citations that do not resolve in the corpus.
+
+    `known_evidence_ids` is None in live mode, where results carry no doc ids and
+    citations cannot be checked; the requirement to cite *something* still holds.
+    """
+    kept: list[WebCandidate] = []
+    for candidate in candidates:
+        evidence_ids = candidate.evidence_ids
+        if known_evidence_ids is not None:
+            evidence_ids = [eid for eid in evidence_ids if eid in known_evidence_ids]
+        if not evidence_ids:
+            logger.info("Dropping %s: no resolvable evidence", candidate.name)
+            continue
+        kept.append(candidate.model_copy(update={"evidence_ids": evidence_ids}))
+    return kept
+
+
+def discover_web_candidates(
+    ecosystem: Ecosystem,
     source_library: str,
     source_version: str,
     search_queries: SearchQueries,
@@ -153,15 +173,18 @@ def run_web_search_orchestrator(
     capabilities: list[str] | None = None,
     codeql_rows: list[dict[str, str]] | None = None,
     top_k: int = 10,
-) -> tuple[LibraryCandidateList | None, list[QueryWebFindings]]:
+    known_evidence_ids: set[str] | None = None,
+    callbacks: list | None = None,
+) -> list[WebCandidate]:
     logger.info(
-        "Starting web search orchestrator: queries=%d libraries_io_hits=%d top_k=%d",
+        "Web discovery: ecosystem=%s library=%s queries=%d",
+        ecosystem.name,
+        source_library,
         len(search_queries.queries),
-        len(libraries_io_hits),
-        top_k,
     )
 
     payload = build_orchestrator_payload(
+        ecosystem,
         source_library,
         source_version,
         search_queries,
@@ -171,30 +194,24 @@ def run_web_search_orchestrator(
         top_k=top_k,
     )
 
-    recursion_limit = max(48, int(os.getenv("CANDIDATE_RETRIEVAL_RECURSION_LIMIT", "64")))
+    result = build_orchestrator().invoke(
+        {"messages": [{"role": "user", "content": payload}]},
+        config={"recursion_limit": recursion_limit(), "callbacks": callbacks or []},
+    )
 
-    try:
-        agent = build_orchestrator()
-        result = agent.invoke(
-            {"messages": [{"role": "user", "content": payload}]},
-            config={"recursion_limit": recursion_limit},
+    findings = subagent_findings(result)
+    candidate_set = parse_candidate_set(result) or WebCandidateSet()
+    if not candidate_set.candidates and not findings:
+        raise OrchestratorFailed(
+            f"orchestrator returned no candidates for {source_library} {source_version}"
         )
-        web_findings = _extract_web_findings_from_result(result)
-        parsed = _parse_structured_response(result)
-        if parsed is not None and parsed.candidates:
-            logger.info(
-                "Orchestrator returned %d candidates (%d library_search tasks)",
-                len(parsed.candidates),
-                len(web_findings),
-            )
-            return parsed, web_findings
 
-        logger.warning(
-            "Orchestrator returned empty or invalid structured output "
-            "(%d library_search findings captured)",
-            len(web_findings),
-        )
-        return None, web_findings
-    except Exception as exc:
-        logger.error("Orchestrator failed: %s", exc, exc_info=True)
-        return None, []
+    candidates = keep_cited(
+        merge_candidates(ecosystem, candidate_set, findings), known_evidence_ids
+    )
+    logger.info(
+        "Web discovery complete: %d candidates from %d search tasks",
+        len(candidates),
+        len(findings),
+    )
+    return candidates
