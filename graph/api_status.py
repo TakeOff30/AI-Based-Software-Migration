@@ -18,6 +18,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from packaging.version import InvalidVersion, Version
+
 from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
 from candidate_retrieval.services.api_surface import MavenApiSurface
 from candidate_retrieval.services.runtime_surface import PyPIRuntimeSurface, preferred_pythons
@@ -100,6 +102,17 @@ def _resolves(path: str | None, member: str, surface: set[str]) -> bool:
     return leaf is not None and any(candidate.endswith(f".{leaf}") for candidate in surface)
 
 
+def _is_version(text: str | None) -> bool:
+    """Benchmark SBOMs carry `unknown` for unpinned source versions; nothing to fetch for that."""
+    if not text:
+        return False
+    try:
+        Version(text)
+    except InvalidVersion:
+        return False
+    return True
+
+
 def _canonical(package: str) -> str:
     """PyPI canonical form, so `NumPy` and `Flask_JWT_Extended` meet their SBOM keys."""
     return package.strip().lower().replace("_", "-").replace(".", "-")
@@ -153,8 +166,12 @@ class ApiStatusAnnotator:
             if canonical not in upgraded:
                 continue
             package, change = upgraded[canonical]
-            new = self._surfaces.paths(package, change.to_version)
-            old = self._surfaces.paths(package, change.from_version) if new else None
+            new = self._surfaces.paths(package, change.to_version) if _is_version(change.to_version) else None
+            old = (
+                self._surfaces.paths(package, change.from_version)
+                if new and _is_version(change.from_version)
+                else None
+            )
             label = f"{package} {change.from_version} -> {change.to_version}"
             if new is None:
                 result.unavailable_packages.append(package)

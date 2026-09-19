@@ -188,3 +188,19 @@ def test_free_form_member_names_fall_back_to_their_last_identifier():
     result = ApiStatusAnnotator(surfaces).annotate(manifest, diff(numpy=("1.26.4", "2.0.0")))
 
     assert [o.api_status for o in result.manifest.occurrences] == ["removed", "kept", "unknown"]
+
+
+def test_unknown_source_versions_are_not_looked_up():
+    # Benchmark tasks without pinned source versions carry "unknown"; there is no
+    # surface to fetch for that, so rows can only be kept or unknown, and no
+    # install is attempted for the pseudo-version.
+    surfaces = FakeSurfaces({("numpy", "2.0.0"): {"numpy.nan"}})
+    manifest = OccurrenceManifest(
+        occurrences=[occ("nan", "numpy.nan"), occ("NaN", "numpy.NaN")],
+        search_summary="scan.", empty=False,
+    )
+
+    result = ApiStatusAnnotator(surfaces).annotate(manifest, diff(numpy=("unknown", "2.0.0")))
+
+    assert [o.api_status for o in result.manifest.occurrences] == ["kept", "unknown"]
+    assert surfaces.calls == [("numpy", "2.0.0")]
