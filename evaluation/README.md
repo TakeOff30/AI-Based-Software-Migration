@@ -89,6 +89,10 @@ runner sleeps through OpenRouter's daily free-tier quota and retries the same ta
 fields, `occurrence_count`, `search_summary` and the repo-relative `occurrences` (with `api_path`
 and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the manifest
 against the gold patch (`precision`, `recall`, `removed_precision`, `removed_recall`).
+Builtin tasks (`related_modules` contains `builtin`) put `python: <old> -> <new>` into the SBOM diff;
+with the CodeQL reviewer that triggers the stdlib scan, and the rows it keeps count as `removed`
+leads in `removed_precision` / `removed_recall`. The post-apply rescan only exists for the CodeQL
+variant, so the two arms differ in that step as well as in the reviewer.
 Compare runs with:
 
 ```bash

@@ -10,6 +10,7 @@ from graph import orchestrator_tools as ot
 from graph.retriever_choice import CODE_RETRIEVER_ENV, resolve_code_retriever
 from graph.subgraphs.fixer_graph import _render_manifest
 from models import Blackboard, CodeOccurrence, OccurrenceManifest
+from models.migration_executor import ExecutionReport, PatchResult
 from system_prompts import orchestrator_system_prompt, orchestrator_system_prompt_for
 from utils.budget_tracker import BudgetTracker
 
@@ -119,3 +120,55 @@ def test_fixer_sees_the_manifest_folded_per_member_with_status_and_hints():
     assert "removed*  numpy.NaN      L5  from numpy import NaN" in text
     assert "kept      numpy.ndarray  L9  x = np.ndarray" in text
     assert '"occurrences"' not in text
+
+
+def _applied_report(*_a, **_k):
+    return ExecutionReport(results=[PatchResult(file_path="app.py", status="applied")], iteration=1)
+
+
+def test_successful_apply_rescans_with_codeql_and_sets_directives_for_remaining_removed(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+    rescans = []
+
+    def fake_rescan(b):
+        rescans.append(b)
+        return {"status": "ok", "remaining_removed": 1, "removed_members": ["collections.Mapping  app.py:6"]}
+
+    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=fake_rescan)
+    response = ctx.apply_approved_patches()
+
+    assert rescans == [board]
+    assert response["rescan"]["remaining_removed"] == 1
+    assert board.fixer_directives.startswith("1 removed member(s) still used after apply")
+    assert "collections.Mapping  app.py:6" in board.fixer_directives
+
+
+def test_rescan_with_nothing_left_leaves_directives_alone_and_failures_do_not_break_apply(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+
+    ctx = ot.OrchestratorToolContext(
+        board=board, tracker=BudgetTracker(board),
+        rescan=lambda b: {"status": "ok", "remaining_removed": 0, "removed_members": []},
+    )
+    assert ctx.apply_approved_patches()["rescan"]["remaining_removed"] == 0
+    assert board.fixer_directives is None
+
+    def boom(_b):
+        raise RuntimeError("codeql database creation failed")
+
+    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=boom)
+    response = ctx.apply_approved_patches()
+    assert response["status"] == "ok" and response["applied"] == 1
+    assert response["rescan"] == {"status": "error", "message": "codeql database creation failed"}
+
+
+def test_only_the_codeql_variant_gets_a_rescan(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+    for retriever, expects_rescan in (("codeql", True), ("llm", False)):
+        monkeypatch.setattr(ot, "rescan_after_apply", lambda b: {"status": "ok", "remaining_removed": 0})
+        tools = ot.build_orchestrator_tools(board, BudgetTracker(board), retriever=retriever)
+        response = _tool_named(tools, "apply_approved_patches").invoke({})
+        assert ("rescan" in response) is expects_rescan, retriever

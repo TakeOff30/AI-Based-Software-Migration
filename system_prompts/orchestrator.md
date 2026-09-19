@@ -38,9 +38,14 @@ old and the new version (no model involved):
   (`package.member  file:line`); name them in the fixer's `orchestrator_instructions`.
 - `kept`: the name still resolves. It can still break (signature, defaults, behaviour); when tests
   fail after the `removed` rows are fixed, the failure output and `run_web_search` decide.
-- `unknown`: not resolvable (dynamic attribute, stdlib, or a package whose API surface could not
-  be downloaded, listed in `surface_unavailable_packages`). Treat like an unlabelled row and use
+- `unknown`: not resolvable (dynamic attribute, or a package whose API surface could not be
+  downloaded, listed in `surface_unavailable_packages`). Treat like an unlabelled row and use
   `run_web_search` for that package when the failures point at it.
+
+Rows with package `python` are standard-library uses: when the interpreter is upgraded, the stdlib
+modules the repo imports are scanned too and every use is resolved on both interpreters; only
+the uses the old interpreter accepts and the new one rejects stay in the manifest, as `removed`
+(`collections.Mapping`, `imp.load_source`). Patch them like any other `removed` row.
 
 # Workflow
 
@@ -50,10 +55,17 @@ old and the new version (no model involved):
 3. `run_fixer(...)` with instructions that name the `removed` members and the files from the
    baseline failures → `run_patch_reviewer(...)`
 4. If `revise`: `run_fixer(...)` again (respect fixer iteration budget)
-5. If `approve`: `apply_approved_patches` then `run_tests_after_apply`
+5. If `approve`: `apply_approved_patches` then `run_tests_after_apply`. With the CodeQL reviewer
+   a successful apply re-scans the patched tree: `rescan.remaining_removed` is the number of
+   `removed` members still in the code and `rescan.removed_members` names them (the manifest on
+   the blackboard is replaced by the new scan, so the fixer sees current line numbers)
 6. If apply fails or tests fail: `run_fixer(...)` (test tool sets `fixer_directives`)
-7. **Done** when tests pass and last patch review was `approve`, or when fixer budget is
-   exhausted and the budget fallback apply + tests succeed
+7. If tests pass but `rescan.remaining_removed > 0`: those uses are untested code that breaks at
+   the new version. Run `run_fixer(...)` once more naming them if the fixer budget allows, then
+   review, apply and test again
+8. **Done** when tests pass, the last patch review was `approve` and no `removed` members remain
+   (or the rescan is unavailable), or when the fixer budget is exhausted and the budget fallback
+   apply + tests succeed
 
 # Fixer returned 0 patches
 

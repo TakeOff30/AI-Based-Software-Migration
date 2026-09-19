@@ -204,3 +204,85 @@ def test_unknown_source_versions_are_not_looked_up():
 
     assert [o.api_status for o in result.manifest.occurrences] == ["kept", "unknown"]
     assert surfaces.calls == [("numpy", "2.0.0")]
+
+
+
+class FakeInterpreter:
+    """Surfaces per version plus what a resolution probe would answer."""
+
+    def __init__(self, by_version, resolving):
+        self.by_version = by_version
+        self.resolving = resolving
+        self.probes = []
+
+    def paths(self, version):
+        return self.by_version.get(version)
+
+    def resolves(self, version, paths):
+        self.probes.append((version, list(paths)))
+        known = self.resolving.get(version)
+        return None if known is None else {p: p in known for p in paths}
+
+
+def stdlib_row(path):
+    from models import CodeOccurrence
+
+    return CodeOccurrence(file_path="/repo/app.py", line_start=1, line_end=1, snippet="x",
+                          package_name="python", api_call=path.rsplit(".", 1)[-1], api_path=path)
+
+
+def test_interpreter_judge_probes_only_paths_in_neither_surface():
+    from graph.api_status import InterpreterJudge
+    from models import VersionChange
+
+    interpreter = FakeInterpreter(
+        by_version={"3.12.11": {"os.path.join", "collections.abc.Mapping"},
+                    "3.6.4": {"os.path.join", "inspect.getargspec"}},
+        # `dir()` never listed these; the interpreters answer for them.
+        resolving={"3.12.11": {"os.environ.get"}, "3.6.4": {"os.environ.get", "collections.Mapping"}},
+    )
+    judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
+    rows = [stdlib_row(p) for p in ("os.path.join", "inspect.getargspec", "collections.Mapping",
+                                    "os.environ.get", "typing.Nope")]
+
+    counts = judge.judge(rows)
+
+    assert [r.api_status for r in rows] == ["kept", "removed", "removed", "kept", "unknown"]
+    assert counts == {"kept": 2, "removed": 2, "unknown": 1}
+    # New interpreter asked about the three ambiguous paths; the old one only about what it rejected.
+    assert interpreter.probes == [
+        ("3.12.11", ["collections.Mapping", "os.environ.get", "typing.Nope"]),
+        ("3.6.4", ["collections.Mapping", "typing.Nope"]),
+    ]
+    assert judge.known_modules == {"os", "collections", "inspect"}
+
+
+def test_interpreter_judge_without_a_new_interpreter_leaves_rows_unknown():
+    from graph.api_status import InterpreterJudge
+    from models import VersionChange
+
+    interpreter = FakeInterpreter({}, {})
+    judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
+    rows = [stdlib_row("collections.Mapping")]
+    assert not judge.available
+    assert judge.judge(rows) == {"unknown": 1} and interpreter.probes == []
+
+
+def test_annotator_hands_python_rows_to_the_interpreter_judge():
+    from graph.api_status import ApiStatusAnnotator, InterpreterJudge
+    from models import OccurrenceManifest, SBOMDiff, VersionChange
+
+    interpreter = FakeInterpreter({"3.12.11": set(), "3.6.4": {"imp.load_source"}}, {})
+    change = VersionChange(from_version="3.6.4", to_version="3.12.11")
+    manifest = OccurrenceManifest(occurrences=[stdlib_row("imp.load_source")], search_summary="s", empty=False)
+
+    class NoPackages:
+        def paths(self, package, version):
+            raise AssertionError("stdlib rows must not go through the package surfaces")
+
+    result = ApiStatusAnnotator(NoPackages(), InterpreterJudge(interpreter, change)).annotate(
+        manifest, SBOMDiff(upgraded={"python": change})
+    )
+    assert result.totals == {"removed": 1, "kept": 0, "unknown": 0}
+    assert result.removed_members("/repo") == ["imp.load_source  app.py:1"]
+    assert "python 3.6.4 -> 3.12.11: removed 1" in result.manifest.search_summary

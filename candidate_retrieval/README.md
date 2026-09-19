@@ -261,3 +261,11 @@ C-extension members and namespaces built at import time, which griffe cannot (nu
 `ndarray` is only visible this way). Results are recorded under `api_surface_runtime/` in the
 snapshot store, one entry per `pypi/<name>@<version>`.
 
+`PythonStdlibSurface` does the same for the interpreter: `uv python install <version>` and the
+same walk over every stdlib module (today's `sys.stdlib_module_names` plus the modules removed in
+3.x such as `imp` and `distutils`, minus GUI and side-effect modules), recorded as
+`python@<version>`. Versions `uv` cannot provide (3.6, 3.7) are judged through the oldest
+installable Python newer than them. Its `resolves(version, paths)` runs a probe on that
+interpreter for given dotted paths (import the longest importable prefix, `getattr` the rest),
+which sees what `dir()` cannot: names served by a module `__getattr__` and members of instances.
+

@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from unidiff import LINE_TYPE_ADDED, LINE_TYPE_REMOVED, PatchSet, PatchedFile
+from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from models import SBOM, SBOMComponent, SBOMDiff
 from utils.code_retrieval import import_name_for
 
@@ -220,8 +221,8 @@ def build_sbom_diff_from_task(
     # `builtin` means stdlib breakage on the new interpreter, alone or next to a
     # library change; the diff carries the interpreter bump in both cases.
     if _has_builtin_related_module(related_modules) and task.get("migration_target_version"):
-        target_versions["python"] = task["migration_target_version"]
-        source_for_target["python"] = task.get("reproduction_target_version", "unknown")
+        target_versions[INTERPRETER_PACKAGE] = task["migration_target_version"]
+        source_for_target[INTERPRETER_PACKAGE] = task.get("reproduction_target_version", "unknown")
 
     source_sbom = build_synthetic_sbom(source_for_target)
     target_sbom = build_synthetic_sbom(target_versions)

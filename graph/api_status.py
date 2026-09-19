@@ -22,10 +22,16 @@ from packaging.version import InvalidVersion, Version
 
 from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
 from candidate_retrieval.services.api_surface import MavenApiSurface
-from candidate_retrieval.services.runtime_surface import PyPIRuntimeSurface, preferred_pythons
+from candidate_retrieval.services.runtime_surface import (
+    PyPIRuntimeSurface,
+    PythonStdlibSurface,
+    preferred_pythons,
+)
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
-from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff
+from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
 from models.code_retriever.code_occurence import ApiStatus
+from models.input_layer import MigrationSpec
+from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +50,9 @@ class EcosystemSurfacePaths:
 
     PyPI packages are imported in a scratch venv (`PyPIRuntimeSurface`): the
     static reader misses C-extension members and namespaces built at import
-    time. Maven artifacts are read from the jar with `javap`.
+    time. The interpreter pseudo-package `python` is the stdlib of that Python
+    version (`PythonStdlibSurface`). Maven artifacts are read from the jar with
+    `javap`.
     """
 
     def __init__(
@@ -59,9 +67,12 @@ class EcosystemSurfacePaths:
             if self._maven
             else PyPIRuntimeSurface(store, pythons=preferred_pythons(python_version))
         )
+        self._stdlib = None if self._maven else PythonStdlibSurface(store)
 
     def paths(self, package: str, version: str) -> set[str] | None:
         try:
+            if package == INTERPRETER_PACKAGE and self._stdlib is not None:
+                return self._stdlib.paths(version)
             if self._pypi is not None:
                 return self._pypi.paths(package, version)
             surface = self._maven.surface(self._ecosystem.ref(package, version))
@@ -71,14 +82,96 @@ class EcosystemSurfacePaths:
             return None
 
 
-def surfaces_for(ecosystem_name: str, python_version: str | None = None) -> SurfacePaths:
-    ecosystem = MavenEcosystem() if ecosystem_name == "maven" else PyPIEcosystem()
-    store = SnapshotStore(
+def _snapshot_store() -> SnapshotStore:
+    return SnapshotStore(
         root=os.getenv(_SNAPSHOT_DIR_ENV, "./snapshots"),
         snapshot_id="api_surface",
         mode=SnapshotMode.RECORD,
     )
-    return EcosystemSurfacePaths(ecosystem, store, python_version=python_version)
+
+
+def surfaces_for(ecosystem_name: str, python_version: str | None = None) -> SurfacePaths:
+    ecosystem = MavenEcosystem() if ecosystem_name == "maven" else PyPIEcosystem()
+    return EcosystemSurfacePaths(ecosystem, _snapshot_store(), python_version=python_version)
+
+
+class InterpreterSurface(Protocol):
+    def paths(self, version: str) -> set[str] | None:
+        """Stdlib names at `version`; None without an interpreter."""
+
+    def resolves(self, version: str, paths: list[str]) -> dict[str, bool] | None:
+        """Whether each dotted path resolves on `version`; None without an interpreter."""
+
+
+class InterpreterJudge:
+    """Status of stdlib rows for an interpreter upgrade.
+
+    The recorded surfaces answer most rows exactly. A path in neither surface is
+    not settled as `unknown`: a `dir()` walk misses names a module serves through
+    `__getattr__` (3.8 still answers `collections.Mapping` that way) and members
+    of instances (`os.environ.get`). Those paths, the ones the repo actually
+    uses, are resolved on the new interpreter and then on the old one.
+    """
+
+    def __init__(self, surface: InterpreterSurface, change: VersionChange) -> None:
+        self._surface = surface
+        self._change = change
+        self._new = surface.paths(change.to_version) if _is_version(change.to_version) else None
+        self._old = (
+            surface.paths(change.from_version)
+            if self._new is not None and _is_version(change.from_version)
+            else None
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._new is not None
+
+    @property
+    def known_modules(self) -> set[str]:
+        """Top-level modules either interpreter has, removed ones included."""
+        return {path.split(".")[0] for path in (self._new or set()) | (self._old or set())}
+
+    def judge(self, rows: list[CodeOccurrence]) -> Counter:
+        """Set `api_status` on every row in place; the per-status counts."""
+        if self._new is None:
+            for row in rows:
+                row.api_status = "unknown"
+            return Counter({"unknown": len(rows)})
+        ambiguous: list[CodeOccurrence] = []
+        for row in rows:
+            if _resolves(row.api_path, row.api_call, self._new):
+                row.api_status = "kept"
+            elif self._old and _resolves(row.api_path, row.api_call, self._old):
+                row.api_status = "removed"
+            elif row.api_path:
+                ambiguous.append(row)
+            else:
+                row.api_status = "unknown"
+        if ambiguous:
+            self._probe(ambiguous)
+        return Counter(row.api_status for row in rows)
+
+    def _probe(self, rows: list[CodeOccurrence]) -> None:
+        paths = sorted({row.api_path for row in rows})
+        on_new = self._surface.resolves(self._change.to_version, paths) or {}
+        left = [path for path in paths if not on_new.get(path)]
+        on_old = self._surface.resolves(self._change.from_version, left) or {}
+        for row in rows:
+            if on_new.get(row.api_path):
+                row.api_status = "kept"
+            elif on_old.get(row.api_path):
+                row.api_status = "removed"
+            else:
+                row.api_status = "unknown"
+
+
+def interpreter_judge_for(spec: MigrationSpec) -> InterpreterJudge | None:
+    """A judge for the `python` entry of the diff; None when the interpreter did not change."""
+    change = spec.sbom_diff.upgraded.get(INTERPRETER_PACKAGE)
+    if change is None or spec.ecosystem != "pypi":
+        return None
+    return InterpreterJudge(PythonStdlibSurface(_snapshot_store()), change)
 
 
 def _last_identifier(member: str) -> str | None:
@@ -138,23 +231,30 @@ class AnnotationResult:
         return [o for o in self.manifest.occurrences if o.api_status == "removed"]
 
     def removed_members(self, target_root: str | None = None) -> list[str]:
-        """`package.member  file:line` per removed member and file, capped for the tool reply."""
-        seen: dict[tuple[str, str, str], int] = {}
+        """`dotted.member  file:line` per removed member and file, capped for the tool reply.
+
+        The dotted API path is shown when the row has one (`collections.Mapping`
+        rather than `python.Mapping`); agent rows fall back to `package.member`.
+        """
+        seen: dict[tuple[str, str], int] = {}
         for row in self.removed:
-            seen.setdefault((row.package_name, row.api_call, row.file_path), row.line_start)
+            seen.setdefault((row.api_path or f"{row.package_name}.{row.api_call}", row.file_path), row.line_start)
         lines = []
-        for (package, member, file_path), line in list(seen.items())[:_MAX_REMOVED_LISTED]:
+        for (member, file_path), line in list(seen.items())[:_MAX_REMOVED_LISTED]:
             shown = file_path
             prefix = (target_root or "").rstrip("/") + "/"
             if target_root and file_path.startswith(prefix):
                 shown = file_path[len(prefix):]
-            lines.append(f"{package}.{member}  {shown}:{line}")
+            lines.append(f"{member}  {shown}:{line}")
         return lines
 
 
 class ApiStatusAnnotator:
-    def __init__(self, surfaces: SurfacePaths) -> None:
+    def __init__(
+        self, surfaces: SurfacePaths, interpreter_judge: InterpreterJudge | None = None
+    ) -> None:
         self._surfaces = surfaces
+        self._interpreter_judge = interpreter_judge
 
     def annotate(self, manifest: OccurrenceManifest, sbom_diff: SBOMDiff) -> AnnotationResult:
         """A copy of `manifest` with `api_status` set and a per-package note appended."""
@@ -166,13 +266,23 @@ class ApiStatusAnnotator:
             if canonical not in upgraded:
                 continue
             package, change = upgraded[canonical]
+            label = f"{package} {change.from_version} -> {change.to_version}"
+            if canonical == INTERPRETER_PACKAGE and self._interpreter_judge is not None:
+                mine = [o for o in rows if _canonical(o.package_name) == canonical]
+                counts = self._interpreter_judge.judge(mine)
+                if not self._interpreter_judge.available:
+                    result.unavailable_packages.append(package)
+                    notes.append(f"{label}: interpreter unavailable, stdlib rows left unknown.")
+                    continue
+                result.counts[package] = counts
+                notes.append(_counts_note(label, counts))
+                continue
             new = self._surfaces.paths(package, change.to_version) if _is_version(change.to_version) else None
             old = (
                 self._surfaces.paths(package, change.from_version)
                 if new and _is_version(change.from_version)
                 else None
             )
-            label = f"{package} {change.from_version} -> {change.to_version}"
             if new is None:
                 result.unavailable_packages.append(package)
                 notes.append(f"{label}: API surface unavailable, rows left unknown.")
@@ -183,10 +293,7 @@ class ApiStatusAnnotator:
                     occurrence.api_status = self._status(occurrence, old, new)
                     counts[occurrence.api_status] += 1
             result.counts[package] = counts
-            notes.append(
-                f"{label}: removed {counts['removed']}, kept {counts['kept']}, "
-                f"unknown {counts['unknown']}."
-            )
+            notes.append(_counts_note(label, counts))
         summary = manifest.search_summary
         if notes:
             summary = f"{summary} API surface: {' '.join(notes)}"
@@ -204,15 +311,26 @@ class ApiStatusAnnotator:
         return "unknown"
 
 
-def annotate_blackboard_manifest(board: Blackboard) -> AnnotationResult | None:
-    """Annotate `board.manifest` in place; None when there is nothing to judge. Fails soft."""
+def _counts_note(label: str, counts: Counter) -> str:
+    return f"{label}: removed {counts['removed']}, kept {counts['kept']}, unknown {counts['unknown']}."
+
+
+def annotate_blackboard_manifest(
+    board: Blackboard, interpreter_judge: InterpreterJudge | None = None
+) -> AnnotationResult | None:
+    """Annotate `board.manifest` in place; None when there is nothing to judge. Fails soft.
+
+    The CodeQL reviewer hands over the judge it already built for the stdlib
+    scan; otherwise one is made when the interpreter changed.
+    """
     manifest = board.manifest
     if manifest is None or not manifest.occurrences:
         return None
     spec = board.spec
     try:
         surfaces = surfaces_for(spec.ecosystem, spec.python_version)
-        result = ApiStatusAnnotator(surfaces).annotate(manifest, spec.sbom_diff)
+        judge = interpreter_judge or interpreter_judge_for(spec)
+        result = ApiStatusAnnotator(surfaces, judge).annotate(manifest, spec.sbom_diff)
     except Exception as exc:  # the manifest is still usable without status
         logger.warning("Manifest annotation failed; rows stay unknown: %s", exc)
         return None

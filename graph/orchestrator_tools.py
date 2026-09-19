@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool
@@ -16,7 +16,12 @@ from graph.orchestrator_delegate import (
 )
 from graph.api_status import annotate_blackboard_manifest
 from graph.blackboard_utils import merge_patch_review
-from graph.codeql_code_reviewer import CODEQL_REVIEWER_NAME, invoke_codeql_code_reviewer, review_response
+from graph.codeql_code_reviewer import (
+    CODEQL_REVIEWER_NAME,
+    invoke_codeql_code_reviewer,
+    rescan_after_apply,
+    review_response,
+)
 from graph.retriever_choice import RETRIEVER_CODEQL, resolve_code_retriever
 from graph.subagents.code_reviewer import CODE_REVIEWER_AGENT_NAME
 from graph.pipeline_errors import (
@@ -47,6 +52,9 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
         "reviewer_rounds": board.reviewer_rounds,
         "manifest_coverage": manifest.coverage if manifest else None,
         "uncovered_packages": manifest.uncovered_packages if manifest else [],
+        "manifest_removed_rows": (
+            sum(1 for o in manifest.occurrences if o.api_status == "removed") if manifest else None
+        ),
         "knowledge_notes": len(board.knowledge),
         "proposed_patches": len(board.proposed.patches) if board.proposed else 0,
         "last_review_decision": review.batch_decision if review else None,
@@ -63,10 +71,12 @@ RUN_CODE_REVIEWER_DESCRIPTIONS = {
     RETRIEVER_CODEQL: (
         "Deterministic CodeQL scan of the target repo (no model): every use of every "
         "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
-        "the package's API at the old and new version. Merges the OccurrenceManifest onto "
-        "the blackboard and returns coverage, per-status counts and the removed members "
-        "with their files. Same result on every call; orchestrator_instructions do not "
-        "change what is found."
+        "the package's API at the old and new version. On an interpreter upgrade the stdlib "
+        "modules the repo imports are scanned as package `python` and only uses that no longer "
+        "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
+        "blackboard and returns coverage, per-status counts and the removed members with "
+        "their files. Same result on every call; orchestrator_instructions do not change what "
+        "is found. apply_approved_patches re-runs this scan after a successful apply."
     ),
     "llm": (
         "Run code-reviewer-agent from the current blackboard (built-in task JSON): a ReAct "
@@ -83,6 +93,9 @@ class OrchestratorToolContext:
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
     retriever: str = RETRIEVER_CODEQL
+    #: Deterministic re-scan of the patched tree after a successful apply; None
+    #: when the reviewer in use has no cheap re-run (the agent).
+    rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
 
     def _check_llm_budget(self) -> None:
@@ -95,7 +108,12 @@ class OrchestratorToolContext:
         return {"status": "ok", "blackboard": _board_summary(self.board)}
 
     def apply_approved_patches(self) -> dict[str, Any]:
-        """Apply the current ProposedPatchBatch to the target repo (orchestrator after patch review)."""
+        """Apply the current ProposedPatchBatch to the target repo (orchestrator after patch review).
+
+        With the CodeQL reviewer a successful apply re-scans the patched tree and
+        replaces the manifest; `rescan.remaining_removed` counts the `removed`
+        members still in the code and `rescan.removed_members` names them.
+        """
         self._check_llm_budget()
         try:
             report = apply_proposed_batch(self.board)
@@ -113,13 +131,30 @@ class OrchestratorToolContext:
                 for item in errors
             ]
             self.board.fixer_directives = "\n".join(lines) if lines else "Patch apply failed."
-        return {
+        applied = sum(1 for r in report.results if r.status == "applied")
+        response = {
             "status": "ok",
-            "applied": sum(1 for r in report.results if r.status == "applied"),
+            "applied": applied,
             "failed": failed,
             "skipped": sum(1 for r in report.results if r.status == "skipped"),
             "errors": errors,
         }
+        if self.rescan is not None and applied > 0 and failed == 0:
+            response["rescan"] = self._rescan_patched_tree()
+        return response
+
+    def _rescan_patched_tree(self) -> dict[str, Any]:
+        try:
+            rescan = self.rescan(self.board)
+        except Exception as exc:  # the apply itself succeeded; the manifest just stays as it was
+            return {"status": "error", "message": str(exc)}
+        remaining = rescan.get("remaining_removed") or 0
+        if remaining:
+            self.board.fixer_directives = "\n".join(
+                [f"{remaining} removed member(s) still used after apply; patch them:"]
+                + list(rescan.get("removed_members", []))
+            )
+        return rescan
 
     def run_tests_after_apply(self) -> dict[str, Any]:
         """Run migration tests on the target repo and set fixer_directives when tests fail."""
@@ -268,7 +303,13 @@ def build_orchestrator_tools(
 ) -> list[StructuredTool]:
     """Tools bound to a single run's blackboard and budget tracker."""
     chosen = resolve_code_retriever(retriever)
-    ctx = OrchestratorToolContext(board=board, tracker=tracker, callbacks=callbacks, retriever=chosen)
+    ctx = OrchestratorToolContext(
+        board=board,
+        tracker=tracker,
+        callbacks=callbacks,
+        retriever=chosen,
+        rescan=rescan_after_apply if chosen == RETRIEVER_CODEQL else None,
+    )
     return [
         StructuredTool.from_function(ctx.read_blackboard_status),
         StructuredTool.from_function(

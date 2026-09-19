@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import sys
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
 
 import httpx
+from packaging.version import InvalidVersion, Version
 
 from candidate_retrieval.snapshot import SnapshotStore
 from utils.code_retrieval import import_name_for
@@ -32,13 +34,14 @@ SOURCE = "api_surface_runtime"
 #: the Pythons of its day, and `uv` fetches whichever one is asked for.
 DEFAULT_PYTHONS: tuple[str, ...] = ("3.12", "3.11", "3.10", "3.9", "3.8")
 
-INTROSPECT_SCRIPT = r'''
+#: Head of the introspection script for a distribution: its import roots come
+#: from the installed metadata, with the mapped import name as fallback.
+_DISTRIBUTION_HEAD = r'''
 import importlib, inspect, json, pkgutil, sys, warnings
 import importlib.metadata as metadata
 
 warnings.simplefilter("ignore")
 distribution, fallback_root, out_path = sys.argv[1:4]
-_SKIP = {"tests", "test", "testing", "conftest", "benchmarks", "_pytesttester"}
 
 
 def norm(name):
@@ -61,6 +64,21 @@ def import_roots():
 
 
 roots = import_roots()
+'''
+
+#: Head for the interpreter itself: the stdlib module names are handed over in a
+#: JSON file, because `sys.stdlib_module_names` only exists from Python 3.10 on.
+_STDLIB_HEAD = r'''
+import importlib, inspect, json, pkgutil, sys, warnings
+
+warnings.simplefilter("ignore")
+modules_path, out_path = sys.argv[1:3]
+with open(modules_path) as handle:
+    roots = json.load(handle)
+'''
+
+_INTROSPECT_BODY = r'''
+_SKIP = {"tests", "test", "testing", "conftest", "benchmarks", "_pytesttester"}
 names = set()
 
 
@@ -116,6 +134,9 @@ for root in roots:
 with open(out_path, "w") as handle:
     json.dump(sorted(names), handle)
 '''
+
+INTROSPECT_SCRIPT = _DISTRIBUTION_HEAD + _INTROSPECT_BODY
+STDLIB_INTROSPECT_SCRIPT = _STDLIB_HEAD + _INTROSPECT_BODY
 
 
 class SurfaceUnavailable(RuntimeError):
@@ -229,3 +250,194 @@ class PyPIRuntimeSurface:
         if not out_path.exists():
             return []
         return json.loads(out_path.read_text(encoding="utf-8"))
+
+
+#: Stdlib modules never imported for introspection: they open windows, print, or
+#: are the running program itself.
+STDLIB_SKIP_MODULES: frozenset[str] = frozenset(
+    {"__main__", "__phello__", "antigravity", "this", "idlelib", "tkinter", "turtle",
+     "turtledemo", "pydoc_data", "ensurepip", "lib2to3", "test", "_pyrepl"}
+)
+
+
+#: Modules removed from the stdlib in 3.x (PEP 594 and friends). Today's
+#: `sys.stdlib_module_names` no longer lists them, but an old interpreter must
+#: still be asked about them: `imp.load_source` is a classic 3.12 break.
+REMOVED_STDLIB_MODULES: frozenset[str] = frozenset(
+    {"aifc", "asynchat", "asyncore", "audioop", "binhex", "cgi", "cgitb", "chunk", "crypt",
+     "distutils", "dummy_threading", "formatter", "imghdr", "imp", "macpath", "mailcap",
+     "msilib", "nis", "nntplib", "ossaudiodev", "parser", "pipes", "smtpd", "sndhdr", "spwd",
+     "sunau", "symbol", "telnetlib", "uu", "xdrlib"}
+)
+
+
+def stdlib_module_names() -> list[str]:
+    """Public stdlib modules to walk on any interpreter: today's list plus the
+    removed ones; a module an interpreter lacks fails to import and is skipped."""
+    return sorted(
+        name for name in set(sys.stdlib_module_names) | REMOVED_STDLIB_MODULES
+        if not name.startswith("_") and name not in STDLIB_SKIP_MODULES
+    )
+
+
+#: Does each dotted path resolve on this interpreter? Import the longest
+#: importable prefix, then getattr the rest. This sees what `dir()` cannot:
+#: names served by a module `__getattr__` (3.8 still answers
+#: `collections.Mapping` that way) and members of instances such as `os.environ`.
+RESOLVE_SCRIPT = r'''
+import importlib, json, sys, warnings
+
+warnings.simplefilter("ignore")
+paths_path, out_path = sys.argv[1:3]
+with open(paths_path) as handle:
+    paths = json.load(handle)
+resolved = {}
+for path in paths:
+    parts = path.split(".")
+    obj, rest = None, parts
+    for cut in range(len(parts), 0, -1):
+        try:
+            obj = importlib.import_module(".".join(parts[:cut]))
+            rest = parts[cut:]
+            break
+        except BaseException:
+            continue
+    ok = obj is not None
+    for name in rest:
+        if not ok:
+            break
+        try:
+            obj = getattr(obj, name)
+        except BaseException:
+            ok = False
+    resolved[path] = ok
+with open(out_path, "w") as handle:
+    json.dump(resolved, handle)
+'''
+
+
+class PythonStdlibSurface:
+    """The standard library of an interpreter version: its names, and whether
+    given dotted paths resolve on it.
+
+    The interpreter is fetched with `uv python install`; the same `dir()` walk
+    as for distributions then runs over every stdlib module. A version `uv`
+    cannot provide (3.6, 3.7) is judged through the oldest installable Python
+    newer than it: names dropped before that proxy come out `unknown`
+    rather than `removed`, so the substitution can only miss, never invent.
+    """
+
+    def __init__(
+        self,
+        store: SnapshotStore,
+        *,
+        fallback_pythons: tuple[str, ...] = DEFAULT_PYTHONS,
+        timeout: float = 900.0,
+        runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+        module_names: Callable[[], list[str]] = stdlib_module_names,
+    ) -> None:
+        self._store = store
+        self._fallbacks = fallback_pythons
+        self._timeout = timeout
+        self._run = runner
+        self._module_names = module_names
+
+    def paths(self, version: str) -> set[str] | None:
+        """Stdlib names at `version` (or its proxy); None when no interpreter could be found."""
+        for candidate in self.candidates(version):
+            key = f"python@{candidate}"
+            try:
+                names = self._store.fetch(SOURCE, key, lambda: self._extract(candidate))
+            except SurfaceUnavailable as exc:
+                logger.info("%s", exc)
+                continue
+            if candidate != version:
+                # The minor line (3.10 for 3.10.10) is the same stdlib; a newer proxy is not.
+                same_line = version.startswith(candidate + ".")
+                logger.log(
+                    logging.INFO if same_line else logging.WARNING,
+                    "Python %s is not installable; stdlib judged through %s", version, candidate,
+                )
+            return set(names) or None
+        logger.warning("No interpreter available for Python %s", version)
+        return None
+
+    def candidates(self, version: str) -> list[str]:
+        """The version itself, its minor line, then newer fallbacks (oldest first) when
+        the requested line predates every fallback."""
+        requested = _parse_version(version)
+        ordered = [version]
+        minor = f"{requested.major}.{requested.minor}" if requested else None
+        if minor and minor != version:
+            ordered.append(minor)
+        fallbacks = sorted(
+            (p for p in self._fallbacks if _parse_version(p)), key=lambda p: _parse_version(p)
+        )
+        if requested and fallbacks and requested < _parse_version(fallbacks[0]):
+            ordered.extend(p for p in fallbacks if p not in ordered)
+        return ordered
+
+    def resolves(self, version: str, paths: list[str]) -> dict[str, bool] | None:
+        """Whether each path resolves on `version` (or its proxy); None without an interpreter."""
+        if not paths:
+            return {}
+        for candidate in self.candidates(version):
+            try:
+                interpreter = self._interpreter(candidate)
+            except SurfaceUnavailable:
+                continue
+            with tempfile.TemporaryDirectory(prefix="stdlib_resolve_") as workdir:
+                paths_path = Path(workdir) / "paths.json"
+                out_path = Path(workdir) / "resolved.json"
+                paths_path.write_text(json.dumps(sorted(set(paths))), encoding="utf-8")
+                try:
+                    self._run(
+                        [interpreter, "-c", RESOLVE_SCRIPT, str(paths_path), str(out_path)],
+                        check=True, capture_output=True, text=True, timeout=self._timeout,
+                    )
+                    return json.loads(out_path.read_text(encoding="utf-8"))
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+                    logger.warning("Resolution probe on Python %s failed: %s", candidate, exc)
+                    return None
+        return None
+
+    def _interpreter(self, version: str) -> str:
+        try:
+            self._run(
+                ["uv", "python", "install", "--quiet", version],
+                check=True, capture_output=True, text=True, timeout=self._timeout,
+            )
+            found = self._run(
+                ["uv", "python", "find", version],
+                check=True, capture_output=True, text=True, timeout=self._timeout,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            detail = (getattr(exc, "stderr", "") or str(exc)).strip()[-200:]
+            raise SurfaceUnavailable(f"Python {version} is not installable: {detail}") from exc
+        return (found.stdout or "").strip()
+
+    def _extract(self, version: str) -> list[str]:
+        interpreter = self._interpreter(version)
+        with tempfile.TemporaryDirectory(prefix="stdlib_surface_") as workdir:
+            modules_path = Path(workdir) / "modules.json"
+            out_path = Path(workdir) / "surface.json"
+            modules_path.write_text(json.dumps(self._module_names()), encoding="utf-8")
+            try:
+                self._run(
+                    [interpreter, "-c", STDLIB_INTROSPECT_SCRIPT, str(modules_path), str(out_path)],
+                    check=True, capture_output=True, text=True, timeout=self._timeout,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                detail = (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]
+                raise SurfaceUnavailable(f"Stdlib introspection on Python {version} failed: {detail}") from exc
+            names = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else []
+        if not names:
+            raise SurfaceUnavailable(f"Stdlib introspection on Python {version} produced no names")
+        return names
+
+
+def _parse_version(text: str) -> Version | None:
+    try:
+        return Version(text)
+    except InvalidVersion:
+        return None

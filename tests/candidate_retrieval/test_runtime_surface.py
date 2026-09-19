@@ -121,3 +121,73 @@ def test_dependencies_are_pinned_to_the_release_date_before_falling_back_to_late
 def test_the_migration_interpreter_is_tried_first():
     assert preferred_pythons("3.9", ("3.12", "3.9", "3.8")) == ("3.9", "3.12", "3.8")
     assert preferred_pythons(None, ("3.12", "3.9")) == ("3.12", "3.9")
+
+
+def test_stdlib_introspection_walks_the_listed_modules_only(tmp_path):
+    from candidate_retrieval.services.runtime_surface import STDLIB_INTROSPECT_SCRIPT
+
+    modules = tmp_path / "modules.json"
+    modules.write_text(json.dumps(["collections", "json", "no_such_module_xyz"]))
+    out = tmp_path / "surface.json"
+
+    subprocess.run(
+        [sys.executable, "-c", STDLIB_INTROSPECT_SCRIPT, str(modules), str(out)],
+        check=True, capture_output=True,
+    )
+    names = set(json.loads(out.read_text()))
+
+    assert {"collections.OrderedDict", "collections.abc.Mapping", "json.loads"} <= names
+    assert not any(name.startswith("os.") for name in names)
+
+
+def stdlib_surface(tmp_path, runner, fallbacks=("3.12", "3.9", "3.8")):
+    from candidate_retrieval.services.runtime_surface import PythonStdlibSurface
+
+    store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.RECORD)
+    return PythonStdlibSurface(
+        store, fallback_pythons=fallbacks, runner=runner, module_names=lambda: ["collections"]
+    )
+
+
+def fake_uv(installable: set[str], names: list[str], attempts: list[str]):
+    def run(cmd, **_):
+        if cmd[:3] == ["uv", "python", "install"]:
+            attempts.append(cmd[-1])
+            if cmd[-1] not in installable:
+                raise subprocess.CalledProcessError(1, cmd, stderr="No download found")
+            return subprocess.CompletedProcess(cmd, 0)
+        if cmd[:3] == ["uv", "python", "find"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"/pythons/{cmd[-1]}/bin/python\n")
+        Path(cmd[-1]).write_text(json.dumps(names))
+        return subprocess.CompletedProcess(cmd, 0)
+    return run
+
+
+def test_stdlib_surface_uses_the_requested_interpreter_when_uv_provides_it(tmp_path):
+    attempts: list[str] = []
+    surface = stdlib_surface(tmp_path, fake_uv({"3.12.11"}, ["collections.abc.Mapping"], attempts))
+
+    assert surface.paths("3.12.11") == {"collections.abc.Mapping"}
+    assert attempts == ["3.12.11"]
+    assert surface.paths("3.12.11") == {"collections.abc.Mapping"}  # served from the store
+    assert attempts == ["3.12.11"]
+
+
+def test_uninstallable_old_python_is_judged_through_the_oldest_newer_fallback(tmp_path):
+    # uv has no 3.6 or 3.7 builds: 3.6.4 -> try 3.6.4, 3.6, then 3.8 (oldest fallback).
+    attempts: list[str] = []
+    surface = stdlib_surface(tmp_path, fake_uv({"3.8"}, ["collections.Mapping"], attempts))
+
+    assert surface.candidates("3.6.4") == ["3.6.4", "3.6", "3.8", "3.9", "3.12"]
+    assert surface.paths("3.6.4") == {"collections.Mapping"}
+    assert attempts == ["3.6.4", "3.6", "3.8"]
+
+
+def test_a_recent_uninstallable_python_is_not_replaced_by_a_newer_one(tmp_path):
+    # 3.12.99 does not exist; judging 3.12 code through 3.13 could invent removals.
+    attempts: list[str] = []
+    surface = stdlib_surface(tmp_path, fake_uv(set(), [], attempts), fallbacks=("3.13", "3.12"))
+
+    assert surface.candidates("3.12.99") == ["3.12.99", "3.12"]
+    assert surface.paths("3.12.99") is None
+    assert not list(tmp_path.rglob("*.json"))

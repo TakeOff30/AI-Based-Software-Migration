@@ -48,11 +48,37 @@ def row(tmp_path: Path, line: int, member: str) -> dict[str, str]:
     }
 
 
+class FakeInterpreter:
+    """Stdlib surfaces by version, and what a resolution probe answers."""
+
+    def __init__(self, by_version=None, resolving=None):
+        self.by_version = by_version or {}
+        self.resolving = resolving or {}
+
+    def paths(self, version):
+        return self.by_version.get(version)
+
+    def resolves(self, version, paths):
+        known = self.resolving.get(version)
+        return None if known is None else {p: p in known for p in paths}
+
+
 @pytest.fixture(autouse=True)
 def codeql_on_path(monkeypatch):
     monkeypatch.setattr(node.shutil, "which", lambda _: "/opt/codeql/codeql")
     # API surfaces are exercised in test_api_status; here every row stays unknown.
-    monkeypatch.setattr(node, "annotate_blackboard_manifest", lambda board: None)
+    monkeypatch.setattr(node, "annotate_blackboard_manifest", lambda board, judge=None: None)
+    # No interpreter unless a test installs one: the stdlib scan is skipped.
+    with_interpreter(monkeypatch, FakeInterpreter())
+
+
+def with_interpreter(monkeypatch, interpreter):
+    from graph.api_status import InterpreterJudge
+
+    monkeypatch.setattr(
+        node, "interpreter_judge_for",
+        lambda spec: InterpreterJudge(interpreter, spec.sbom_diff.upgraded["python"]),
+    )
 
 
 def review(board: Blackboard) -> dict:
@@ -77,6 +103,7 @@ def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
 
         def query(self, prefixes, db_path, *, label):
             calls.setdefault("query", []).append((label, db_path))
+            calls.setdefault("prefixes", {})[label] = list(prefixes)
             result = rows_by_import.get(label, [])
             if isinstance(result, Exception):
                 raise result
@@ -228,9 +255,10 @@ def test_configured_output_dir_is_kept(tmp_path, monkeypatch):
     assert kept.exists()
 
 
-def test_interpreter_upgrade_is_not_sent_to_codeql_as_a_module(tmp_path, monkeypatch):
-    # TimeMachine's builtin tasks anchor the SBOM diff on the Python version; there
-    # is no library to scan, so no database is built and the summary says why.
+def test_interpreter_upgrade_without_a_surface_is_not_scanned(tmp_path, monkeypatch):
+    # TimeMachine's builtin tasks anchor the SBOM diff on the Python version. With no
+    # interpreter surface the stdlib modules cannot be selected: no database is built,
+    # the summary says why and the interpreter stays uncovered.
     calls: dict = {}
     stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
     diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
@@ -239,8 +267,7 @@ def test_interpreter_upgrade_is_not_sent_to_codeql_as_a_module(tmp_path, monkeyp
 
     assert manifest.empty is True
     assert "build" not in calls
-    # CodeQL cannot scan the standard library: the interpreter stays uncovered so the
-    # orchestrator's "partial coverage -> web search + baseline" rule engages.
+    # Uncovered, so the orchestrator's "partial coverage -> web search + baseline" rule engages.
     assert manifest.coverage == "partial" and manifest.uncovered_packages == ["python"]
     assert "interpreter" in manifest.search_summary.lower()
     assert "3.6.4" in manifest.search_summary and "3.12.11" in manifest.search_summary
@@ -307,3 +334,97 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
     # The src/test tree is filtered out; only the main-tree hit survives.
     assert [o.file_path for o in manifest.occurrences] == [str(main_file), str(main_file)]
     assert manifest.occurrences[0].package_name == "javax.servlet"
+
+
+STDLIB_SOURCE = """import collections
+from collections.abc import Mapping as AbcMapping
+import requests
+
+
+class Config(collections.Mapping):
+    pass
+
+
+def fetch(url):
+    return requests.get(url)
+"""
+
+
+def stdlib_row(tmp_path: Path, line: int, member: str, api_path: str) -> dict[str, str]:
+    steps = "".join(f'.getMember("{part}")' for part in api_path.split(".")[1:])
+    return {**row(tmp_path, line, member), "apiPath": f'moduleImport("{api_path.split(".")[0]}"){steps}'}
+
+
+def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path, monkeypatch):
+    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
+    with_interpreter(monkeypatch, FakeInterpreter(
+        by_version={"3.6.4": {"collections.OrderedDict", "collections.abc.Mapping"},
+                    "3.12.11": {"collections.OrderedDict", "collections.abc.Mapping"}},
+        # `collections.Mapping` is in neither dir(): 3.6 answers it through the probe, 3.12 does not.
+        resolving={"3.12.11": set(), "3.6.4": {"collections.Mapping"}},
+    ))
+    calls: dict = {}
+    stub_codeql(
+        monkeypatch,
+        rows_by_import={
+            "requests": [row(tmp_path, 11, "get")],
+            "stdlib": [
+                stdlib_row(tmp_path, 6, "Mapping", "collections.Mapping"),
+                stdlib_row(tmp_path, 2, "Mapping", "collections.abc.Mapping"),
+                # A flow path through a call result: no interpreter resolves it as a name.
+                stdlib_row(tmp_path, 12, "findall", "re.compile.findall"),
+            ],
+        },
+        calls=calls,
+    )
+    diff = SBOMDiff(
+        upgraded={
+            "python": VersionChange(from_version="3.6.4", to_version="3.12.11"),
+            "requests": VersionChange(from_version="2.25.0", to_version="2.31.0"),
+        }
+    )
+
+    board = build_board(tmp_path, sbom_diff=diff)
+    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
+    manifest = reviewed_manifest(board)
+
+    # One library query, one stdlib query over the imported modules; `requests` is not stdlib.
+    assert [label for label, _ in calls["query"]] == ["requests", "stdlib"]
+    assert calls["prefixes"] == {"requests": ["requests"], "stdlib": ["collections"]}
+    stdlib_rows = [o for o in manifest.occurrences if o.package_name == "python"]
+    # `collections.abc.Mapping` still resolves at 3.12 (kept) and `re.compile.findall` is
+    # unresolvable on both (unknown): neither is a lead, only the removed row stays.
+    assert [(o.line_start, o.api_path, o.api_status) for o in stdlib_rows] == [
+        (6, "collections.Mapping", "removed")
+    ]
+    assert manifest.coverage == "complete" and manifest.uncovered_packages == []
+    assert "1 imported stdlib modules (collections)" in manifest.search_summary
+
+
+def test_stdlib_only_upgrade_builds_the_database_for_the_stdlib_scan(tmp_path, monkeypatch):
+    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
+    with_interpreter(monkeypatch, FakeInterpreter({"3.12.11": {"collections.abc.Mapping"}}))
+    calls: dict = {}
+    stub_codeql(monkeypatch, rows_by_import={"stdlib": []}, calls=calls)
+    diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
+
+    board = build_board(tmp_path, sbom_diff=diff)
+    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
+    manifest = reviewed_manifest(board)
+
+    assert len(calls["build"]) == 1 and [label for label, _ in calls["query"]] == ["stdlib"]
+    assert manifest.empty and manifest.coverage == "complete"
+
+
+def test_rescan_reports_the_removed_rows_left_after_apply(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        node, "invoke_codeql_code_reviewer",
+        lambda board: {"status": "ok", "occurrences": 3, "files": 2, "coverage": "complete",
+                       "api_status": {"removed": 1, "kept": 2, "unknown": 0},
+                       "removed_members": ["collections.Mapping  app.py:6"]},
+    )
+    rescan = node.rescan_after_apply(build_board(tmp_path))
+    assert rescan == {
+        "status": "ok", "occurrences": 3, "files": 2, "coverage": "complete",
+        "remaining_removed": 1, "removed_members": ["collections.Mapping  app.py:6"],
+    }

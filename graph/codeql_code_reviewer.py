@@ -16,14 +16,23 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
 from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
 from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
-from graph.api_status import AnnotationResult, annotate_blackboard_manifest, status_fields
+from graph.api_status import (
+    AnnotationResult,
+    InterpreterJudge,
+    annotate_blackboard_manifest,
+    interpreter_judge_for,
+    status_fields,
+)
 from graph.blackboard_utils import merge_manifest
+from graph.stdlib_scan import StdlibScanPlan, StdlibScanPlanner
 from models import Blackboard, OccurrenceManifest
 from models.input_layer import MigrationSpec
+from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
 from utils.code_retrieval import (
     build_search_summary,
@@ -37,10 +46,6 @@ logger = logging.getLogger(__name__)
 
 CODEQL_REVIEWER_NAME = "codeql-code-reviewer"
 
-#: `evaluation.sbom_adapter` anchors interpreter-only migrations on this pseudo-package.
-INTERPRETER_PACKAGE = "python"
-
-
 def _packages_to_scan(spec: MigrationSpec) -> list[str]:
     if spec.migration_type == "substitution" and spec.source_library:
         return [spec.source_library]
@@ -51,17 +56,30 @@ def _ecosystem_for(spec: MigrationSpec) -> Ecosystem:
     return MavenEcosystem() if spec.ecosystem == "maven" else PyPIEcosystem()
 
 
-def scan_targets(spec: MigrationSpec) -> list[tuple[str, str]]:
-    """(code prefix, package it stands for), one per CodeQL query.
+@dataclass(frozen=True)
+class ScanTarget:
+    """One CodeQL query: the import roots it covers and the package they stand for."""
+
+    prefixes: tuple[str, ...]
+    package: str
+
+    @property
+    def label(self) -> str:
+        return "stdlib" if self.package == INTERPRETER_PACKAGE else self.prefixes[0]
+
+
+def scan_targets(spec: MigrationSpec, stdlib_plan: StdlibScanPlan | None = None) -> list[ScanTarget]:
+    """One target per CodeQL query.
 
     Explicit `scan_prefixes` are used verbatim: Maven package prefixes cannot be
     derived from coordinates. Otherwise each changed PyPI distribution maps to its
-    import root; two distributions sharing a root are queried once.
+    import root; two distributions sharing a root are queried once. An interpreter
+    upgrade adds one query over the stdlib modules the plan selected.
     """
     if spec.scan_prefixes:
-        return [(prefix, prefix) for prefix in spec.scan_prefixes]
+        return [ScanTarget((prefix,), prefix) for prefix in spec.scan_prefixes]
 
-    targets: list[tuple[str, str]] = []
+    targets: list[ScanTarget] = []
     queried: dict[str, str] = {}
     for package in _packages_to_scan(spec):
         import_name = import_name_for(package)
@@ -70,18 +88,10 @@ def scan_targets(spec: MigrationSpec) -> list[tuple[str, str]]:
                         package, import_name, queried[import_name])
             continue
         queried[import_name] = package
-        targets.append((import_name, package))
+        targets.append(ScanTarget((import_name,), package))
+    if stdlib_plan and stdlib_plan.modules:
+        targets.append(ScanTarget(stdlib_plan.modules, INTERPRETER_PACKAGE))
     return targets
-
-
-def _interpreter_note(spec: MigrationSpec) -> str:
-    change = spec.sbom_diff.upgraded.get(INTERPRETER_PACKAGE)
-    if change is None:
-        return ""
-    return (
-        f" Interpreter upgrade {change.from_version} -> {change.to_version}: stdlib breakage "
-        "is not a library scan; work from the baseline failures."
-    )
 
 
 def _codeql_output_dir() -> tuple[Path, bool]:
@@ -103,31 +113,43 @@ def _build_database(analyzer: CodeQLAnalyzer, target_root: Path) -> str:
         ) from exc
 
 
-def coverage_for(spec: MigrationSpec, failed_packages: list[str]) -> tuple[str, list[str]]:
-    """Every scanned package is covered; a failed query or the interpreter itself is not.
-
-    CodeQL cannot scan the standard library, so an interpreter upgrade stays
-    `uncovered`: the orchestrator's existing rule then brings in web search and
-    the baseline failures for it.
-    """
+def coverage_for(
+    spec: MigrationSpec, failed_packages: list[str], stdlib_plan: StdlibScanPlan | None = None
+) -> tuple[str, list[str]]:
+    """Every scanned package is covered; a failed query is not, nor an interpreter
+    upgrade whose stdlib could not be scanned (no interpreter surface to select
+    the modules with). The orchestrator's rule then brings in web search and
+    the baseline failures for it."""
     uncovered = sorted(set(failed_packages))
-    if INTERPRETER_PACKAGE in spec.sbom_diff.upgraded:
+    interpreter_changed = INTERPRETER_PACKAGE in spec.sbom_diff.upgraded
+    stdlib_scanned = stdlib_plan is not None and stdlib_plan.covered
+    if interpreter_changed and not stdlib_scanned and INTERPRETER_PACKAGE not in uncovered:
         uncovered.append(INTERPRETER_PACKAGE)
     return ("partial" if uncovered else "complete"), uncovered
 
 
-def scan_manifest(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
-    """Run CodeQL for every scan target and fold the rows into a manifest."""
+def scan_manifest(
+    spec: MigrationSpec,
+    output_dir: Path,
+    stdlib_plan: StdlibScanPlan | None = None,
+    interpreter_judge: InterpreterJudge | None = None,
+) -> OccurrenceManifest:
+    """Run CodeQL for every scan target and fold the rows into a manifest.
+
+    Stdlib rows are judged on the spot and only the `removed` ones kept:
+    `os.path.join` is not a lead, `collections.Mapping` is.
+    """
     target_root = Path(spec.target_repo_path).resolve()
     limits = load_code_retrieval_limits()
-    targets = scan_targets(spec)
+    plan = stdlib_plan or StdlibScanPlan()
+    targets = scan_targets(spec, plan)
     if not targets:
-        coverage, uncovered = coverage_for(spec, [])
+        coverage, uncovered = coverage_for(spec, [], plan)
         return OccurrenceManifest(
             occurrences=[],
             search_summary=(
                 f"CodeQL scan of {target_root} skipped: the SBOM diff lists no library to scan."
-                + _interpreter_note(spec)
+                + plan.note()
             ),
             empty=True,
             coverage=coverage,
@@ -142,26 +164,28 @@ def scan_manifest(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
     failed_packages: list[str] = []
     file_cache: dict[Path, list[str] | None] = {}
     raw_rows = 0
-    for prefix, package in targets:
+    for target in targets:
         try:
-            rows = analyzer.query([prefix], db_path, label=prefix)
+            rows = analyzer.query(list(target.prefixes), db_path, label=target.label)
         except subprocess.CalledProcessError as exc:
-            logger.warning("CodeQL query failed for %s (%s): %s", package, prefix, exc.stderr)
-            failed_packages.append(package)
+            logger.warning("CodeQL query failed for %s (%s): %s", target.package, target.label, exc.stderr)
+            failed_packages.append(target.package)
             continue
         raw_rows += len(rows)
         found = [
             occurrence
             for occurrence in (
                 occurrence_from_row(
-                    row, package_name=package, target_root=target_root, limits=limits,
+                    row, package_name=target.package, target_root=target_root, limits=limits,
                     file_cache=file_cache, ecosystem=spec.ecosystem,
                 )
                 for row in rows
             )
             if occurrence is not None
         ]
-        hits_per_package[package] = len(found)
+        if target.package == INTERPRETER_PACKAGE and interpreter_judge is not None:
+            found = _judged_stdlib_rows(found, interpreter_judge)
+        hits_per_package[target.package] = len(found)
         occurrences.extend(found)
 
     kept, dropped = dedupe_and_cap(occurrences, limits)
@@ -170,17 +194,42 @@ def scan_manifest(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
         kept=len(kept), files=len({o.file_path for o in kept}), dropped=raw_rows - len(kept),
         failed_packages=failed_packages,
     )
-    coverage, uncovered = coverage_for(spec, failed_packages)
+    coverage, uncovered = coverage_for(spec, failed_packages, plan)
     logger.info(
         "CodeQL retrieval complete: %d occurrences, %d dropped by dedupe/caps", len(kept), dropped
     )
     return OccurrenceManifest(
         occurrences=kept,
-        search_summary=summary + _interpreter_note(spec),
+        search_summary=summary + plan.note(),
         empty=not kept,
         coverage=coverage,
         uncovered_packages=uncovered,
     )
+
+
+def _judged_stdlib_rows(rows: list, judge: InterpreterJudge) -> list:
+    """Only the stdlib rows judged `removed`.
+
+    `kept` rows are working code. `unknown` stdlib rows are paths through call
+    results (`re.compile.findall`, `builtins.object.__init__.x`) that no
+    interpreter can resolve as a name; they are noise, not leads, since every
+    real stdlib name was probed on both interpreters.
+    """
+    judge.judge(rows)
+    return [occurrence for occurrence in rows if occurrence.api_status == "removed"]
+
+
+def plan_stdlib_scan(spec: MigrationSpec) -> tuple[StdlibScanPlan, InterpreterJudge | None]:
+    """The stdlib modules to scan and the judge for their rows; fails soft to "not scanned"."""
+    change = spec.sbom_diff.upgraded.get(INTERPRETER_PACKAGE)
+    if change is None:
+        return StdlibScanPlan(), None
+    try:
+        judge = interpreter_judge_for(spec)
+        return StdlibScanPlanner(judge).plan(spec), judge
+    except Exception as exc:  # the library scan must still run
+        logger.warning("Stdlib scan planning failed; interpreter stays uncovered: %s", exc)
+        return StdlibScanPlan(change=change, basis="unavailable"), None
 
 
 def review_response(
@@ -207,13 +256,18 @@ def invoke_codeql_code_reviewer(board: Blackboard) -> dict[str, Any]:
     if shutil.which("codeql") is None:
         raise RuntimeError("codeql is not installed or not on PATH - cannot retrieve occurrences")
     spec = board.spec
+    plan, judge = plan_stdlib_scan(spec)
     started_at = log_agent_invoke_start(
         CODEQL_REVIEWER_NAME,
-        {"target_repo_path": str(spec.target_repo_path), "scan_targets": scan_targets(spec)},
+        {
+            "target_repo_path": str(spec.target_repo_path),
+            "scan_targets": [(t.label, t.package, len(t.prefixes)) for t in scan_targets(spec, plan)],
+            "stdlib_scan": plan.basis,
+        },
     )
     output_dir, owned = _codeql_output_dir()
     try:
-        manifest = scan_manifest(spec, output_dir)
+        manifest = scan_manifest(spec, output_dir, plan, judge)
     except Exception as exc:
         log_agent_invoke_error(CODEQL_REVIEWER_NAME, started_at, exc)
         raise
@@ -222,7 +276,22 @@ def invoke_codeql_code_reviewer(board: Blackboard) -> dict[str, Any]:
             shutil.rmtree(output_dir, ignore_errors=True)
 
     merge_manifest(board, manifest)
-    annotation = annotate_blackboard_manifest(board)
+    annotation = annotate_blackboard_manifest(board, judge)
     response = review_response(board, CODEQL_REVIEWER_NAME, annotation)
     log_agent_invoke_end(CODEQL_REVIEWER_NAME, started_at, response)
     return response
+
+
+def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
+    """Scan the patched tree again and replace the manifest: what is still `removed`
+    is the ground truth of remaining breakage, whatever the tests say."""
+    response = invoke_codeql_code_reviewer(board)
+    api_status = response.get("api_status") or {}
+    return {
+        "status": "ok",
+        "occurrences": response["occurrences"],
+        "files": response["files"],
+        "coverage": response["coverage"],
+        "remaining_removed": api_status.get("removed"),
+        "removed_members": response.get("removed_members", []),
+    }

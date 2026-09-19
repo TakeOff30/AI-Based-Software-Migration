@@ -24,8 +24,11 @@ absolute path for `read_file` and `compute_diff`. Each line is one member used i
   every `removed` line: rename, replace, or remove the use.
 - `kept`: the name still resolves in the new version. It may still have changed signature,
   defaults or behaviour; judge it from the API change and the test failures, not from the status.
-- `unknown`: not resolvable in either version (dynamic attribute, stdlib, or the package's API
-  could not be fetched). Treat like an unlabelled row.
+- `unknown`: not resolvable in either version (dynamic attribute, or the package's API could not
+  be fetched). Treat like an unlabelled row.
+- Rows under the package `python` are standard-library uses that no longer resolve on the new
+  interpreter (`collections.Mapping` -> `collections.abc.Mapping`, `imp` -> `importlib`). Patch
+  them like any other `removed` row.
 - A `*` after the status means the failing test output or the directives name that member.
 
 Many rows are harmless uses of members that still exist. The lines list every use in the file;
