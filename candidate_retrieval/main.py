@@ -35,6 +35,7 @@ from candidate_retrieval.services import (
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
 from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
+from utils.log_redaction import install_secret_redaction
 from tools.search_backend import set_search_backend
 
 logging.basicConfig(
@@ -42,6 +43,10 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Registries that only accept a key as a query parameter would otherwise
+# have it logged verbatim by the HTTP client.
+install_secret_redaction()
 
 DEFAULT_SNAPSHOT_DIR = Path(os.getenv("CANDIDATE_RETRIEVAL_SNAPSHOT_DIR", "./snapshots"))
 

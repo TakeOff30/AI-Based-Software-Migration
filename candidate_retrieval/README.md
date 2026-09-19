@@ -120,7 +120,37 @@ uv run python -m candidate_retrieval.build_corpus pypi --from-prior --snapshot-i
 target has pages in the corpus and a miss is attributable to the agent. Pass a
 libraries file as well to add distractors.
 
-Needs Ollama (`MODEL`, `OLLAMA_BASE_URL`). Optional: `LIBRARIES_IO_API_KEY`.
+### LLM provider
+
+Any OpenAI-compatible endpoint or a local Ollama server. `LLM_PROVIDER` picks one;
+unset, it is inferred — OpenAI-compatible when `OPENAI_API_BASE` is set, else Ollama.
+
+```bash
+# OpenRouter
+OPENAI_API_BASE="https://openrouter.ai/api/v1"   # API root, not a full endpoint
+OPENROUTER_API_KEY="sk-or-..."                   # OPENAI_API_KEY also accepted
+MODEL="openrouter/free"
+# Optional, affects OpenRouter's public rankings only:
+OPENROUTER_HTTP_REFERER="https://github.com/your-org/your-repo"
+OPENROUTER_X_TITLE="agentic-variant-generation"
+```
+
+The client appends `/chat/completions` to `OPENAI_API_BASE`, so each call is
+`POST https://openrouter.ai/api/v1/chat/completions` with `Authorization: Bearer
+$OPENROUTER_API_KEY`, `Content-Type: application/json`, and the two attribution
+headers when they are set.
+
+The pipeline needs **tool calling** (the orchestrator delegates through tools) and
+**structured output** (every extractor validates against a Pydantic schema). Many
+free-tier models provide neither, so check before spending a run:
+
+```bash
+uv run python -m candidate_retrieval.smoke
+```
+
+It reports the resolved provider and then probes chat, structured output and tool
+calling, failing with the provider's own error rather than deep inside an
+orchestration. Optional: `LIBRARIES_IO_API_KEY`.
 
 ## Run manifest
 
@@ -204,8 +234,8 @@ Splits for evaluation: `holdout(pairs)` makes named pairs cold-start,
 whole dataset.
 
 SALM also ships a mined distribution→import map (~9.3k entries), loaded
-automatically from `data/priors/salmc/`. Without it only thirteen packages have
-overrides, and every other divergence makes the CodeQL query match nothing and
+automatically from `data/priors/salmc/`. Without it only the packages listed in
+`utils.code_retrieval.IMPORT_NAME_OVERRIDES` have overrides, and every other divergence makes the CodeQL query match nothing and
 report zero usage *with no error*.
 
 ## Not implemented yet
@@ -215,3 +245,19 @@ report zero usage *with no error*.
 - **LLM API mapping.** The gate accepts a `propose_mapping` callable and verifies
   its output, but no mapper is wired in, so substitution coverage is currently
   measured by direct member matching.
+
+## Runtime API surface (`services/runtime_surface.py`)
+
+`PyPIApiSurface` reads a distribution statically with griffe and never imports it, which is
+what ranking untrusted candidates needs. The migration pipeline's `annotate_manifest` node
+asks a different question about a package the user already depends on: does this member still
+exist at the new version? For that, `PyPIRuntimeSurface` installs the version into a scratch
+virtualenv (`uv venv --python <ver>`; the migration's interpreter first, then 3.12 down to 3.8 so
+old releases find a wheel), first with `--exclude-newer <release date + 1 day>` so its dependencies
+resolve as they were when it shipped (Flask-JWT-Extended 3 does not import against Flask 3), then
+with latest dependencies, and walks every module with `dir()`, one class level deep, skipping test
+packages. A failed extraction is not recorded, so it is retried on the next run. It sees
+C-extension members and namespaces built at import time, which griffe cannot (numpy 2.0's
+`ndarray` is only visible this way). Results are recorded under `api_surface_runtime/` in the
+snapshot store, one entry per `pypi/<name>@<version>`.
+

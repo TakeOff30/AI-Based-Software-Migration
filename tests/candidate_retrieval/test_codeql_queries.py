@@ -39,7 +39,16 @@ class TestPythonQuery:
         query = PyPIEcosystem().codeql_query(["bs4", "yaml"])
 
         assert 'moduleImport(["bs4", "yaml"])' in query
-        assert "getMember(member).getACall()" in query
+        assert "getMember(member)" in query
+
+    def test_matches_uses_not_only_calls(self):
+        """`from numpy import NaN` is a use, never a call; restricting to
+        `getACall()` lost it and a benchmark migration failed with an empty plan.
+        Call sites are reported *in addition* to sources, never instead."""
+        query = PyPIEcosystem().codeql_query(["numpy"])
+
+        assert "asSource().getLocation()" in query
+        assert "or" in query and "getACall().getLocation()" in query
 
 
 class TestJavaQuery:
@@ -73,3 +82,30 @@ class TestLanguageWiring:
     def test_java_databases_are_built_without_a_project_build(self):
         assert MavenEcosystem().codeql_database_args() == ["--build-mode=none"]
         assert PyPIEcosystem().codeql_database_args() == []
+
+
+def test_python_query_matches_members_at_any_depth():
+    # `from pymodbus.client.sync import ModbusTcpClient` has no source expression
+    # for the depth-1 member `client`; only the deeper nodes do. Matching direct
+    # members of the root alone reported zero usage on rimek/fatek-fbs-lib.
+    from candidate_retrieval.ecosystems import PyPIEcosystem
+
+    query = PyPIEcosystem().codeql_query(["pymodbus"])
+    assert "getASuccessor*().getMember(member)" in query
+
+
+def test_python_query_reports_call_sites_of_imported_names_too():
+    # `asSource()` locates the import line only; the call `ModbusTcpClient(address,
+    # port)` further down is a separate location the gold patch also changes.
+    from candidate_retrieval.ecosystems import PyPIEcosystem
+
+    query = PyPIEcosystem().codeql_query(["pymodbus"])
+    assert "use.asSource().getLocation()" in query
+    assert "use.getACall().getLocation()" in query
+
+
+def test_python_query_reports_the_api_path_of_each_use():
+    from candidate_retrieval.ecosystems import PyPIEcosystem
+
+    query = PyPIEcosystem().codeql_query(["numpy"])
+    assert "use.getPath() as apiPath" in query

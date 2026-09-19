@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from utils.agent_utils import tool_guard
+from utils.source_paths import is_test_path
 
 
 @tool_guard
@@ -35,17 +36,21 @@ def compute_diff(
           "has_changes": true
         }
     """
-    original_lines = original_content.splitlines(keepends=True)
-    modified_lines = modified_content.splitlines(keepends=True)
-    
+    # Split without keepends and re-join with explicit newlines. Keeping the line
+    # endings meant that content without a trailing newline produced a diff whose
+    # `-` and `+` lines ran together on one line — `patch` rejects that as
+    # "malformed patch at line 3", and the migrator hits it whenever it passes a
+    # single line rather than a whole file.
+    display_path = file_path.lstrip("/")
     diff_lines = list(difflib.unified_diff(
-        original_lines,
-        modified_lines,
-        fromfile=f"a/{file_path}",
-        tofile=f"b/{file_path}",
+        original_content.splitlines(),
+        modified_content.splitlines(),
+        fromfile=f"a/{display_path}",
+        tofile=f"b/{display_path}",
+        lineterm="",
     ))
 
-    unified_diff = "".join(diff_lines)
+    unified_diff = "\n".join(diff_lines) + "\n" if diff_lines else ""
     added = sum(1 for l in diff_lines if l.startswith("+") and not l.startswith("+++"))
     removed = sum(1 for l in diff_lines if l.startswith("-") and not l.startswith("---"))
     hunks = sum(1 for l in diff_lines if l.startswith("@@"))
@@ -62,11 +67,52 @@ def compute_diff(
     }
     
     
+def _run_patch(target: Path, unified_diff: str) -> str | None:
+    """Run GNU patch on ``target``; return its diagnostics on failure, else None."""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
+        tmp.write(unified_diff)
+        tmp_path = tmp.name
+    try:
+        result = subprocess.run(
+            ["patch", "--forward", "-p1", str(target), tmp_path],
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+    if result.returncode == 0:
+        return None
+    # patch reports "Hunk #1 FAILED" on stdout, not stderr.
+    return " ".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
+
+
+def _patch_file(path: Path, unified_diff: str) -> str | None:
+    """Apply an LF unified diff to ``path``, honouring CRLF files.
+
+    The model reads files through universal newlines and diffs LF text, so a CRLF
+    file never matches the hunks. Patch an LF copy instead and write it back in
+    the file's own convention, so the repository keeps consistent line endings.
+    """
+    raw = path.read_bytes()
+    if b"\r\n" not in raw:
+        return _run_patch(path, unified_diff)
+
+    with tempfile.TemporaryDirectory() as workdir:
+        lf_copy = Path(workdir) / path.name
+        lf_copy.write_bytes(raw.replace(b"\r\n", b"\n"))
+        error = _run_patch(lf_copy, unified_diff)
+        if error is not None:
+            return error
+        path.write_bytes(lf_copy.read_bytes().replace(b"\n", b"\r\n"))
+    return None
+
+
 @tool_guard
 def apply_diff(
     file_path: str,
     unified_diff: str,
     source_repo_path: str,
+    ecosystem: str = "pypi",
 ) -> dict:
     """
     Apply a unified diff patch to a file in the target repository.
@@ -81,6 +127,7 @@ def apply_diff(
         unified_diff: A valid unified diff string in the format produced
             by compute_diff.
         source_repo_path: Absolute path to the source repository root.
+        ecosystem: "pypi" or "maven"; selects the test-file naming rule.
 
     Returns:
         {
@@ -101,7 +148,7 @@ def apply_diff(
     except ValueError:
         pass
 
-    if path.name.startswith("test_") or path.name.endswith("_test.py"):
+    if is_test_path(path.name, ecosystem):
         return {
             "status": "error",
             "message": f"Refused to patch test file: {file_path}",
@@ -110,24 +157,9 @@ def apply_diff(
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
-        tmp.write(unified_diff)
-        tmp_path = tmp.name
-
-    try:
-        result = subprocess.run(
-            ["patch", "--forward", "-p1", str(path), tmp_path],
-            capture_output=True,
-            text=True,
-        )
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
-
-    if result.returncode != 0:
-        return {
-            "status": "error",
-            "message": f"Patch failed: {result.stderr.strip()}",
-        }
+    error = _patch_file(path, unified_diff)
+    if error is not None:
+        return {"status": "error", "message": f"Patch failed: {error}"}
 
     hunks_applied = sum(1 for line in unified_diff.splitlines() if line.startswith("@@"))
     return {

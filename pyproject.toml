@@ -19,6 +19,8 @@ dependencies = [
     "cvss>=3.0",
     "griffe>=1.5",
     "bm25s>=0.2",
+    "langchain-openai>=1.6.2",
+    "matplotlib>=3.11.2",
 ]
 
 [build-system]
@@ -33,3 +35,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "evaluation/tests", "evaluation/case_study/tests"]
+asyncio_default_fixture_loop_scope = "function"

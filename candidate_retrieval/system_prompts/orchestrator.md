@@ -8,7 +8,7 @@ You receive:
 - `source_library`, `source_version`: the dependency currently in use
 - `search_queries`: suggested angles — starting points, not a checklist
 - `capabilities`: how the library is used in the project
-- `codeql_members`: API members the codebase calls (may be empty)
+- `codeql_members`: API members the codebase uses — calls, constants, base classes, annotations, imports (may be empty)
 - `libraries_io_hits`: packages from a registry search (a prior, not an answer)
 - `example_subagent_task`: template for a rich `library_search` task description
 - `relation_labels`: the only labels you may use

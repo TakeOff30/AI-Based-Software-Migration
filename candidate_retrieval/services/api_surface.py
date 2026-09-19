@@ -111,19 +111,38 @@ class PyPIApiSurface:
     def _extract(self, ref: PackageRef) -> dict:
         requirement = f"{ref.name}=={ref.version}" if ref.version else ref.name
         with tempfile.TemporaryDirectory(prefix="api_surface_") as target:
-            try:
-                subprocess.run(
-                    ["uv", "pip", "install", "--no-deps", "--target", target, requirement],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=self._timeout,
-                )
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                logger.warning("Could not install %s for API extraction: %s", requirement, exc)
+            if not _install_for_inspection(requirement, target, self._timeout):
                 return {}
-
             return _as_payload(self.surface_from_path(target, ref))
+
+
+#: Wheels first: a released sdist may no longer build against current toolchains
+#: (PyYAML 5.4 fails on Cython 3), and a wheel is what users would install anyway.
+#: Source builds stay as a fallback for packages that publish no wheel.
+_INSTALL_STRATEGIES = (
+    ("wheel", ["--only-binary", ":all:"]),
+    ("source", []),
+)
+
+
+def _install_for_inspection(requirement: str, target: str, timeout: float) -> bool:
+    for name, extra_args in _INSTALL_STRATEGIES:
+        try:
+            subprocess.run(
+                ["uv", "pip", "install", "--no-deps", "--target", target, *extra_args, requirement],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return True
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            detail = getattr(exc, "stderr", "") or str(exc)
+            logger.info(
+                "%s install of %s failed (%s)", name, requirement, detail.strip()[-200:]
+            )
+    logger.warning("Could not install %s for API extraction", requirement)
+    return False
 
 
 def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:

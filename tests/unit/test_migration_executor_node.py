@@ -156,3 +156,29 @@ def test_executor_remaps_relative_benchmark_style_target_paths(tmp_path: Path):
     assert report.all_applied is True
     assert report.results[0].status == "applied"
     assert report.results[0].file_path == str(target_file.resolve())
+
+
+def test_executor_skips_java_test_tree_for_maven_specs(tmp_path: Path):
+    source_root = tmp_path / "source"
+    target_root = tmp_path / "target"
+    source_root.mkdir()
+    target_root.mkdir()
+    helper = target_root / "src" / "test" / "java" / "Helper.java"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("class Helper {}\n", encoding="utf-8")
+    diff = compute_diff("class Helper {}\n", "class Helper2 {}\n", str(helper))
+    plan = MigrationPlan(
+        patches=[FilePatch(file_path=str(helper), unified_diff=diff["unified_diff"],
+                           occurrences_addressed=[], rationale="r")],
+        iteration=1,
+    )
+    spec = MigrationSpec(
+        migration_type="version", ecosystem="maven", sbom_diff=SBOMDiff(),
+        source_repo_path=source_root, target_repo_path=target_root,
+        test_command="mvn verify", python_version="-",
+    )
+
+    report = execute_migration_node(PipelineState(migration_spec=spec, migration_plan=plan))["execution_report"]
+
+    assert report.results[0].status == "skipped"
+    assert helper.read_text(encoding="utf-8") == "class Helper {}\n"

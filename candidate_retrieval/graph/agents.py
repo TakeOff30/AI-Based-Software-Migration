@@ -1,13 +1,14 @@
 from deepagents import create_deep_agent
 from langchain_core.tools import StructuredTool
 
+from candidate_retrieval.graph.middleware import ToolAllowlistMiddleware
 from candidate_retrieval.models import QueryWebFindings, WebCandidateSet
 from candidate_retrieval.system_prompts import (
     library_search_system_prompt,
     orchestrator_system_prompt,
 )
 from tools import knowledge
-from utils.agent_utils import make_chat_ollama
+from utils.chat_models import make_chat_model
 
 #: `get_document` only resolves against a frozen corpus; in live mode it reports
 #: an error, which is the correct signal to the agent that snippets are all it has.
@@ -29,6 +30,14 @@ library_search_subagent = {
 }
 
 
+#: The orchestrator delegates and nothing else. Deep Agents otherwise injects a
+#: filesystem and todo toolkit, leaving `task` one of eight offered tools.
+ORCHESTRATOR_TOOLS = {"task"}
+
+#: The subagent searches and reads pages; it has no reason to touch a filesystem.
+LIBRARY_SEARCH_TOOLS = {"web_search", "get_document"}
+
+
 def build_orchestrator():
     """Discovery only: the orchestrator names and labels candidates, it never ranks.
 
@@ -36,9 +45,10 @@ def build_orchestrator():
     the agent is given no security input and cannot influence the final order.
     """
     return create_deep_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_model(temperature=0.1),
         system_prompt=orchestrator_system_prompt,
         subagents=[library_search_subagent],
         response_format=WebCandidateSet,
+        middleware=[ToolAllowlistMiddleware(ORCHESTRATOR_TOOLS)],
         name="candidate_retrieval_orchestrator",
     )

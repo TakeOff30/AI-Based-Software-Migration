@@ -1,4 +1,6 @@
+import sys
 import json
+import os
 from datetime import datetime
 from time import perf_counter
 from pathlib import Path
@@ -16,8 +18,10 @@ def configure_log_file(log_dir: str = "logs") -> Path:
     global _log_file
     directory = Path(log_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    # The pid keeps two pipelines started in the same second (parallel benchmark
+    # variants) from interleaving their output in one file.
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = directory / f"run_{timestamp}.log"
+    log_path = directory / f"run_{timestamp}_{os.getpid()}.log"
     _log_file = log_path.open("w", encoding="utf-8")
     return log_path
 
@@ -32,8 +36,12 @@ def close_log_file() -> None:
 
 
 def write(line: str) -> None:
-    """Print to stdout and, when a log file is active, write there too."""
-    print(line)
+    """Emit to stderr and, when a log file is active, write there too.
+
+    Diagnostics go to stderr because `candidate_retrieval.main` writes its result
+    as JSON on stdout; printing here would corrupt that machine-readable output.
+    """
+    print(line, file=sys.stderr)
     if _log_file:
         _log_file.write(line + "\n")
         _log_file.flush()

@@ -61,7 +61,7 @@ Set **`raw_output`** to the **last ~150 lines** of test output (truncate from `t
 | Tests passed (`passed` true and no infra failure) | `"success"` | Requires `all_passed: true` |
 | Infrastructure failure | `"abort"` | `abort_reason` required |
 | `iteration >= migration_spec.max_retries` | `"abort"` | e.g. `"retry budget exhausted after N iterations"` — the pipeline **also forces** `abort` when the validator would still `retry` after **`migration.max_retries`** validation passes (configured in ``pipeline.toml``). |
-| `migration_plan` is null or `migration_plan.patches` is empty | `"abort"` | Convergence stall |
+| `migration_plan` is null or `migration_plan.patches` is empty, **and** `previous_validation_report` is not null | `"abort"` | Convergence stall. On the very first validation an empty plan is a `"retry"` instead (the pipeline enforces this): the migrator has not yet seen parsed failures. |
 | Tests failed, budget left | `"retry"` | `retry_reason` required — dominant error pattern and affected files |
 
 **Schema rules:**

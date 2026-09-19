@@ -27,6 +27,7 @@ from candidate_retrieval.snapshot.corpus import (
     CorpusWriter,
 )
 from tools.knowledge import _fetch_url_content
+from utils.log_redaction import install_secret_redaction
 from tools.search_backend import LiveDDGSBackend
 
 logging.basicConfig(
@@ -34,6 +35,10 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Registries that only accept a key as a query parameter would otherwise
+# have it logged verbatim by the HTTP client.
+install_secret_redaction()
 
 #: Angles that surface a library's own pages and the comparisons naming its rivals.
 ANCHOR_TEMPLATES = (

@@ -1,0 +1,173 @@
+"""CLI: run one subject for N repetitions inside a frozen study.
+
+    python -m evaluation.case_study.run --study s1 --subject cs1 --reps 3
+
+The first run of a study writes `study.json`; every later run must match it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from candidate_retrieval.snapshot import SnapshotMode
+from utils.chat_models import active_provider
+from utils.code_retrieval import load_code_retrieval_limits
+
+from .runner import CaseStudyRunner, RunnerSettings
+from .study import Journal, StudyConfig, StudyConfigMismatch, file_sha256, freeze_or_verify, git_state, prompt_hashes
+from .subject import Subject, TierThresholds
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SUBJECTS_DIR = Path(__file__).resolve().parent / "subjects"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "evaluation" / "results" / "case_study"
+DEFAULT_WORKSPACE = REPO_ROOT / "workspace" / "case_study"
+DEFAULT_SNAPSHOT_DIR = REPO_ROOT / "snapshots" / "case_study"
+PROMPT_DIR = REPO_ROOT / "system_prompts"
+
+
+def _node_temperatures() -> dict[str, float]:
+    # Imported lazily: graph modules build LLM clients at import time.
+    from graph.code_migrator_node import MIGRATOR_TEMPERATURE
+    from graph.migration_validator_node import VALIDATOR_TEMPERATURE
+
+    return {"migrate_code": MIGRATOR_TEMPERATURE, "validate_migration": VALIDATOR_TEMPERATURE}
+
+
+def build_study_config(
+    *,
+    study_id: str,
+    subject_paths: list[Path],
+    snapshot_id: str,
+    thresholds: TierThresholds,
+    max_retries: int,
+    model_cutoff: str | None,
+    price_list: str | None,
+) -> StudyConfig:
+    sha, dirty = git_state(REPO_ROOT)
+    return StudyConfig(
+        study_id=study_id,
+        pipeline_git_sha=sha,
+        pipeline_dirty=dirty,
+        model=os.getenv("MODEL", "unknown"),
+        provider=active_provider().value,
+        temperatures=_node_temperatures(),
+        max_retries=max_retries,
+        code_retrieval_limits=asdict(load_code_retrieval_limits()),
+        snapshot_id=snapshot_id,
+        model_knowledge_cutoff=model_cutoff,
+        prompt_hashes=prompt_hashes(PROMPT_DIR),
+        subject_hashes={p.stem: file_sha256(p) for p in subject_paths},
+        tier_thresholds=thresholds,
+        price_list=price_list,
+    )
+
+
+def _subject_path(name: str, subjects_dir: Path) -> Path:
+    path = Path(name)
+    if path.suffix == ".toml" and path.exists():
+        return path.resolve()
+    candidate = subjects_dir / f"{name}.toml"
+    if not candidate.exists():
+        raise SystemExit(f"No subject file {candidate}")
+    return candidate.resolve()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--study", required=True, help="Study id; results go to <results-root>/<study>/")
+    parser.add_argument("--subject", required=True, help="Subject id under --subjects-dir, or a path to a .toml")
+    parser.add_argument("--reps", type=int, default=3, help="Repetitions to run (default 3)")
+    parser.add_argument("--start-rep", type=int, default=1, help="First repetition number (resume)")
+    parser.add_argument("--measure-only", action="store_true", help="Measure |R| and files, assign the tier, stop")
+    parser.add_argument("--rerun", metavar="REASON", help="Delete an existing rep folder first; REASON goes to the journal")
+    parser.add_argument("--subjects-dir", type=Path, default=DEFAULT_SUBJECTS_DIR)
+    parser.add_argument("--results-root", type=Path, default=DEFAULT_RESULTS_ROOT)
+    parser.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
+    parser.add_argument("--snapshot-dir", type=Path, default=DEFAULT_SNAPSHOT_DIR)
+    parser.add_argument("--snapshot-id", default=None, help="Defaults to the study id")
+    parser.add_argument("--snapshot-mode", choices=[m.value for m in SnapshotMode], default="record")
+    parser.add_argument("--max-retries", type=int, default=5)
+    parser.add_argument("--model-cutoff", default=os.getenv("MODEL_KNOWLEDGE_CUTOFF"), help="Model knowledge-cutoff date, recorded")
+    parser.add_argument("--price-list", default=None, help="Label of the price list used (prices.toml is read by the analysis)")
+    parser.add_argument("--files-easy-max", type=int, default=TierThresholds().files_easy_max)
+    parser.add_argument("--files-medium-max", type=int, default=TierThresholds().files_medium_max)
+    parser.add_argument("--r-easy-max", type=int, default=TierThresholds().r_easy_max)
+    parser.add_argument("--r-medium-max", type=int, default=TierThresholds().r_medium_max)
+    parser.add_argument("--allow-dirty", action="store_true", help="Run with uncommitted pipeline changes (recorded)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    subject_path = _subject_path(args.subject, args.subjects_dir)
+    subject = Subject.load(subject_path)
+    study_dir = args.results_root / args.study
+    thresholds = TierThresholds(
+        files_easy_max=args.files_easy_max,
+        files_medium_max=args.files_medium_max,
+        r_easy_max=args.r_easy_max,
+        r_medium_max=args.r_medium_max,
+    )
+    snapshot_id = args.snapshot_id or args.study
+    journal = Journal(study_dir)
+
+    current = build_study_config(
+        study_id=args.study,
+        subject_paths=[subject_path],
+        snapshot_id=snapshot_id,
+        thresholds=thresholds,
+        max_retries=args.max_retries,
+        model_cutoff=args.model_cutoff,
+        price_list=args.price_list,
+    )
+    if current.pipeline_dirty and not args.allow_dirty and not args.measure_only:
+        print("The pipeline working tree has uncommitted changes. Commit them, or pass --allow-dirty.", file=sys.stderr)
+        return 2
+    try:
+        frozen = freeze_or_verify(study_dir, current)
+    except StudyConfigMismatch as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+    settings = RunnerSettings(
+        study_dir=study_dir,
+        workspace_dir=args.workspace,
+        snapshot_dir=args.snapshot_dir,
+        snapshot_id=snapshot_id,
+        snapshot_mode=SnapshotMode(args.snapshot_mode),
+        thresholds=frozen.tier_thresholds,
+        max_retries=frozen.max_retries,
+        model=frozen.model,
+    )
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+    print(f"{subject.id}: files_total={measurement.files_total} |R|={measurement.r_size} "
+          f"files_in_R={measurement.files_in_r} api_breadth={measurement.api_breadth} -> tier={tier}")
+    if args.measure_only:
+        return 0
+
+    for rep in range(args.start_rep, args.start_rep + args.reps):
+        run_dir = runner.run_dir(subject, rep)
+        if run_dir.exists():
+            if not args.rerun:
+                print(f"[SKIP] {run_dir} exists (use --rerun REASON to redo it)")
+                continue
+            journal.log("rerun", subject=subject.id, rep=rep, reason=args.rerun)
+            import shutil
+
+            shutil.rmtree(run_dir)
+        record = runner.run_once(subject, rep, measurement=measurement, required_rows=rows, tier=tier)
+        print(f"[DONE] {subject.id} rep{rep}: {record['termination_reason']} in {record['wall_time_s']}s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -6,7 +6,7 @@ from models.pipeline_state import PipelineState
 from system_prompts import migration_validator_system_prompt
 from tools import execution
 from utils import log_structured_output
-from utils.agent_utils import make_chat_ollama
+from utils.chat_models import make_chat_model
 
 from .structured_output import coerce_structured_output
 
@@ -39,6 +39,41 @@ def _enforce_max_validation_iterations(
     )
 
 
+def _retry_first_empty_plan(report: ValidationReport, state: PipelineState) -> ValidationReport:
+    """An empty plan on the *first* validation is not a stall yet: retry once with the failures.
+
+    The migrator has only seen the manifest and the baseline output at that point.
+    Handing it the parsed failures (files, tracebacks, suggested fixes) is the cheapest
+    next step; a second empty plan is a genuine stall and aborts as before.
+    """
+    if getattr(report, "next_action", None) != "abort" or state.validation_report is not None:
+        return report
+    if state.migration_plan is not None and state.migration_plan.patches:
+        return report
+    if any(f.error_type == "InfrastructureError" for f in report.failures):
+        return report
+
+    files = []
+    for failure in report.failures:
+        for path in [failure.file_path, *failure.files_to_inspect]:
+            if path and path not in files:
+                files.append(path)
+    directives = (
+        "The first migration pass produced no patches while the suite fails. "
+        "Patch the files named by the tracebacks"
+        + (f": {', '.join(files)}" if files else "")
+        + ". Apply each failure's suggested_fix and call compute_diff per file."
+    )
+    return report.model_copy(
+        update={
+            "next_action": "retry",
+            "abort_reason": None,
+            "retry_reason": "First pass produced no patches; retrying with parsed failures.",
+            "migrator_directives": directives,
+        }
+    )
+
+
 def _dump(state_value: Any) -> Any:
     if state_value is None:
         return None
@@ -47,7 +82,10 @@ def _dump(state_value: Any) -> Any:
     return state_value
 
 
-_VALIDATOR_MODEL = make_chat_ollama(temperature=0.0)
+#: Held fixed for a study; recorded in `study.json` by the case-study runner.
+VALIDATOR_TEMPERATURE = 0.0
+
+_VALIDATOR_MODEL = make_chat_model(temperature=VALIDATOR_TEMPERATURE)
 
 
 def _report_raw_tail(raw_output: str, max_lines: int = _REPORT_RAW_MAX_LINES) -> str:
@@ -116,7 +154,7 @@ def validate_migration_node(state: PipelineState) -> dict[str, Any]:
     test_result = execution.run_tests(
         spec.test_command,
         str(spec.target_repo_path),
-        timeout_seconds=120,
+        timeout_seconds=spec.test_timeout_s,
         truncate_tail_lines=_VALIDATOR_TEST_OUTPUT_TAIL_LINES,
     )
 
@@ -147,6 +185,7 @@ def validate_migration_node(state: PipelineState) -> dict[str, Any]:
         findings=findings,
         formatter_name="migration_validator",
     )
+    structured = _retry_first_empty_plan(structured, state)
     structured = _enforce_max_validation_iterations(
         structured,
         max_iterations=spec.max_retries,

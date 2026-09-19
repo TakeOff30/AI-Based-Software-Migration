@@ -15,10 +15,9 @@ import logging
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 from candidate_retrieval.snapshot.bm25 import BM25Index
-from tools.search_backend import SearchResult
+from tools.search_backend import SearchResult, canonical_url, doc_id_for
 
 logger = logging.getLogger(__name__)
 
@@ -30,18 +29,6 @@ DEFAULT_RESULTS_PER_QUERY = 5
 #: Why a page is in the corpus. `anchored` pages guarantee every gold target is
 #: reachable, so a miss is the agent's failure and not the corpus's.
 ORIGINS = ("anchored", "rollout", "negative")
-
-
-def canonical_url(url: str) -> str:
-    parts = urlsplit(url.strip())
-    path = parts.path.rstrip("/") or "/"
-    return urlunsplit(
-        (parts.scheme.lower(), parts.netloc.lower(), path, parts.query, "")
-    )
-
-
-def doc_id_for(url: str) -> str:
-    return hashlib.sha256(canonical_url(url).encode("utf-8")).hexdigest()[:32]
 
 
 @dataclass(frozen=True)

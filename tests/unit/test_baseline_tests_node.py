@@ -39,3 +39,18 @@ def test_baseline_node_calls_run_tests(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert out == {"baseline_test_report": sentinel.baseline_payload}
     assert calls == [("pytest -q", str(spec.target_repo_path))]
+
+
+def test_baseline_node_uses_the_spec_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict = {}
+
+    def fake_run_tests(cmd: str, cwd: str, **kwargs: object) -> object:
+        seen.update(kwargs)
+        return {"status": "success", "passed": True, "raw_output": ""}
+
+    monkeypatch.setattr("graph.baseline_tests_node.execution.run_tests", fake_run_tests)
+    spec = minimal_spec().model_copy(update={"test_timeout_s": 900})
+
+    baseline_tests_node(PipelineState(migration_spec=spec))
+
+    assert seen["timeout_seconds"] == 900

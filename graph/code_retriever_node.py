@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
-from candidate_retrieval.ecosystems import PyPIEcosystem
+from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
 from models import OccurrenceManifest
 from models.input_layer import MigrationSpec
 from models.pipeline_state import PipelineState
@@ -29,10 +29,57 @@ logger = logging.getLogger(__name__)
 _NODE_NAME = "code_retriever_codeql"
 
 
+#: `evaluation.sbom_adapter` anchors interpreter-only migrations on this pseudo-package.
+INTERPRETER_PACKAGE = "python"
+
+
 def _packages_to_scan(spec: MigrationSpec) -> list[str]:
     if spec.migration_type == "substitution" and spec.source_library:
         return [spec.source_library]
-    return sorted(spec.sbom_diff.all_changed_packages)
+    return sorted(p for p in spec.sbom_diff.all_changed_packages if p != INTERPRETER_PACKAGE)
+
+
+def _ecosystem_for(spec: MigrationSpec) -> Ecosystem:
+    return MavenEcosystem() if spec.ecosystem == "maven" else PyPIEcosystem()
+
+
+def _scan_targets(spec: MigrationSpec) -> list[tuple[str, str]]:
+    """(code prefix, package it stands for), one per CodeQL query.
+
+    Explicit `scan_prefixes` are used verbatim: Maven package prefixes cannot be
+    derived from coordinates, and a case study names them in its subject file.
+    Otherwise each changed PyPI distribution maps to its import root; two
+    distributions sharing a root are queried once.
+    """
+    if spec.scan_prefixes:
+        return [(prefix, prefix) for prefix in spec.scan_prefixes]
+
+    targets: list[tuple[str, str]] = []
+    queried: dict[str, str] = {}
+    for package in _packages_to_scan(spec):
+        import_name = import_name_for(package)
+        if import_name in queried:
+            logger.info(
+                "Skipping %s: import root %r already queried for %s",
+                package,
+                import_name,
+                queried[import_name],
+            )
+            continue
+        queried[import_name] = package
+        targets.append((import_name, package))
+    return targets
+
+
+def _interpreter_note(spec: MigrationSpec) -> str:
+    """Explain an interpreter bump: CodeQL has no library root to query for it."""
+    change = spec.sbom_diff.upgraded.get(INTERPRETER_PACKAGE)
+    if change is None:
+        return ""
+    return (
+        f" Interpreter upgrade {change.from_version} -> {change.to_version}: stdlib breakage "
+        "is not a library scan; work from the baseline tracebacks."
+    )
 
 
 def _codeql_output_dir() -> tuple[Path, bool]:
@@ -65,14 +112,15 @@ def _build_database(analyzer: CodeQLAnalyzer, target_root: Path) -> str:
 def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
     target_root = Path(spec.target_repo_path).resolve()
     limits = load_code_retrieval_limits()
-    packages = _packages_to_scan(spec)
+    targets = _scan_targets(spec)
 
-    if not packages:
+    if not targets:
         return _empty_manifest(
-            f"CodeQL scan of {target_root} skipped: the SBOM diff lists no changed packages."
+            f"CodeQL scan of {target_root} skipped: the SBOM diff lists no library to scan."
+            + _interpreter_note(spec)
         )
 
-    analyzer = CodeQLAnalyzer(PyPIEcosystem(), output_dir=output_dir)
+    analyzer = CodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir)
     db_path = _build_database(analyzer, target_root)
 
     occurrences = []
@@ -80,24 +128,12 @@ def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
     failed_packages: list[str] = []
     file_cache: dict[Path, list[str] | None] = {}
     raw_rows = 0
-    queried: dict[str, str] = {}
 
-    for package in packages:
-        import_name = import_name_for(package)
-        if import_name in queried:
-            logger.info(
-                "Skipping %s: import root %r already queried for %s",
-                package,
-                import_name,
-                queried[import_name],
-            )
-            continue
-        queried[import_name] = package
-
+    for prefix, package in targets:
         try:
-            rows = analyzer.query([import_name], db_path, label=import_name)
+            rows = analyzer.query([prefix], db_path, label=prefix)
         except subprocess.CalledProcessError as exc:
-            logger.warning("CodeQL query failed for %s (%s): %s", package, import_name, exc.stderr)
+            logger.warning("CodeQL query failed for %s (%s): %s", package, prefix, exc.stderr)
             failed_packages.append(package)
             continue
 
@@ -111,6 +147,7 @@ def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
                     target_root=target_root,
                     limits=limits,
                     file_cache=file_cache,
+                    ecosystem=spec.ecosystem,
                 )
                 for row in rows
             )
@@ -134,7 +171,9 @@ def _retrieve(spec: MigrationSpec, output_dir: Path) -> OccurrenceManifest:
         len(kept),
         dropped,
     )
-    return OccurrenceManifest(occurrences=kept, search_summary=summary, empty=not kept)
+    return OccurrenceManifest(
+        occurrences=kept, search_summary=summary + _interpreter_note(spec), empty=not kept
+    )
 
 
 def code_retriever_node(state: PipelineState) -> dict[str, Any]:
@@ -150,7 +189,8 @@ def code_retriever_node(state: PipelineState) -> dict[str, Any]:
         _NODE_NAME,
         {
             "target_repo_path": str(spec.target_repo_path),
-            "packages": _packages_to_scan(spec),
+            "ecosystem": spec.ecosystem,
+            "scan_targets": _scan_targets(spec),
         },
     )
     output_dir, owned = _codeql_output_dir()

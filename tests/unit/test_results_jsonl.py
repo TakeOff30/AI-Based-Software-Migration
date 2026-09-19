@@ -35,3 +35,15 @@ def test_load_valid_result_dicts_skips_malformed_lines(tmp_path: Path) -> None:
     )
     rows = load_valid_result_dicts(path)
     assert [r["repo_name"] for r in rows] == ["a", "b"]
+
+
+class TestEventLoggerStream:
+    def test_diagnostics_go_to_stderr_not_stdout(self, capsys):
+        """`candidate_retrieval.main` writes JSON on stdout; logs must not corrupt it."""
+        from utils import event_logger
+
+        event_logger.write("[node] INVOKE START")
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "[node] INVOKE START" in captured.err

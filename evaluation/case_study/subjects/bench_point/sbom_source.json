@@ -1,0 +1,12 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "components": [
+    {
+      "type": "library",
+      "name": "PyJWT",
+      "version": "unknown",
+      "purl": "pkg:pypi/PyJWT@unknown"
+    }
+  ]
+}

@@ -217,16 +217,20 @@ class TestBuildSbomDiffFromTask:
         assert diff.added == {}
         assert diff.removed == {}
 
-    def test_related_modules_limits_sbom_diff_to_single_dependency(self):
+    def test_every_related_module_with_a_pin_enters_the_sbom_diff(self):
+        # byt3-m3/connector lists three modules and the gold patch changes all
+        # three; keeping only the first hid two of the breaking changes.
         task = {
             "patch": REQUIREMENTS_PATCH,
-            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
-            "related_modules": "numpy, pandas",
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\nrequests==2.31.0\n",
+            "related_modules": "numpy, pandas, not-pinned",
         }
         diff = build_sbom_diff_from_task(task)
 
-        assert set(diff.upgraded) == {"numpy"}
+        assert set(diff.upgraded) == {"numpy", "pandas"}
         assert diff.upgraded["numpy"].to_version == "2.0.0"
+        assert diff.upgraded["pandas"].from_version == "1.5.3"
+        assert "requests" not in diff.upgraded
         assert diff.added == {}
         assert diff.removed == {}
 
@@ -256,3 +260,41 @@ class TestBuildSbomDiffFromTask:
 
         assert "numpy" in diff.upgraded
         assert "pandas" in diff.upgraded
+
+    def test_related_module_given_as_import_root_resolves_to_its_distribution(self):
+        # TimeMachine lists `discord`, the import root; the pin is `discord.py`.
+        task = {
+            "patch": "",
+            "dependency_versions": "discord.py==1.7.3\naiohttp==3.7.4\n",
+            "related_modules": "discord",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert set(diff.upgraded) == {"discord.py"}
+        assert diff.upgraded["discord.py"].to_version == "1.7.3"
+
+    def test_stdlib_related_module_uses_python_runtime_fallback(self):
+        task = {
+            "patch": "",
+            "dependency_versions": "aiohttp==3.7.4\n",
+            "related_modules": "asyncio",
+            "reproduction_target_version": "3.6.4",
+            "migration_target_version": "3.12.11",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert set(diff.upgraded) == {"python"}
+        assert diff.upgraded["python"].to_version == "3.12.11"
+
+    def test_builtin_alongside_a_library_keeps_both_signals(self):
+        task = {
+            "patch": "",
+            "dependency_versions": "munch==4.0.0\n",
+            "related_modules": "munch, builtin",
+            "reproduction_target_version": "3.6.4",
+            "migration_target_version": "3.12.11",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert set(diff.upgraded) == {"munch", "python"}
+        assert diff.upgraded["python"].to_version == "3.12.11"

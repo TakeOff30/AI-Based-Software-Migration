@@ -91,6 +91,9 @@ class GateResult(BaseModel):
     """Why a candidate was kept or dropped before any ranking happened."""
 
     api_coverage: float = 0.0
+    #: False when the candidate's API surface could not be extracted at all, which
+    #: is a tooling limit rather than evidence against the candidate.
+    api_coverage_measured: bool = True
     prior_support: int = 0
     evidence_count: int = 0
     relation_label: RelationLabel = RelationLabel.COMPETITOR

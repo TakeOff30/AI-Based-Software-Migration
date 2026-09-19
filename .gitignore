@@ -30,7 +30,14 @@ PLAN.md
 evaluation/results/*
 
 # cloned benchmark repos
-workspace/repos/
+workspace/repos*/
+workspace/case_study/
+
+# single-agent baseline: cloned repos and experiment dirs, and the API keys
+# filled into the env templates (only the .example files are tracked)
+baseline/runs/
+baseline/env/*.env
+
 
 # Migration-prior datasets and the fused index built from them.
 # MigrationHelper's ground truth is GPL-3.0, so the fused prior is GPL-derived:
@@ -38,3 +45,6 @@ workspace/repos/
 /data/priors/
 # Recorded external lookups, frozen corpora and run manifests.
 /snapshots/
+
+# CodeQL databases and query artifacts from a local run.
+codeql_analysis/

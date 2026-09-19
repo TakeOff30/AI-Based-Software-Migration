@@ -223,3 +223,111 @@ def test_search_summary_is_deterministic_and_names_failures():
     assert "pandas=4, requests=0" in summary
     assert "6 raw -> 4 occurrences across 2 files" in summary
     assert "Query failures: lxml." in summary
+
+
+def test_import_name_overrides_cover_distributions_named_after_dotted_or_prefixed_modules():
+    # Distribution names that normalise to a module that does not exist:
+    # `discord.py` -> `discord_py`, `PyJWT` -> `pyjwt`. Each one silently yields
+    # zero CodeQL rows unless mapped to the real import root.
+    assert import_name_for("discord.py") == "discord"
+    assert import_name_for("github3.py") == "github3"
+    assert import_name_for("PyJWT") == "jwt"
+    assert import_name_for("pyspellchecker") == "spellchecker"
+    assert import_name_for("python-swiftclient") == "swiftclient"
+    assert import_name_for("ax-platform") == "ax"
+
+
+def test_rows_sharing_a_location_collapse_to_the_most_specific_member():
+    # Any-depth matching yields one row per API-graph node on the same statement:
+    # `sync` and `ModbusTcpClient` for one import line. Keep the member that
+    # appears furthest right in the source, which is the deepest one.
+    line = "from pymodbus.client.sync import ModbusTcpClient"
+    rows = [
+        CodeOccurrence(file_path="/t/fatek.py", line_start=4, line_end=4, snippet=line,
+                       package_name="pymodbus", api_call="sync"),
+        CodeOccurrence(file_path="/t/fatek.py", line_start=4, line_end=4, snippet=line,
+                       package_name="pymodbus", api_call="ModbusTcpClient"),
+        CodeOccurrence(file_path="/t/fatek.py", line_start=9, line_end=9,
+                       snippet="self.client = ModbusTcpClient(address, port)",
+                       package_name="pymodbus", api_call="ModbusTcpClient"),
+    ]
+
+    kept, dropped = dedupe_and_cap(rows, CodeRetrievalLimits())
+
+    assert [(o.line_start, o.api_call) for o in kept] == [(4, "ModbusTcpClient"), (9, "ModbusTcpClient")]
+    # Like exact duplicates, collapsed rows are not "dropped": the summary counts
+    # them from the raw row total.
+    assert dropped == 0
+
+
+def test_per_file_cap_spreads_across_members_instead_of_truncating_by_line():
+    # A file with many uses of one member (`ndarray` annotations on top) and a
+    # single deep call site of another (`NaN` on line 765): the break sits in the
+    # deep one. Truncating by line number kept only the annotations.
+    rows = [occurrence("/t/minimize.py", line, "ndarray") for line in range(10, 40)]
+    rows.append(occurrence("/t/minimize.py", 765, "NaN"))
+
+    kept, dropped = dedupe_and_cap(rows, CodeRetrievalLimits(max_occurrences_per_file=12))
+
+    assert len(kept) == 12
+    assert ("NaN", 765) in {(o.api_call, o.line_start) for o in kept}
+    assert kept == sorted(kept, key=lambda o: (o.file_path, o.line_start, o.api_call))
+    assert dropped == len(rows) - 12
+
+
+def test_total_cap_keeps_every_file_instead_of_dropping_the_last_ones_by_path():
+    # Nine files that each fill the per-file cap: the alphabetically last file
+    # used to vanish entirely once the total cap was reached.
+    rows = [
+        occurrence(f"/t/{name}.py", line)
+        for name in ("__init__", "adaptive_filt", "eq", "farina", "prony")
+        for line in range(1, 13)
+    ]
+
+    kept, dropped = dedupe_and_cap(
+        rows, CodeRetrievalLimits(max_occurrences_per_file=12, max_occurrences=20)
+    )
+
+    assert len(kept) == 20
+    assert {o.file_path for o in kept} == {o.file_path for o in rows}
+    assert dropped == len(rows) - 20
+
+
+def test_codeql_api_paths_fold_to_dotted_names_without_flow_steps():
+    from utils.code_retrieval import dotted_api_path
+
+    assert dotted_api_path('moduleImport("numpy").getMember("NaN")') == "numpy.NaN"
+    assert (
+        dotted_api_path('moduleImport("django").getMember("conf").getMember("urls").getMember("url")')
+        == "django.conf.urls.url"
+    )
+    # Subclass / return / instance steps carry no name and are dropped.
+    assert (
+        dotted_api_path(
+            'moduleImport("marshmallow").getMember("Schema").getASubclass().getReturn().getMember("load")'
+        )
+        == "marshmallow.Schema.load"
+    )
+    assert dotted_api_path("") is None
+    assert dotted_api_path(None) is None
+
+
+def test_occurrence_from_row_carries_the_api_path(tmp_path):
+    path = write_source(tmp_path)
+    r = row(path, 5, 8)
+    r["apiPath"] = 'moduleImport("bs4").getMember("BeautifulSoup")'
+
+    occurrence = occurrence_from_row(
+        r, package_name="beautifulsoup4", target_root=tmp_path,
+        limits=CodeRetrievalLimits(), file_cache={},
+    )
+
+    assert occurrence.api_path == "bs4.BeautifulSoup"
+    assert occurrence.api_status == "unknown"
+
+
+def test_default_caps_are_safety_bounds_now_that_the_prompt_aggregates_rows():
+    limits = CodeRetrievalLimits()
+
+    assert limits.max_occurrences_per_file >= 100
+    assert limits.max_occurrences >= 1000

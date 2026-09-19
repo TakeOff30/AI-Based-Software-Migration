@@ -4,10 +4,11 @@ from typing import Any
 from models import ExecutionReport, PatchResult
 from models.pipeline_state import PipelineState
 from tools import diff_tools, write_tools
+from utils.source_paths import is_test_path
 
 
-def _is_test_file(path: Path) -> bool:
-    return path.name.startswith("test_") or path.name.endswith("_test.py")
+def _is_test_file(path: Path, target_root: Path, ecosystem: str) -> bool:
+    return is_test_path(path.relative_to(target_root), ecosystem)
 
 
 def _resolve_patch_path(file_path: str, target_root: Path, source_root: Path) -> Path:
@@ -97,7 +98,7 @@ def execute_migration_node(state: PipelineState) -> dict[str, Any]:
             )
             continue
 
-        if _is_test_file(resolved_path):
+        if _is_test_file(resolved_path, target_root, spec.ecosystem):
             results.append(
                 PatchResult(
                     file_path=effective_file_path,
@@ -111,7 +112,8 @@ def execute_migration_node(state: PipelineState) -> dict[str, Any]:
 
         if patch.unified_diff:
             tool_result = diff_tools.apply_diff(
-                effective_file_path, patch.unified_diff, source_repo_path
+                effective_file_path, patch.unified_diff, source_repo_path,
+                ecosystem=spec.ecosystem,
             )
             if tool_result.get("status") == "success":
                 bytes_written = resolved_path.stat().st_size if resolved_path.exists() else None

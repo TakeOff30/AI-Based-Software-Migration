@@ -1,17 +1,29 @@
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
-from utils.agent_utils import make_chat_ollama, migration_plan_iteration, serialize_tool_message
+from utils.agent_utils import (
+    invoke_with_provider_retry,
+    migration_plan_iteration,
+    serialize_tool_message,
+)
+from utils.chat_models import make_chat_model
+from utils.live_callback import LiveAgentCallback
+from utils.research_budget import ResearchBudget, research_budget_from_env
 
-from models import MigrationPlan
 from models.pipeline_state import PipelineState
-from system_prompts import code_migrator_system_prompt, migration_plan_formatter_system_prompt
+from system_prompts import (
+    BASELINE_IN_PROMPT_ENV,  # noqa: F401  (re-exported for callers and tests)
+    baseline_in_prompt_enabled,
+    code_migrator_system_prompt,
+    resolve_prompt_set,
+)
 from tools import diff_tools, filesystem, knowledge, reporting
 from utils import (
     log_agent_actions,
@@ -21,10 +33,15 @@ from utils import (
     log_structured_output,
 )
 
-from .structured_output import coerce_structured_output
+from .manifest_prompt import ManifestPromptRenderer
+from .migration_plan_builder import MigrationPlanBuilder
 
 
 logger = logging.getLogger(__name__)
+
+
+#: Held fixed for a study; recorded in `study.json` by the case-study runner.
+MIGRATOR_TEMPERATURE = 0.1
 
 
 def _migrator_recursion_limit() -> int:
@@ -41,7 +58,7 @@ def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
             if not isinstance(content, dict):
                 continue
 
-            # Keep only diff evidence for formatter input.
+            # Only compute_diff outputs feed the MigrationPlan builder.
             if name == "compute_diff":
                 unified_diff = content.get("unified_diff")
                 essential_tool_outputs.append(
@@ -59,8 +76,6 @@ def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
                         },
                     }
                 )
-    # Bound payload size so formatter gets concise context.
-    essential_tool_outputs = essential_tool_outputs[-24:]
     final_summary = (
         f"Collected {len(essential_tool_outputs)} compute_diff tool outputs from CodeMigrator."
     )
@@ -70,46 +85,79 @@ def _collect_findings(messages: list[BaseMessage]) -> dict[str, Any]:
     }
 
 
-def _to_prompt_json(value: Any) -> str:
-    if value is None:
-        return "null"
-    if hasattr(value, "model_dump"):
-        value = value.model_dump(mode="json")
-    return json.dumps(value, indent=2, default=str)
+# The baseline output is pytest's full run; collection errors sit at the top and
+# the summary at the bottom, so keep both ends when it is too long for a prompt.
+_BASELINE_HEAD_CHARS = 3000
+_BASELINE_TAIL_CHARS = 5000
 
 
-def _build_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(knowledge.fetch_changelog),
-        StructuredTool.from_function(knowledge.web_search),
-        StructuredTool.from_function(diff_tools.compute_diff),
-        StructuredTool.from_function(reporting.append_report_section),
-    ]
+def _baseline_excerpt(
+    raw_output: str,
+    *,
+    head_chars: int = _BASELINE_HEAD_CHARS,
+    tail_chars: int = _BASELINE_TAIL_CHARS,
+) -> str:
+    if len(raw_output) <= head_chars + tail_chars:
+        return raw_output
+    omitted = len(raw_output) - head_chars - tail_chars
+    return (
+        raw_output[:head_chars]
+        + f"\n... [{omitted} chars truncated] ...\n"
+        + raw_output[-tail_chars:]
+    )
 
 
-_CODE_MIGRATOR_AGENT = create_agent(
-    model=make_chat_ollama(temperature=0.1),
-    tools=_build_tools(),
-    system_prompt=code_migrator_system_prompt,
-    name="code_migrator_agent",
-)
-
-_FORMATTER_MODEL = make_chat_ollama(temperature=0.1)
+def _baseline_text(state: PipelineState) -> str:
+    """The harness's test output before any migration, unless the ablation switch hides it."""
+    if not baseline_in_prompt_enabled():
+        return ""
+    return ((state.baseline_test_report or {}).get("raw_output") or "").strip()
 
 
-def migrate_code_node(state: PipelineState) -> dict[str, Any]:
-    """Worker node: runs the migration ReAct loop and stores findings in state."""
+def _baseline_section(state: PipelineState) -> str:
+    """First run only: the failures the migration has to fix, straight from the harness."""
+    if state.validation_report is not None:
+        return ""
+    raw = _baseline_text(state)
+    if not raw:
+        return ""
+    verdict = "passed" if (state.baseline_test_report or {}).get("passed") else "FAILED"
+    return (
+        f"Baseline test run before any migration ({verdict}). These failures are what "
+        "the migration must fix; the traceback paths name the files to patch:\n"
+        f"{_baseline_excerpt(raw)}\n\n"
+    )
+
+
+def _manifest_section(state: PipelineState) -> str:
+    """The legacy prompt set keeps the JSON dump it was written against."""
+    if resolve_prompt_set() == "legacy":
+        return f"OccurrenceManifest:\n{_to_prompt_json(state.occurrence_manifest)}"
+    renderer = ManifestPromptRenderer(Path(state.migration_spec.target_repo_path))
+    return renderer.render(state.occurrence_manifest, error_text=_baseline_text(state) or None)
+
+
+def _manifest_instruction() -> str:
+    if resolve_prompt_set() == "legacy":
+        return ""
+    return (
+        "Rows with status `removed` use a member that no longer exists in the upgraded "
+        "version: patch every one of them. Rows marked * use a member the failing test "
+        "output names: start with those files. `kept` rows still resolve but may have "
+        "changed signature or behaviour; check them against the API change. "
+    )
+
+
+def _build_user_message(state: PipelineState) -> str:
     spec_json = _to_prompt_json(state.migration_spec)
-    manifest_json = _to_prompt_json(state.occurrence_manifest)
     migration_plan_json = _to_prompt_json(state.migration_plan)
     validation_json = _to_prompt_json(state.validation_report)
 
-    user_message = (
+    return (
         "Migration Specification:\n"
         f"{spec_json}\n\n"
-        "OccurrenceManifest:\n"
-        f"{manifest_json}\n\n"
+        f"{_manifest_section(state)}\n\n"
+        f"{_baseline_section(state)}"
         "Previous MigrationPlan (null on first run):\n"
         f"{migration_plan_json}\n\n"
         "Previous ValidationReport (null on first run):\n"
@@ -118,7 +166,8 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
         "relies primarily on compute_diff tool outputs—you must invoke "
         "compute_diff once per distinct patch/file change required by the "
         "OccurrenceManifest (cover every occurrence that needs a code edit; do "
-        "not skip patches). Prefer complete coverage over summarizing missing "
+        f"not skip patches). {_manifest_instruction()}"
+        "Prefer complete coverage over summarizing missing "
         "diffs, and avoid unnecessary narration. "
         "Use fetch_changelog/web_search only when needed (for uncertainty or "
         "missing migration details). Prefer local code context and model "
@@ -129,14 +178,58 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
         "MigrationPlan."
     )
 
+
+def _to_prompt_json(value: Any) -> str:
+    if value is None:
+        return "null"
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    return json.dumps(value, indent=2, default=str)
+
+
+def _build_tools(budget: ResearchBudget) -> list[StructuredTool]:
+    return [
+        StructuredTool.from_function(filesystem.read_file),
+        StructuredTool.from_function(budget.wrap(knowledge.fetch_changelog)),
+        StructuredTool.from_function(budget.wrap(knowledge.web_search)),
+        StructuredTool.from_function(diff_tools.compute_diff),
+        StructuredTool.from_function(reporting.append_report_section),
+    ]
+
+
+# One agent for the process, built at import before AgentOps instruments LangGraph
+# (building agents after that point fails); the budget is reset per pass instead.
+_RESEARCH_BUDGET = ResearchBudget(max_calls=research_budget_from_env())
+
+_CODE_MIGRATOR_AGENT = create_agent(
+    model=make_chat_model(temperature=MIGRATOR_TEMPERATURE),
+    tools=_build_tools(_RESEARCH_BUDGET),
+    system_prompt=code_migrator_system_prompt,
+    name="code_migrator_agent",
+)
+
+
+_PLAN_BUILDER = MigrationPlanBuilder()
+
+
+def migrate_code_node(state: PipelineState) -> dict[str, Any]:
+    """Worker node: runs the migration ReAct loop and stores findings in state."""
+    user_message = _build_user_message(state)
+
+    _RESEARCH_BUDGET.reset(max_calls=research_budget_from_env())
     started_at = log_agent_invoke_start(
         "code_migrator_agent",
-        {"user_message_chars": len(user_message)},
+        {"user_message_chars": len(user_message), "research_budget": _RESEARCH_BUDGET.max_calls},
     )
     try:
-        result = _CODE_MIGRATOR_AGENT.invoke(
-            {"messages": [{"role": "user", "content": user_message}]},
-            {"recursion_limit": _migrator_recursion_limit()},
+        result = invoke_with_provider_retry(
+            lambda: _CODE_MIGRATOR_AGENT.invoke(
+                {"messages": [{"role": "user", "content": user_message}]},
+                {
+                    "recursion_limit": _migrator_recursion_limit(),
+                    "callbacks": [LiveAgentCallback("code_migrator_agent")],
+                },
+            )
         )
         log_agent_invoke_end("code_migrator_agent", started_at, result)
     except Exception as exc:
@@ -163,17 +256,13 @@ def migrate_code_node(state: PipelineState) -> dict[str, Any]:
 
 
 def migration_plan_formatter_node(state: PipelineState) -> dict[str, Any]:
-    """Formatter node: coerces migrator findings into a validated `MigrationPlan`."""
+    """Formatter node: builds the `MigrationPlan` from compute_diff outputs, no model."""
     findings = state.migrator_findings or {}
-    plan = coerce_structured_output(
-        model=_FORMATTER_MODEL,
-        schema=MigrationPlan,
-        system_prompt=migration_plan_formatter_system_prompt,
-        findings=findings,
-        formatter_name="migration_plan_formatter_agent",
+    plan = _PLAN_BUILDER.build(
+        tool_outputs=findings.get("essential_tool_outputs", []),
+        manifest=state.occurrence_manifest,
+        previous_plan=state.migration_plan,
+        iteration=migration_plan_iteration(state.validation_report),
     )
-    plan = plan.model_copy(
-        update={"iteration": migration_plan_iteration(state.validation_report)}
-    )
-    log_structured_output("migration_plan_formatter_agent", plan)
+    log_structured_output("migration_plan_formatter", plan)
     return {"migration_plan": plan}

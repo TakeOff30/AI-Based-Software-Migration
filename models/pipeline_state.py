@@ -14,6 +14,8 @@ class PipelineState(BaseModel):
     baseline_test_report: dict | None = None
 
     # Raw worker output passed to the matching structured-output formatter node.
+    #: Only set by the LLM code retriever (``CODE_RETRIEVER=llm``).
+    retriever_findings: dict | None = None
     migrator_findings: dict | None = None
     executor_findings: dict | None = None
 

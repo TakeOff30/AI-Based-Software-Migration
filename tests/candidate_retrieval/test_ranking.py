@@ -91,8 +91,23 @@ class TestGateDrops:
         assert evaluated.gate.passed is False
         assert "API coverage" in evaluated.gate.drop_reasons[0]
 
-    def test_an_unavailable_api_surface_means_no_coverage_not_a_pass(self):
-        assert gate({}).apply(SOURCE, [candidate("ghost")]) == []
+    def test_a_substitution_with_an_unavailable_api_surface_is_dropped(self):
+        """With no surface there is no evidence the package is analogical at all."""
+        evaluated = gate({})._evaluate(SOURCE, candidate("ghost"))
+
+        assert evaluated.gate.api_coverage_measured is False
+        assert evaluated.gate.passed is False
+
+    def test_a_version_candidate_survives_an_unavailable_api_surface(self):
+        """PyYAML 5.4 has no wheel for current Python and its sdist will not build,
+        so its surface is unextractable — but it is still the release that closes
+        the advisory, and is analogical by construction."""
+        evaluated = gate({})._evaluate(
+            SOURCE, candidate("pyyaml", kind="version", evidence=(), version="5.4")
+        )
+
+        assert evaluated.gate.api_coverage_measured is False
+        assert evaluated.gate.passed is True
 
     def test_yanked_and_typosquat_candidates_are_dropped(self):
         class Unhealthy:

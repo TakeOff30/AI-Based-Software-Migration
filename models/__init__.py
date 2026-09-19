@@ -21,6 +21,7 @@ from .migration_validator import (
     TestFailure,
     ValidationReport,
 )
+from .pipeline_outcome import PipelineOutcome
 
 __all__ = [
     "SBOMComponent",
@@ -32,4 +33,9 @@ __all__ = [
     "OccurrenceManifest",
     "FilePatch",
     "MigrationPlan",
+    "PatchResult",
+    "ExecutionReport",
+    "TestFailure",
+    "ValidationReport",
+    "PipelineOutcome",
 ]

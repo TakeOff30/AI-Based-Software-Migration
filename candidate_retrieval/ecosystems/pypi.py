@@ -7,9 +7,23 @@ from packaging.version import InvalidVersion, Version
 from candidate_retrieval.ecosystems.base import Ecosystem, PackageRef, validated_prefixes
 from utils.code_retrieval import import_name_for
 
+#: Every *use* of a member, not only calls. Restricting this to `getACall()` missed
+#: `from numpy import NaN` — a constant is never called — and a benchmark migration
+#: failed with an empty plan as a direct result. Constants, subclassed bases, type
+#: annotations and bare imports are all breaking-change surface, so they are matched
+#: the same way. (Predicted in CASE_STUDY_PLAN.md §4.5; confirmed on
+#: Arkenan/fiuba_opiniones_de_curso.)
+#:
+#: Members are matched at *any depth* of the API graph, not only directly under
+#: the import root: `from pymodbus.client.sync import ModbusTcpClient` gives the
+#: depth-1 node `client` no source expression at all, so a root-only query
+#: reported zero usage on rimek/fatek-fbs-lib. Successor edges also cover
+#: members of returned objects (`ModbusTcpClient(...).read_coils`). Rows that
+#: share a location (one per node on the same statement) are collapsed
+#: downstream to the most specific member.
 _QUERY_TEMPLATE = """/**
  * @name Extract Python Library Usage Dynamically
- * @description Finds all calls into dynamically injected import roots.
+ * @description Finds every use of a member reachable from dynamically injected import roots.
  * @kind table
  * @id python/extract-dynamic-library-api
  */
@@ -17,15 +31,25 @@ _QUERY_TEMPLATE = """/**
 import python
 import semmle.python.ApiGraphs
 
-from API::CallNode callNode, string member, Location loc
+from API::Node use, string member, Location loc
 where
-  callNode = API::moduleImport([{roots}]).getMember(member).getACall() and
-  loc = callNode.getLocation()
+  use = API::moduleImport([{roots}]).getASuccessor*().getMember(member) and
+  (
+    // where the member enters the code: attribute access or import
+    loc = use.asSource().getLocation()
+    or
+    // where an imported name is called: `ModbusTcpClient(address, port)`
+    loc = use.getACall().getLocation()
+  )
 
 select loc.getFile().getAbsolutePath() as filePath,
        loc.getStartLine() as startLine,
        loc.getEndLine() as endLine,
-       member as memberName
+       member as memberName,
+       // `moduleImport("django").getMember("conf")...`: folded downstream to the
+       // dotted name the API surface is keyed by, so a row can be judged
+       // removed/kept against the package's two versions.
+       use.getPath() as apiPath
 """
 
 

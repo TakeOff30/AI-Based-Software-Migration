@@ -7,6 +7,7 @@ from tools.search_backend import (
     LiveDDGSBackend,
     SearchResult,
     active_backend,
+    doc_id_for,
     set_search_backend,
     use_backend,
 )
@@ -36,24 +37,37 @@ def restore_default_backend():
 
 
 class TestLiveDDGSBackend:
-    def test_maps_ddgs_hits_onto_search_results(self):
-        hits = [{"title": "Polars", "href": "https://polars.rs", "body": "DataFrames"}]
+    def search_with(self, hits):
         with patch("tools.search_backend.DDGS") as ddgs_cls:
             ddgs_cls.return_value.__enter__.return_value.text.return_value = hits
+            return LiveDDGSBackend().search("pandas alternatives", max_results=5)
 
-            results = LiveDDGSBackend().search("pandas alternatives", max_results=5)
+    def test_maps_ddgs_hits_onto_search_results(self):
+        results = self.search_with(
+            [{"title": "Polars", "href": "https://polars.rs", "body": "DataFrames"}]
+        )
 
         assert results == [
-            SearchResult(title="Polars", url="https://polars.rs", snippet="DataFrames")
+            SearchResult(
+                title="Polars",
+                url="https://polars.rs",
+                snippet="DataFrames",
+                doc_id=doc_id_for("https://polars.rs"),
+            )
         ]
 
-    def test_tolerates_missing_fields(self):
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.__enter__.return_value.text.return_value = [{}]
+    def test_live_results_carry_a_citable_doc_id(self):
+        """The agents are asked to cite doc_ids, so live mode must supply them too."""
+        results = self.search_with(
+            [{"title": "Polars", "href": "https://polars.rs/guide/", "body": "s"}]
+        )
 
-            assert LiveDDGSBackend().search("q", max_results=1) == [
-                SearchResult(title="", url="", snippet="")
-            ]
+        # Derived from the URL, so the same citation resolves once the page is frozen.
+        assert results[0].doc_id == doc_id_for("https://polars.rs/guide")
+        assert "doc_id" in results[0].as_payload()
+
+    def test_tolerates_missing_fields(self):
+        assert self.search_with([{}]) == [SearchResult(title="", url="", snippet="")]
 
     def test_has_no_documents_to_fetch(self):
         assert LiveDDGSBackend().get_document("anything") is None
@@ -134,3 +148,71 @@ class TestGetDocumentTool:
 
         assert payload["status"] == "error"
         assert "missing" in payload["message"]
+
+
+
+class _DictCache:
+    def __init__(self):
+        self.store = {}
+
+    def fetch(self, source, key, fetcher):
+        if (source, key) not in self.store:
+            self.store[(source, key)] = fetcher()
+        return self.store[(source, key)]
+
+
+class _CountingBackend:
+    def __init__(self):
+        self.calls = 0
+
+    def search(self, query, max_results):
+        from tools.search_backend import SearchResult
+
+        self.calls += 1
+        return [SearchResult(title="t", url="https://x.example/a", snippet="s", doc_id="d1")]
+
+    def get_document(self, doc_id):
+        self.calls += 1
+        return "full text"
+
+
+def test_recorded_backend_replays_search_and_documents_from_the_cache():
+    from tools.search_backend import RecordedSearchBackend
+
+    inner = _CountingBackend()
+    backend = RecordedSearchBackend(inner, _DictCache())
+
+    first = backend.search("httpx migration", 3)
+    second = backend.search("httpx migration", 3)
+    assert first == second
+    assert first[0].doc_id == "d1"
+    assert backend.get_document("d1") == "full text"
+    assert backend.get_document("d1") == "full text"
+    assert inner.calls == 2
+
+
+class TestSearchDeadline:
+    def test_a_hanging_backend_yields_a_search_error_not_a_hung_pipeline(self, monkeypatch):
+        import time
+
+        from tools import knowledge
+
+        class Hanging:
+            def search(self, query, max_results):
+                time.sleep(30)
+                return []
+
+        monkeypatch.setattr(knowledge, "active_backend", lambda: Hanging())
+        monkeypatch.setattr(knowledge, "lookup_timeout_seconds", lambda: 0.2)
+
+        result = knowledge.web_search("anything")
+
+        assert result["status"] == "error"
+        assert "timed out" in result["message"]
+
+    def test_live_backend_hands_ddgs_a_timeout(self):
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.__enter__.return_value.text.return_value = []
+            LiveDDGSBackend(timeout_seconds=7).search("q", max_results=1)
+
+        assert ddgs_cls.call_args.kwargs.get("timeout") == 7

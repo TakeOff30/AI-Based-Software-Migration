@@ -54,6 +54,13 @@ class CodeQLAnalyzer:
         self._output_dir.mkdir(parents=True, exist_ok=True)
         db_path = self._output_dir / f"repo-db-{self._ecosystem.codeql_language}"
 
+        # `codeql database create` refuses to write into an existing directory, so a
+        # second run against a persistent output dir would fail on the first one's
+        # leftovers. The database is a derived artifact; rebuilding it is correct.
+        if db_path.exists():
+            logger.info("Removing stale CodeQL database at %s", db_path)
+            shutil.rmtree(db_path)
+
         logger.info(
             "Creating %s CodeQL database for repo=%s",
             self._ecosystem.codeql_language,

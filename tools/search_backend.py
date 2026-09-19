@@ -8,14 +8,32 @@ while corpus building stays in `candidate_retrieval`.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Protocol
+from typing import Any, Callable, Iterator, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from ddgs import DDGS
 
 logger = logging.getLogger(__name__)
+
+
+def canonical_url(url: str) -> str:
+    """Normalised URL: the identity of a page, ignoring fragment and trailing slash."""
+    parts = urlsplit(url.strip())
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
+
+
+def doc_id_for(url: str) -> str:
+    """Stable id for a page, derived only from its URL.
+
+    Because it is a pure function of the URL, a citation made during a live run
+    still resolves once that page is frozen into a corpus.
+    """
+    return hashlib.sha256(canonical_url(url).encode("utf-8")).hexdigest()[:32]
 
 
 @dataclass(frozen=True)
@@ -23,8 +41,9 @@ class SearchResult:
     title: str
     url: str
     snippet: str
-    #: Stable identifier of the backing document; only frozen corpora have one,
-    #: and it is what candidates cite as evidence.
+    #: Stable identifier of the backing page, derived from its URL. It is what a
+    #: candidate cites as evidence, and is present in every mode so the agents are
+    #: given the same contract live as on a frozen corpus.
     doc_id: str | None = None
 
     def as_payload(self) -> dict[str, str]:
@@ -44,20 +63,72 @@ class SearchBackend(Protocol):
 class LiveDDGSBackend:
     """DuckDuckGo. Non-deterministic by nature; use only for discovery."""
 
+    #: Per-request timeout handed to the library; the tool adds a hard deadline on top.
+    DEFAULT_TIMEOUT_SECONDS = 20
+
+    def __init__(self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+        self._timeout = timeout_seconds
+
     def search(self, query: str, max_results: int) -> list[SearchResult]:
-        with DDGS() as ddgs:
+        with DDGS(timeout=self._timeout) as ddgs:
             hits = list(ddgs.text(query, max_results=max_results))
-        return [
-            SearchResult(
-                title=hit.get("title", ""),
-                url=hit.get("href", ""),
-                snippet=hit.get("body", ""),
+        results = []
+        for hit in hits:
+            url = hit.get("href", "")
+            results.append(
+                SearchResult(
+                    title=hit.get("title", ""),
+                    url=url,
+                    snippet=hit.get("body", ""),
+                    doc_id=doc_id_for(url) if url else None,
+                )
             )
-            for hit in hits
-        ]
+        return results
 
     def get_document(self, doc_id: str) -> str | None:
         return None
+
+
+class LookupCache(Protocol):
+    def fetch(self, source: str, key: str, fetcher: Callable[[], Any]) -> Any: ...
+
+
+class RecordedSearchBackend:
+    """Wraps another backend behind a record/replay cache.
+
+    In record mode the first run asks `inner` and keeps the answer; in replay
+    every later run is served the same results, so repetitions of a migration
+    see the same web and their cost stays comparable.
+    """
+
+    SEARCH_SOURCE = "web_search"
+    DOCUMENT_SOURCE = "web_document"
+
+    def __init__(self, inner: SearchBackend, cache: LookupCache):
+        self._inner = inner
+        self._cache = cache
+
+    def search(self, query: str, max_results: int) -> list[SearchResult]:
+        key = f"{max_results}|{query}"
+        payloads = self._cache.fetch(
+            self.SEARCH_SOURCE,
+            key,
+            lambda: [r.as_payload() for r in self._inner.search(query, max_results)],
+        )
+        return [
+            SearchResult(
+                title=p.get("title", ""),
+                url=p.get("url", ""),
+                snippet=p.get("snippet", ""),
+                doc_id=p.get("doc_id"),
+            )
+            for p in payloads
+        ]
+
+    def get_document(self, doc_id: str) -> str | None:
+        return self._cache.fetch(
+            self.DOCUMENT_SOURCE, doc_id, lambda: self._inner.get_document(doc_id)
+        )
 
 
 _active: SearchBackend = LiveDDGSBackend()

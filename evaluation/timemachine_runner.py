@@ -4,22 +4,46 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Graph modules build their LLM clients at import time from the environment, so
+# `.env` must be loaded before any of them is imported.
+load_dotenv()
 
 _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 
 from evaluation import task_loader, sbom_adapter
 from evaluation.metrics import save_metrics
 from evaluation.results_jsonl import load_completed_repo_names
+from graph.pipeline_graph import resolve_code_retriever
 from models import MigrationSpec
-from main import run_pipeline
+from system_prompts import baseline_in_prompt_enabled, resolve_prompt_set
+from evaluation.pipeline_subprocess import run_in_subprocess, run_pipeline_payload, task_timeout_seconds
+from evaluation.quota import daily_quota_reset_epoch
+from tools.execution import clear_test_caches
+from models import PipelineOutcome
 
 TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
 WORKSPACE_DIR = Path("workspace/repos")
+#: Override so two benchmark variants can run side by side without sharing clones.
+WORKSPACE_DIR_ENV = "BENCH_WORKSPACE_DIR"
 RESULTS_DIR = Path("evaluation/results")
 
 DEFAULT_PYTHON_VERSION = "3.12"
+
+
+def _workspace_dir() -> Path:
+    return Path(os.environ.get(WORKSPACE_DIR_ENV) or WORKSPACE_DIR)
+
+
+def _image_tag(task: dict, variant: str) -> str:
+    """Docker tag per repo *and* variant, so parallel runs never remove each other's image."""
+    escaped = task["repo_name"].replace("/", "__")
+    return f"timemachine_{escaped}_{variant}".lower()
 
 
 def _host_bind_mount_path(repo_under_workspace: Path) -> Path:
@@ -28,9 +52,10 @@ def _host_bind_mount_path(repo_under_workspace: Path) -> Path:
     host_root = os.environ.get("HOST_PROJECT_ROOT", "").strip()
     if not host_root:
         return resolved
-    ctr_repos = Path(os.environ.get("PIPELINE_PROJECT_ROOT", "/app")).resolve() / WORKSPACE_DIR
+    workspace = _workspace_dir()
+    ctr_repos = Path(os.environ.get("PIPELINE_PROJECT_ROOT", "/app")).resolve() / workspace
     rel = resolved.relative_to(ctr_repos)
-    return (Path(host_root).resolve() / WORKSPACE_DIR / rel).resolve()
+    return (Path(host_root).resolve() / workspace / rel).resolve()
 
 
 def _commit_baseline(target_path: Path) -> None:
@@ -50,10 +75,10 @@ def _parse_workdir(dockerfile_text: str) -> str:
     return matches[-1] if matches else "/app"
 
 
-def _build_docker_image(task: dict, target_path: Path) -> tuple[str, str]:
+def _build_docker_image(task: dict, target_path: Path, variant: str) -> tuple[str, str]:
     """Build the task's Docker image with dependencies installed. Returns (image_tag, workdir)."""
     escaped = task["repo_name"].replace("/", "__")
-    image_tag = f"timemachine_{escaped}".lower()
+    image_tag = _image_tag(task, variant)
     workdir = _parse_workdir(task["dockerfile"])
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -133,6 +158,44 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
     )
 
 
+def _relative_occurrences(manifest, target_path: Path) -> list[dict]:
+    """Occurrence locations keyed the way gold patches are: repo-relative paths."""
+    if manifest is None:
+        return []
+    root = target_path.resolve()
+    rows = []
+    for occurrence in manifest.occurrences:
+        path = Path(occurrence.file_path)
+        try:
+            file = str(path.resolve().relative_to(root))
+        except ValueError:
+            file = occurrence.file_path
+        rows.append(
+            {
+                "file": file,
+                "api_path": occurrence.api_path,
+                "api_status": occurrence.api_status,
+                "line_start": occurrence.line_start,
+                "line_end": occurrence.line_end,
+                "package": occurrence.package_name,
+                "api_call": occurrence.api_call,
+            }
+        )
+    return rows
+
+
+#: Margin after the advertised reset before the first request goes out.
+_QUOTA_RESET_MARGIN_SECONDS = 120
+
+
+def _wait_for_daily_quota(reset_epoch: float, *, now=time.time, sleep=time.sleep) -> None:
+    """Block until OpenRouter's daily free-tier quota is back; the task is then retried."""
+    delay = max(0.0, reset_epoch - now()) + _QUOTA_RESET_MARGIN_SECONDS
+    resume_at = datetime.fromtimestamp(now() + delay).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).")
+    sleep(delay)
+
+
 def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) -> None:
     """Remove cloned repos after each task once the JSONL line is flushed."""
     for path in (source_path, target_path):
@@ -148,10 +211,14 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
 def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     model = os.getenv("MODEL", "unknown")
+    retriever = resolve_code_retriever()
+    prompt_set = resolve_prompt_set()
+    variant = f"{retriever}_{prompt_set}"
+    workspace_dir = _workspace_dir()
     model_tag = model.replace("/", "_")
     if results_jsonl is None:
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        results_path = RESULTS_DIR / f"run_{run_id}_{model_tag}.jsonl"
+        results_path = RESULTS_DIR / f"run_{run_id}_{model_tag}_{variant}.jsonl"
     else:
         results_path = results_jsonl.expanduser().resolve()
         results_path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,6 +226,10 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
     tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
     completed = load_completed_repo_names(results_path)
     print(f"Results file: {results_path}")
+    print(
+        f"Code retriever: {retriever}; prompt set: {prompt_set}; "
+        f"baseline in migrator prompt: {baseline_in_prompt_enabled()}; workspace: {workspace_dir}"
+    )
     print(f"Loaded {len(tasks)} tasks — {len(completed)} already completed")
 
     with results_path.open("a") as results_file:
@@ -170,56 +241,10 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 continue
 
             print(f"[RUN] {repo_name}")
-            result = {
-                "repo_name": repo_name,
-                "model": model,
-                "difficulty": task.get("difficulty"),
-                "related_modules": task.get("related_modules"),
-                "migration_succeeded": False,
-                "infra_ok": False,
-                "error": None,
-            }
-
-            image_tag: str | None = None
-            source_path: Path | None = None
-            target_path: Path | None = None
-            try:
-                source_path, target_path = task_loader.prepare_task_repo(task, WORKSPACE_DIR)
-                _commit_baseline(target_path)
-                image_tag, workdir = _build_docker_image(task, target_path)
-                spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
-                validation_report = run_pipeline(spec)
-                pipeline_succeeded = (
-                    validation_report is not None
-                    and validation_report.next_action == "success"
-                )
-                result["migration_succeeded"] = pipeline_succeeded
-                if pipeline_succeeded:
-                    passed, verification_output = _run_docker_verification(
-                        image_tag, target_path, workdir
-                    )
-                    result["docker_recheck_passed"] = passed
-                    result["docker_verification_output"] = verification_output
-                else:
-                    result["docker_recheck_passed"] = None
-                    if validation_report:
-                        result["pipeline_status"] = validation_report.next_action
-                        result["abort_reason"] = validation_report.abort_reason
-                result["infra_ok"] = True
-                result["agent_diff"] = _capture_agent_diff(target_path)
-                result["gold_patch"] = task.get("gold_patch", "")
-            except Exception as e:
-                result["error"] = str(e)
-                result["infra_ok"] = False
-                print(f"  ERROR: {e}")
-            finally:
-                if image_tag:
-                    subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
-
+            result = _run_task(task, model, retriever, prompt_set, variant, workspace_dir)
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
             completed.add(repo_name)
-            _cleanup_task_worktrees(source_path, target_path)
             print(
                 "  -> "
                 f"migration_succeeded={result['migration_succeeded']} "
@@ -229,6 +254,86 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
     metrics_path = results_path.with_suffix(".metrics.json")
     save_metrics(results_path, metrics_path)
     print(f"\nMetrics saved to {metrics_path}")
+
+
+def _run_task(task: dict, model: str, retriever: str, prompt_set: str, variant: str,
+              workspace_dir: Path) -> dict:
+    """Run one task to a result row, waiting out a daily quota exhaustion instead of recording it."""
+    while True:
+        result = _attempt_task(task, model, retriever, prompt_set, variant, workspace_dir)
+        reset_epoch = daily_quota_reset_epoch(result.get("error") or "")
+        if reset_epoch is None:
+            return result
+        _wait_for_daily_quota(reset_epoch)
+
+
+def _attempt_task(task: dict, model: str, retriever: str, prompt_set: str, variant: str,
+                  workspace_dir: Path) -> dict:
+    repo_name = task["repo_name"]
+    result = {
+        "repo_name": repo_name,
+        "model": model,
+        "retriever": retriever,
+        "prompt_set": prompt_set,
+        "baseline_in_prompt": baseline_in_prompt_enabled(),
+        "difficulty": task.get("difficulty"),
+        "related_modules": task.get("related_modules"),
+        "migration_succeeded": False,
+        "infra_ok": False,
+        "error": None,
+    }
+
+    image_tag: str | None = None
+    source_path: Path | None = None
+    target_path: Path | None = None
+    try:
+        source_path, target_path = task_loader.prepare_task_repo(task, workspace_dir)
+        _commit_baseline(target_path)
+        image_tag, workdir = _build_docker_image(task, target_path, variant)
+        spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
+        # One task per child process, so a hung LLM call cannot stall the campaign.
+        outcome = PipelineOutcome.model_validate(
+            run_in_subprocess(
+                run_pipeline_payload,
+                spec.model_dump(mode="json"),
+                timeout_seconds=task_timeout_seconds(),
+            )
+        )
+        validation_report = outcome.validation_report
+        pipeline_succeeded = outcome.succeeded
+        result["migration_succeeded"] = pipeline_succeeded
+        result["duration_seconds"] = round(outcome.duration_seconds, 1)
+        result["pipeline_iterations"] = outcome.iterations
+        manifest = outcome.occurrence_manifest
+        result["occurrence_count"] = len(manifest.occurrences) if manifest else 0
+        result["search_summary"] = manifest.search_summary if manifest else None
+        result["occurrences"] = _relative_occurrences(manifest, target_path)
+        result["test_files"] = task.get("test_files")
+        if pipeline_succeeded:
+            # Fresh-container semantics: no last-failed cache from the pipeline's runs.
+            clear_test_caches(target_path)
+            passed, verification_output = _run_docker_verification(
+                image_tag, target_path, workdir
+            )
+            result["docker_recheck_passed"] = passed
+            result["docker_verification_output"] = verification_output
+        else:
+            result["docker_recheck_passed"] = None
+            if validation_report:
+                result["pipeline_status"] = validation_report.next_action
+                result["abort_reason"] = validation_report.abort_reason
+        result["infra_ok"] = True
+        result["agent_diff"] = _capture_agent_diff(target_path)
+        result["gold_patch"] = task.get("gold_patch", "")
+    except Exception as e:
+        result["error"] = str(e)
+        result["infra_ok"] = False
+        print(f"  ERROR: {e}")
+    finally:
+        if image_tag:
+            subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
+        _cleanup_task_worktrees(source_path, target_path)
+    return result
 
 
 if __name__ == "__main__":
@@ -241,7 +346,7 @@ if __name__ == "__main__":
         default=None,
         help=(
             "Append to this JSONL and skip repo_name rows already present (resume). "
-            "Default: new evaluation/results/run_<timestamp>_<model>.jsonl"
+            "Default: new evaluation/results/run_<timestamp>_<model>_<retriever>_<prompt_set>.jsonl"
         ),
     )
     args = parser.parse_args()

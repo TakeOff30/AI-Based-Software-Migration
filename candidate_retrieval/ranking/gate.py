@@ -98,8 +98,18 @@ class AnalogicalGate:
         if typosquat:
             drop_reasons.append("name too close to the source package")
 
-        api_coverage = self._coverage(candidate)
-        if api_coverage < self._config.min_coverage:
+        api_coverage, measured = self._coverage(candidate)
+        if not measured and candidate.kind == "version":
+            # A different release of the same library is analogical by construction —
+            # OSV proposed it precisely because it is the same package. Coverage here
+            # would only quantify breaking changes, so an unextractable surface (an
+            # old release with no wheel for the running interpreter, say) must not
+            # eliminate the one candidate known to close the advisory.
+            logger.info(
+                "%s: API surface unavailable; keeping the version candidate unmeasured",
+                candidate.ref,
+            )
+        elif api_coverage < self._config.min_coverage:
             drop_reasons.append(
                 f"API coverage {api_coverage:.2f} below {self._config.min_coverage:.2f}"
             )
@@ -110,6 +120,7 @@ class AnalogicalGate:
 
         gate = GateResult(
             api_coverage=api_coverage,
+            api_coverage_measured=measured,
             prior_support=prior_support,
             evidence_count=len(candidate.evidence_ids),
             relation_label=candidate.relation_label,
@@ -122,16 +133,15 @@ class AnalogicalGate:
             logger.info("Gate dropped %s: %s", candidate.ref.name, "; ".join(drop_reasons))
         return candidate.model_copy(update={"gate": gate})
 
-    def _coverage(self, candidate: LibraryCandidate) -> float:
+    def _coverage(self, candidate: LibraryCandidate) -> tuple[float, bool]:
+        """Coverage of the source's used members, and whether it could be measured."""
         surface = self._api_surface.surface(candidate.ref)
         if not surface:
-            return 0.0
+            return 0.0, False
 
-        if candidate.kind == "version":
-            return coverage(self._members, surface)
-
-        if self._propose_mapping is None:
-            return coverage(self._members, surface)
+        if candidate.kind == "version" or self._propose_mapping is None:
+            return coverage(self._members, surface), True
 
         verified = verify_mapping(self._propose_mapping(self._members, surface), surface)
-        return len(verified) / len(set(self._members)) if self._members else 0.0
+        measured = len(verified) / len(set(self._members)) if self._members else 0.0
+        return measured, True

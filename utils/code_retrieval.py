@@ -6,12 +6,14 @@ Limits load from optional ``[code_retrieval]`` in ``pipeline.toml`` (repo root).
 from __future__ import annotations
 
 import logging
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from models import CodeOccurrence
+from utils.source_paths import is_production_source_file
 
 logger = logging.getLogger(__name__)
 
@@ -23,37 +25,26 @@ _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 #: nothing and the retriever silently reports zero occurrences.
 IMPORT_NAME_OVERRIDES: dict[str, str] = {
     "attrs": "attr",
+    "ax-platform": "ax",
     "beautifulsoup4": "bs4",
+    "discord-py": "discord",
+    "github3-py": "github3",
     "msgpack-python": "msgpack",
     "mysqlclient": "MySQLdb",
     "opencv-python": "cv2",
     "pillow": "PIL",
     "protobuf": "google.protobuf",
     "pycryptodome": "Crypto",
+    "pyjwt": "jwt",
+    "pyspellchecker": "spellchecker",
     "python-dateutil": "dateutil",
     "python-docx": "docx",
     "python-magic": "magic",
+    "python-swiftclient": "swiftclient",
     "pyyaml": "yaml",
     "scikit-learn": "sklearn",
 }
 
-#: Directory names that never hold migration targets. `.venv` is load-bearing:
-#: `utils.pipeline_setup` creates the target venv inside the target repo, so the
-#: CodeQL database also indexes the dependency's own source.
-EXCLUDED_DIR_NAMES = frozenset({
-    ".eggs",
-    ".git",
-    ".tox",
-    ".venv",
-    "__pycache__",
-    "build",
-    "dist",
-    "node_modules",
-    "site-packages",
-    "venv",
-})
-
-_TEST_DIR_NAMES = frozenset({"test", "testing", "tests"})
 
 
 @dataclass(frozen=True)
@@ -62,10 +53,10 @@ class CodeRetrievalLimits:
 
     context_lines: int = 3
 
-    # The whole manifest is serialized into the migrator prompt, so these bound
-    # prompt size as much as they bound noise.
-    max_occurrences_per_file: int = 12
-    max_occurrences: int = 80
+    # Safety bounds for pathological repos. The migrator prompt aggregates rows per
+    # (file, member), so prompt size no longer depends on the row count directly.
+    max_occurrences_per_file: int = 100
+    max_occurrences: int = 1500
 
 
 def merge_code_retrieval_limits(
@@ -113,15 +104,23 @@ def import_name_for(distribution: str) -> str:
     return canonical.replace("-", "_")
 
 
+_RE_API_PATH_STEP = re.compile(r'(?:moduleImport|getMember)\("([^"]*)"\)')
+
+
+def dotted_api_path(codeql_path: str | None) -> str | None:
+    """`moduleImport("a").getMember("b").getReturn().getMember("c")` -> `a.b.c`.
+
+    Flow steps (`getReturn`, `getASubclass`, `getInstance`, ...) carry no name and
+    are dropped; what remains is the qualified name the API surface is keyed by.
+    """
+    if not codeql_path:
+        return None
+    parts = _RE_API_PATH_STEP.findall(codeql_path)
+    return ".".join(parts) if parts else None
+
+
 def is_production_python_file(path: Path) -> bool:
-    if path.suffix != ".py":
-        return False
-
-    parts = set(path.parts)
-    if parts & EXCLUDED_DIR_NAMES or parts & _TEST_DIR_NAMES:
-        return False
-
-    return not (path.name.startswith("test_") or path.name.endswith("_test.py"))
+    return is_production_source_file(path, "pypi")
 
 
 def _read_lines(path: Path, cache: dict[Path, list[str] | None]) -> list[str] | None:
@@ -141,6 +140,7 @@ def occurrence_from_row(
     target_root: Path,
     limits: CodeRetrievalLimits,
     file_cache: dict[Path, list[str] | None],
+    ecosystem: str = "pypi",
 ) -> CodeOccurrence | None:
     """Map one CodeQL row to a `CodeOccurrence`, or `None` if it is not migratable."""
     raw_path = row.get("filePath")
@@ -153,7 +153,7 @@ def occurrence_from_row(
     except ValueError:
         return None
 
-    if not is_production_python_file(relative):
+    if not is_production_source_file(relative, ecosystem):
         return None
 
     try:
@@ -179,46 +179,79 @@ def occurrence_from_row(
         api_call=str(row.get("memberName") or ""),
         context_before=before or None,
         context_after=after or None,
+        api_path=dotted_api_path(row.get("apiPath")),
     )
+
+
+def _member_position(occurrence: CodeOccurrence) -> int:
+    """Where the member name sits in its statement; deeper members sit further right."""
+    return occurrence.snippet.rfind(occurrence.api_call)
 
 
 def dedupe_and_cap(
     occurrences: Iterable[CodeOccurrence],
     limits: CodeRetrievalLimits,
 ) -> tuple[list[CodeOccurrence], int]:
-    """Drop duplicates, order deterministically, apply the caps; report drops."""
-    unique: dict[tuple, CodeOccurrence] = {}
-    duplicates = 0
+    """Collapse rows per location to the most specific member, order, cap; report drops.
+
+    The any-depth query yields one row per API-graph node on a statement
+    (`sync` and `ModbusTcpClient` for one import line); the deepest member is the
+    one the migrator needs, and it is the one appearing furthest right.
+    """
+    by_location: dict[tuple, CodeOccurrence] = {}
+    collapsed = 0
     for occurrence in occurrences:
         key = (
             occurrence.file_path,
             occurrence.line_start,
             occurrence.line_end,
-            occurrence.api_call,
             occurrence.package_name,
         )
-        if key in unique:
-            duplicates += 1
+        current = by_location.get(key)
+        if current is None:
+            by_location[key] = occurrence
             continue
-        unique[key] = occurrence
+        collapsed += 1
+        if _member_position(occurrence) > _member_position(current):
+            by_location[key] = occurrence
 
     ordered = sorted(
-        unique.values(),
+        by_location.values(),
         key=lambda o: (o.file_path, o.line_start, o.api_call),
     )
 
-    per_file: dict[str, int] = {}
-    kept: list[CodeOccurrence] = []
-    for occurrence in ordered:
-        seen = per_file.get(occurrence.file_path, 0)
-        if seen >= limits.max_occurrences_per_file:
-            continue
-        per_file[occurrence.file_path] = seen + 1
-        kept.append(occurrence)
-        if len(kept) >= limits.max_occurrences:
-            break
+    # Both caps pick round-robin so that a rare member deep in a file, or a file
+    # late in path order, survives ahead of the thirteenth use of a common one.
+    per_file_kept = [
+        _round_robin(_group_by(rows, key=lambda o: o.api_call), limits.max_occurrences_per_file)
+        for rows in _group_by(ordered, key=lambda o: o.file_path)
+    ]
+    kept = _round_robin(per_file_kept, limits.max_occurrences)
+    kept.sort(key=lambda o: (o.file_path, o.line_start, o.api_call))
 
     return kept, len(ordered) - len(kept)
+
+
+def _group_by(rows: Iterable[CodeOccurrence], *, key) -> list[list[CodeOccurrence]]:
+    """Groups in order of first appearance; each group keeps the input order."""
+    groups: dict[Any, list[CodeOccurrence]] = {}
+    for row in rows:
+        groups.setdefault(key(row), []).append(row)
+    return list(groups.values())
+
+
+def _round_robin(groups: list[list[CodeOccurrence]], cap: int) -> list[CodeOccurrence]:
+    """Take one row from each group per round until ``cap`` rows are picked."""
+    picked: list[CodeOccurrence] = []
+    depth = 0
+    while len(picked) < cap and any(depth < len(group) for group in groups):
+        for group in groups:
+            if depth < len(group):
+                picked.append(group[depth])
+                if len(picked) >= cap:
+                    break
+        depth += 1
+    return picked
 
 
 def build_search_summary(

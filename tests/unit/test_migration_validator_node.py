@@ -6,7 +6,7 @@ from unittest.mock import sentinel
 import pytest
 
 from graph import migration_validator_node as mvn
-from models import MigrationSpec, SBOMDiff, ValidationReport
+from models import MigrationPlan, MigrationSpec, SBOMDiff, ValidationReport
 from models.migration_validator.test_failure import TestFailure as FailureRow
 from models.pipeline_state import PipelineState
 
@@ -180,3 +180,60 @@ def test_retry_preserved_below_iteration_cap(monkeypatch: pytest.MonkeyPatch) ->
     out = mvn.validate_migration_node(state)
     assert out["validation_iteration"] == 4
     assert out["validation_report"].next_action == "retry"
+
+
+# --- an empty plan on the first validation earns one retry with the failures ---
+
+def _abort_report(iteration: int, error_type: str = "AttributeError") -> ValidationReport:
+    return ValidationReport(
+        all_passed=False,
+        failures=[
+            FailureRow(
+                error_type=error_type,
+                error_message="boom",
+                traceback="pkg/mod.py:3",
+                file_path="pkg/mod.py",
+                suggested_fix=None,
+                files_to_inspect=["pkg/mod.py"],
+            )
+        ],
+        total_tests=1,
+        passed_tests=0,
+        failed_tests=1,
+        next_action="abort",
+        iteration=iteration,
+        abort_reason="Convergence stall: migration_plan.patches is empty",
+        raw_output="raw",
+    )
+
+
+def _state_with_empty_plan(previous: ValidationReport | None) -> PipelineState:
+    return PipelineState(
+        migration_spec=_minimal_spec(),
+        migration_plan=MigrationPlan(patches=[], iteration=1, api_mappings={}),
+        validation_report=previous,
+    )
+
+
+def test_empty_plan_on_first_validation_is_retried_with_directives() -> None:
+    report = mvn._retry_first_empty_plan(_abort_report(iteration=0), _state_with_empty_plan(None))
+
+    assert report.next_action == "retry"
+    assert report.abort_reason is None
+    assert report.retry_reason
+    assert "pkg/mod.py" in (report.migrator_directives or "")
+
+
+def test_empty_plan_after_a_retry_still_aborts() -> None:
+    previous = _abort_report(iteration=0).model_copy(update={"next_action": "retry", "abort_reason": None, "retry_reason": "r"})
+    report = mvn._retry_first_empty_plan(_abort_report(iteration=1), _state_with_empty_plan(previous))
+
+    assert report.next_action == "abort"
+
+
+def test_infrastructure_abort_is_never_retried() -> None:
+    report = mvn._retry_first_empty_plan(
+        _abort_report(iteration=0, error_type="InfrastructureError"), _state_with_empty_plan(None)
+    )
+
+    assert report.next_action == "abort"

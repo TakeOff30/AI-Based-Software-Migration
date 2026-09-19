@@ -4,11 +4,11 @@ from graph.structured_output import coerce_structured_output
 
 from candidate_retrieval.models import SearchQueries, SemanticKeywords
 from candidate_retrieval.system_prompts import keyword_extractor_system_prompt
-from utils.agent_utils import make_chat_ollama
+from utils.chat_models import make_chat_model
 
 logger = logging.getLogger(__name__)
 
-_KEYWORD_MODEL = make_chat_ollama(temperature=0.1)
+_KEYWORD_MODEL = make_chat_model(temperature=0.1)
 
 
 def build_search_queries(

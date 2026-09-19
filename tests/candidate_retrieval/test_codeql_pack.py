@@ -78,3 +78,17 @@ class TestDatabaseCreation:
         command = run.call_args.args[0]
         assert "--language=python" in command
         assert not any(arg.startswith("--build-mode") for arg in command)
+
+
+class TestStaleDatabase:
+    def test_an_existing_database_is_rebuilt_rather_than_failing(self, tmp_path: Path):
+        """`codeql database create` refuses to write into an existing directory."""
+        analyzer = CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path)
+        stale = tmp_path / "repo-db-python"
+        stale.mkdir(parents=True)
+        (stale / "leftover.txt").write_text("from a previous run", encoding="utf-8")
+
+        with patch("candidate_retrieval.codeql_analysis.subprocess.run"):
+            analyzer.create_database("/repo")
+
+        assert not (stale / "leftover.txt").exists()

@@ -211,3 +211,83 @@ def test_configured_output_dir_is_kept(tmp_path, monkeypatch):
 
     assert calls["build"][0][1] == kept
     assert kept.exists()
+
+
+def test_interpreter_upgrade_is_not_sent_to_codeql_as_a_module(tmp_path, monkeypatch):
+    # TimeMachine's builtin tasks anchor the SBOM diff on the Python version; there
+    # is no library to scan, so no database is built and the summary says why.
+    calls: dict = {}
+    stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
+    diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
+
+    manifest = node.code_retriever_node(build_state(tmp_path, sbom_diff=diff))["occurrence_manifest"]
+
+    assert manifest.empty is True
+    assert "build" not in calls
+    assert "interpreter" in manifest.search_summary.lower()
+    assert "3.6.4" in manifest.search_summary and "3.12.11" in manifest.search_summary
+    assert "python=0" not in manifest.search_summary
+
+
+def test_interpreter_entry_is_dropped_but_libraries_still_scanned(tmp_path, monkeypatch):
+    calls: dict = {}
+    stub_codeql(monkeypatch, rows_by_import={"requests": [row(tmp_path, 10, "get")]}, calls=calls)
+    diff = SBOMDiff(
+        upgraded={
+            "python": VersionChange(from_version="3.6", to_version="3.12"),
+            "requests": VersionChange(from_version="2.25.0", to_version="2.31.0"),
+        }
+    )
+
+    manifest = node.code_retriever_node(build_state(tmp_path, sbom_diff=diff))["occurrence_manifest"]
+
+    assert [label for label, _ in calls["query"]] == ["requests"]
+    assert len(manifest.occurrences) == 1
+    assert "interpreter" in manifest.search_summary.lower()
+
+
+JAVA_SOURCE = """package com.acme;
+
+import javax.servlet.http.HttpServlet;
+
+public class Client extends HttpServlet {
+    void run() { doGet(null, null); }
+}
+"""
+
+
+def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monkeypatch):
+    calls: dict = {}
+    main_file = tmp_path / "src" / "main" / "java" / "com" / "acme" / "Client.java"
+    test_file = tmp_path / "src" / "test" / "java" / "com" / "acme" / "ClientTest.java"
+    for path in (main_file, test_file):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(JAVA_SOURCE, encoding="utf-8")
+    ecosystems: list = []
+
+    class FakeAnalyzer:
+        def __init__(self, ecosystem, *, output_dir):
+            ecosystems.append(ecosystem)
+            self.output_dir = Path(output_dir)
+
+        def create_database(self, repo_path):
+            return "/db/java"
+
+        def query(self, prefixes, db_path, *, label):
+            calls.setdefault("query", []).append((label, prefixes))
+            return [
+                {"filePath": str(main_file), "startLine": "7", "endLine": "7", "memberName": "HttpServlet.doGet"},
+                {"filePath": str(test_file), "startLine": "7", "endLine": "7", "memberName": "HttpServlet.doGet"},
+            ]
+
+    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+
+    manifest = node.code_retriever_node(
+        build_state(tmp_path, ecosystem="maven", scan_prefixes=["javax.servlet", "javax.persistence"])
+    )["occurrence_manifest"]
+
+    assert type(ecosystems[0]).__name__ == "MavenEcosystem"
+    assert calls["query"] == [("javax.servlet", ["javax.servlet"]), ("javax.persistence", ["javax.persistence"])]
+    # The src/test tree is filtered out; only the main-tree hit survives.
+    assert [o.file_path for o in manifest.occurrences] == [str(main_file), str(main_file)]
+    assert manifest.occurrences[0].package_name == "javax.servlet"

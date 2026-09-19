@@ -1,6 +1,6 @@
 """Utilities for LangGraph/LangChain agents and pipeline tools.
 
-Includes tool decorators, ChatOllama construction, LangChain message parsing,
+Includes tool decorators, LangChain message parsing,
 best-effort JSON extraction from noisy LLM output, and migration-plan numbering.
 """
 
@@ -12,10 +12,10 @@ import inspect
 import json
 import os
 import re
-from typing import Any
+import time
+from typing import Any, Callable, TypeVar
 
 from langchain_core.messages import BaseMessage, ToolMessage
-from langchain_ollama import ChatOllama
 
 from models import ValidationReport
 
@@ -62,17 +62,18 @@ def tool_guard(func):
     return wrapper
 
 
-def make_chat_ollama(*, temperature: float) -> ChatOllama:
-    """Build a ChatOllama client from MODEL / OLLAMA_BASE_URL / OLLAMA_NUM_CTX."""
-    model = os.getenv("MODEL")
-    if not model:
-        raise ValueError("MODEL env var is required for LangGraph/Ollama nodes")
-    return ChatOllama(
-        model=model,
-        temperature=temperature,
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "8192")),
-    )
+def message_text(message: BaseMessage) -> str:
+    """Plain text of a message whose content may be a string or a list of parts."""
+    content = message.content
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        chunks: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                chunks.append(part["text"])
+        return "\n".join(chunks)
+    return str(content)
 
 
 def parse_tool_content(raw: Any) -> Any:
@@ -153,3 +154,34 @@ def migration_plan_iteration(validation_report: ValidationReport | None) -> int:
     if validation_report is None:
         return 1
     return int(validation_report.iteration) + 2
+
+
+_T = TypeVar("_T")
+
+#: OpenRouter relays an upstream rejection as HTTP 400 with this message; the same
+#: request succeeds on the next attempt, so it is a transient fault, not a bad request.
+_TRANSIENT_PROVIDER_MARKERS = (
+    "Provider returned error",       # upstream 400 relayed by OpenRouter
+    "A Timeout Occurred",            # OpenRouter 504 gateway timeout
+    "'code': 504",
+    "'code': 502",
+)
+_RETRY_BACKOFF_SECONDS = (3.0, 10.0)
+
+
+def is_transient_provider_error(exc: BaseException) -> bool:
+    text = str(exc)
+    return any(marker in text for marker in _TRANSIENT_PROVIDER_MARKERS)
+
+
+def invoke_with_provider_retry(invoke: Callable[[], _T], *, attempts: int = 3) -> _T:
+    """Call ``invoke`` up to ``attempts`` times, retrying only transient provider rejections."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return invoke()
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if attempt == attempts or not is_transient_provider_error(exc):
+                raise
+            delay = _RETRY_BACKOFF_SECONDS[min(attempt - 1, len(_RETRY_BACKOFF_SECONDS) - 1)]
+            time.sleep(delay)
+    raise AssertionError("unreachable")

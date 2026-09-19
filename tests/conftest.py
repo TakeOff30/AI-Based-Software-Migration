@@ -9,8 +9,8 @@ from models import MigrationSpec, SBOMDiff, TestFailure, ValidationReport
 
 
 def pytest_configure() -> None:
-    # Graph modules build ChatOllama at import time; unit tests use mocks and never
-    # call Ollama, but collection still imports those modules.
+    # Graph modules build a chat model at import time; unit tests use mocks and
+    # never call a provider, but collection still imports those modules.
     os.environ.setdefault("MODEL", "test-model")
 
 

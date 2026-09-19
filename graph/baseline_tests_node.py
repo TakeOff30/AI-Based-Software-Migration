@@ -16,7 +16,7 @@ def baseline_tests_node(state: PipelineState) -> dict[str, Any]:
     result = execution.run_tests(
         spec.test_command,
         str(spec.target_repo_path),
-        timeout_seconds=120,
+        timeout_seconds=spec.test_timeout_s,
         truncate_tail_lines=_BASELINE_TAIL_LINES,
     )
     if isinstance(result, dict) and result.get("status") != "success":

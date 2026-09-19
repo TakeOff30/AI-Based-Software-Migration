@@ -1,7 +1,55 @@
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
+
+import os
 import httpx
 from bs4 import BeautifulSoup
 from tools.search_backend import active_backend
 from utils.agent_utils import tool_guard
+
+
+class LookupCache(Protocol):
+    """Record/replay seam; `candidate_retrieval.snapshot.SnapshotStore` satisfies it."""
+
+    def fetch(self, source: str, key: str, fetcher: Callable[[], Any]) -> Any: ...
+
+
+from utils.deadline import DeadlineExceeded, call_with_deadline
+
+LOOKUP_TIMEOUT_ENV = "LOOKUP_TIMEOUT_SECONDS"
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 45.0
+
+
+def lookup_timeout_seconds() -> float:
+    """Hard deadline for one external lookup made by an agent tool."""
+    return float(os.environ.get(LOOKUP_TIMEOUT_ENV) or DEFAULT_LOOKUP_TIMEOUT_SECONDS)
+
+@dataclass(frozen=True)
+class KnowledgeConfig:
+    ecosystem: str = "pypi"
+    cache: LookupCache | None = None
+
+
+_config = KnowledgeConfig()
+
+
+def configure(*, ecosystem: str = "pypi", cache: LookupCache | None = None) -> None:
+    """Set the ecosystem `fetch_changelog` serves and an optional lookup cache.
+
+    A reproducible run routes every network read through `cache`, so two
+    repetitions read the same registry page and the same changelog text.
+    """
+    global _config
+    _config = KnowledgeConfig(ecosystem=ecosystem, cache=cache)
+
+
+def _cached(source: str, key: str, fetcher: Callable[[], Any]) -> Any:
+    if _config.cache is None:
+        return fetcher()
+    return _config.cache.fetch(source, key, fetcher)
+
+_CHANGELOG_SOURCE = "pypi_metadata"
+_CHANGELOG_PAGE_SOURCE = "changelog_page"
 
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
@@ -46,12 +94,30 @@ def fetch_changelog(
           "content_available": true
         }
     """
+    if _config.ecosystem != "pypi":
+        return {
+            "status": "success",
+            "package": package_name,
+            "from_version": from_version,
+            "to_version": to_version,
+            "changelog_url": None,
+            "changelog_content": None,
+            "content_available": False,
+            "note": (
+                f"Changelog lookup is not available for the {_config.ecosystem} ecosystem; "
+                "use web_search for release notes."
+            ),
+        }
+
     pypi_url = f"https://pypi.org/pypi/{package_name}/json"
 
-    try:
+    def fetch_metadata() -> dict:
         response = httpx.get(pypi_url, follow_redirects=True, timeout=10.0)
         response.raise_for_status()
-        data = response.json()
+        return response.json()
+
+    try:
+        data = _cached(_CHANGELOG_SOURCE, package_name, fetch_metadata)
     except Exception as e:
         return {
             "status": "error",
@@ -74,7 +140,9 @@ def fetch_changelog(
             "content_available": False,
         }
 
-    changelog_content = _fetch_url_content(changelog_url)
+    changelog_content = _cached(
+        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_url_content(changelog_url)
+    )
 
     return {
         "status": "success",
@@ -120,7 +188,15 @@ def web_search(query: str, max_results: int = 5) -> dict:
         }
     """
     try:
-        results = active_backend().search(query, max_results)
+        backend = active_backend()
+        results = call_with_deadline(
+            lambda: backend.search(query, max_results), seconds=lookup_timeout_seconds()
+        )
+    except DeadlineExceeded:
+        return {
+            "status": "error",
+            "message": f"Search timed out after {lookup_timeout_seconds():.0f}s; proceed without it.",
+        }
     except Exception as e:
         return {"status": "error", "message": f"Search failed: {e}"}
 
