@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
@@ -19,10 +20,13 @@ from graph.migrator_findings import (
     collect_migrator_findings,
     to_prompt_json,
 )
+from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subgraphs.fixer_state import FixerGraphState
+from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
 from tools import diff_tools, filesystem
-from utils.agent_utils import extract_first_json_object, make_chat_ollama
+from utils.agent_utils import extract_first_json_object, invoke_with_provider_retry
+from utils.chat_models import make_chat_model
 from utils.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
@@ -115,7 +119,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
 
 def _build_fixer_migrator_agent():
     return create_agent(
-        model=make_chat_ollama(
+        model=make_chat_model(
             temperature=0.1,
             num_predict=fixer_num_predict(),
         ),
@@ -151,13 +155,29 @@ def _invoke_migrator_collecting_messages(
     return messages
 
 
+def _render_manifest(state: FixerGraphState) -> str:
+    """One line per file and member with its api_status; `*` marks members the failures name."""
+    raw = state.get("occurrence_manifest")
+    manifest = OccurrenceManifest.model_validate(raw) if isinstance(raw, dict) else raw
+    spec = state.get("migration_spec") or {}
+    root = Path(str(spec.get("target_repo_path") or "."))
+    last_test = state.get("last_test") or {}
+    error_text = "\n".join(
+        part for part in (
+            str(state.get("fixer_directives") or ""),
+            str(last_test.get("raw_output_tail") or "") if isinstance(last_test, dict) else "",
+        ) if part
+    )
+    return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
+
+
 def propose_patches_node(
     state: FixerGraphState,
     config: RunnableConfig,
 ) -> dict[str, Any]:
     """ReAct migrator pass; stores ``migrator_findings`` for the formatter."""
     spec_json = to_prompt_json(state.get("migration_spec"))
-    manifest_json = to_prompt_json(state.get("occurrence_manifest"))
+    manifest_text = _render_manifest(state)
     knowledge_json = to_prompt_json(state.get("knowledge"))
     prior_json = to_prompt_json(state.get("prior_proposed"))
     directives_json = to_prompt_json(state.get("fixer_directives"))
@@ -166,8 +186,7 @@ def propose_patches_node(
     user_message = (
         "Migration Specification:\n"
         f"{spec_json}\n\n"
-        "OccurrenceManifest:\n"
-        f"{manifest_json}\n\n"
+        f"{manifest_text}\n\n"
         "Knowledge notes (from prior web-search):\n"
         f"{knowledge_json}\n\n"
         "Prior ProposedPatchBatch (null on first run):\n"
@@ -187,7 +206,9 @@ def propose_patches_node(
         config,
         recursion_limit=_migrator_recursion_limit(),
     )
-    messages = _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
+    messages = invoke_with_provider_retry(
+        lambda: _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
+    )
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
     if state.get("fixer_directives") and not findings.get("essential_tool_outputs"):
         logger.warning(

@@ -1,0 +1,267 @@
+import argparse
+import json
+import logging
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
+from candidate_retrieval.datasets import FusedPairIndex, load_package_to_import
+from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
+from candidate_retrieval.datasets.import_map import SALM_IMPORT_MAP
+from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, for_name
+from candidate_retrieval.graph.keyword_extractor import extract_keywords
+from candidate_retrieval.pipeline import CandidateRetrievalPipeline
+from candidate_retrieval.ranking import (
+    AnalogicalGate,
+    EmptyPrior,
+    FeatureCollector,
+    SecurityScorer,
+)
+from candidate_retrieval.ranking.config import load_ranking_config
+from candidate_retrieval.services import (
+    DepsDevService,
+    ExploitabilityService,
+    MavenApiSurface,
+    OSVService,
+    PyPIApiSurface,
+    RegistryService,
+    search_libraries,
+)
+from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
+from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
+from utils.log_redaction import install_secret_redaction
+from tools.search_backend import set_search_backend
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# Registries that only accept a key as a query parameter would otherwise
+# have it logged verbatim by the HTTP client.
+install_secret_redaction()
+
+DEFAULT_SNAPSHOT_DIR = Path(os.getenv("CANDIDATE_RETRIEVAL_SNAPSHOT_DIR", "./snapshots"))
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Retrieve substitute dependencies, ranked by security metrics."
+    )
+    parser.add_argument("ecosystem", choices=ECOSYSTEM_NAMES, help="Package ecosystem.")
+    parser.add_argument("target_repo", help="Target repository path.")
+    parser.add_argument(
+        "library_name", help="Dependency name (pandas, or groupId:artifactId)."
+    )
+    parser.add_argument("library_version", help="Version currently in use.")
+    parser.add_argument("--top-k", type=int, default=10, help="Maximum candidates to return.")
+    parser.add_argument(
+        "--mode",
+        choices=[mode.value for mode in SnapshotMode],
+        default=SnapshotMode.LIVE.value,
+        help="live: call out freely. record: keep every answer. replay: snapshot only.",
+    )
+    parser.add_argument(
+        "--snapshot-id",
+        default=date.today().isoformat(),
+        help="Names the snapshot and the corpus a run reads (default: today).",
+    )
+    parser.add_argument(
+        "--snapshot-dir",
+        type=Path,
+        default=DEFAULT_SNAPSHOT_DIR,
+        help="Root holding recorded lookups and frozen corpora.",
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Where to write the run manifest (default: alongside the snapshot).",
+    )
+    parser.add_argument(
+        "--skip-codeql",
+        action="store_true",
+        help="Skip CodeQL and run without usage rows.",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=DEFAULT_DATA_DIR,
+        help="Holds the co-migration prior and the package->import map.",
+    )
+    parser.add_argument(
+        "--no-prior",
+        action="store_true",
+        help="Ignore the co-migration prior; every pair looks cold-start.",
+    )
+    return parser.parse_args()
+
+
+def _load_prior(args: argparse.Namespace):
+    """The prior is a gate feature and a tie-break, never a requirement.
+
+    Its absence is a supported configuration, not an error: a pair with no recorded
+    migration history is exactly the cold-start case web discovery exists to cover.
+    """
+    path = Path(args.data_dir) / PRIOR_FILENAME
+    if args.no_prior or not path.exists():
+        logger.info("Running without a co-migration prior (%s)", path)
+        return EmptyPrior()
+
+    prior = FusedPairIndex.load(path)
+    logger.info("Loaded co-migration prior: %s", prior.stats())
+    return prior
+
+
+def _load_import_map(args: argparse.Namespace) -> dict[str, str]:
+    path = Path(args.data_dir) / "salmc" / SALM_IMPORT_MAP
+    return load_package_to_import(path) if path.exists() else {}
+
+
+def _codeql_rows(args: argparse.Namespace, ecosystem: Ecosystem, ref) -> list[dict[str, str]]:
+    if args.skip_codeql:
+        logger.info("Skipping CodeQL analysis")
+        return []
+
+    prefixes = ecosystem.code_prefixes(ref)
+    logger.info("CodeQL analysis repo=%s prefixes=%s", args.target_repo, prefixes)
+    return CodeQLAnalyzer(ecosystem).analyse(args.target_repo, prefixes, label=ref.name)
+
+
+def _corpus_dir(args: argparse.Namespace) -> Path:
+    return Path(args.snapshot_dir) / "corpus" / args.snapshot_id / args.ecosystem
+
+
+def _install_search_backend(args: argparse.Namespace) -> tuple[str | None, set[str] | None]:
+    """Point `web_search` at the frozen corpus when replaying.
+
+    Returns the corpus id for the manifest and the citable doc ids, or `(None, None)`
+    in live mode, where results carry no ids and citations cannot be verified.
+    """
+    if args.mode != SnapshotMode.REPLAY.value:
+        return None, None
+
+    corpus = FrozenCorpus.open(_corpus_dir(args))
+    set_search_backend(CorpusSearchBackend(corpus))
+    logger.info("Replaying against corpus %s (%d documents)", corpus.corpus_id, corpus.size)
+    return corpus.corpus_id, corpus.doc_ids
+
+
+def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
+    if ecosystem.name == "maven":
+        return MavenApiSurface(ecosystem, store)
+    return PyPIApiSurface(ecosystem, store)
+
+
+def main() -> int:
+    args = _parse_args()
+    ecosystem = for_name(args.ecosystem, import_map=_load_import_map(args))
+    ref = ecosystem.ref(args.library_name, args.library_version)
+
+    corpus_id, known_evidence_ids = _install_search_backend(args)
+    store = SnapshotStore(
+        root=Path(args.snapshot_dir) / "store",
+        snapshot_id=args.snapshot_id,
+        mode=SnapshotMode(args.mode),
+    )
+    ranking_config = load_ranking_config()
+    recorder = ManifestRecorder(
+        snapshot_id=args.snapshot_id,
+        mode=SnapshotMode(args.mode),
+        model=os.getenv("MODEL", "unknown"),
+        corpus_id=corpus_id,
+        ranking_weights=ranking_config.weight_values(),
+    )
+
+    codeql_rows = _codeql_rows(args, ecosystem, ref)
+    logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
+
+    semantic, search_queries = extract_keywords(
+        codeql_rows, ref.name, args.library_version, k_queries=6
+    )
+    libraries_io_hits = search_libraries(
+        semantic.keywords, platform=ecosystem.libraries_io_platform
+    )
+
+    osv = OSVService(ecosystem, store)
+    deps_dev = DepsDevService(ecosystem, store)
+    registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
+
+    pipeline = CandidateRetrievalPipeline(
+        ecosystem,
+        osv=osv,
+        gate=AnalogicalGate(
+            ecosystem,
+            api_surface=_api_surface(ecosystem, store),
+            source_members=[row["memberName"] for row in codeql_rows if row.get("memberName")],
+            prior=_load_prior(args),
+            health=registry,
+            config=ranking_config,
+        ),
+        features=FeatureCollector(
+            ecosystem,
+            osv=osv,
+            deps_dev=deps_dev,
+            exploitability=ExploitabilityService(store),
+        ),
+        ranker=SecurityScorer(ranking_config),
+    )
+
+    try:
+        candidates = pipeline.run(
+            ref,
+            search_queries=search_queries,
+            libraries_io_hits=libraries_io_hits,
+            capabilities=semantic.capabilities,
+            codeql_rows=codeql_rows,
+            top_k=args.top_k,
+            known_evidence_ids=known_evidence_ids,
+            callbacks=[recorder.callback_handler(stage="candidate_retrieval")],
+        )
+    except Exception as exc:
+        recorder.record_error(f"{type(exc).__name__}: {exc}")
+        recorder.set_store_hashes(store.content_hashes())
+        recorder.write(args.manifest or _default_manifest_path(args))
+        raise
+
+    recorder.set_store_hashes(store.content_hashes())
+    manifest_path = recorder.write(args.manifest or _default_manifest_path(args))
+
+    print(
+        json.dumps(
+            {
+                "ecosystem": ecosystem.name,
+                "source": {"name": ref.name, "version": args.library_version},
+                "snapshot_id": args.snapshot_id,
+                "corpus_id": corpus_id,
+                "manifest": str(manifest_path),
+                "codeql_rows": len(codeql_rows),
+                "keywords": semantic.model_dump(),
+                "candidates": candidates.model_dump(),
+            },
+            indent=2,
+            default=str,
+        )
+    )
+    logger.info("Pipeline complete: %d candidates", len(candidates.candidates))
+    return 0
+
+
+def _default_manifest_path(args: argparse.Namespace) -> Path:
+    return (
+        Path(args.snapshot_dir)
+        / "runs"
+        / args.snapshot_id
+        / f"{args.ecosystem}_{args.library_name.replace(':', '_')}.json"
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

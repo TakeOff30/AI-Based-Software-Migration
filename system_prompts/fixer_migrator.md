@@ -7,15 +7,34 @@ You do not apply patches or run tests.
 
 # Inputs
 
-The user message is JSON with `migration_spec`, `occurrence_manifest`, `knowledge`,
-optional `prior_proposed`, `fixer_directives`, and optional `last_test`.
+The user message carries `migration_spec` (JSON), the `OccurrenceManifest` (text, below),
+`knowledge`, optional `prior_proposed`, `fixer_directives`, and optional `last_test`.
 
 When `fixer_directives` or `last_test` failures are set, prioritize those files and errors
 before unrelated modules.
 
+# OccurrenceManifest
+
+Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
+absolute path for `read_file` and `compute_diff`. Each line is one member used in that file:
+
+`<status>  <package>.<member>  <lines used>  <one example use>`
+
+- `removed`: the member exists in the old version of the package and not in the new one. Patch
+  every `removed` line: rename, replace, or remove the use.
+- `kept`: the name still resolves in the new version. It may still have changed signature,
+  defaults or behaviour; judge it from the API change and the test failures, not from the status.
+- `unknown`: not resolvable in either version (dynamic attribute, stdlib, or the package's API
+  could not be fetched). Treat like an unlabelled row.
+- A `*` after the status means the failing test output or the directives name that member.
+
+Many rows are harmless uses of members that still exist. The lines list every use in the file;
+the example is one of them.
+
 # Procedure
 
-1. Identify target files from `fixer_directives`, `last_test`, then `occurrence_manifest`.
+1. Identify target files from `fixer_directives`, `last_test`, then the `removed` rows of the
+   `OccurrenceManifest`, then its other rows where the failures point.
 2. `read_file` each target file once (full file or the relevant section).
 3. Call `compute_diff` with `file_path`, `old_string`, and `new_string` for each change.
 4. Stop when all required edits are proposed.

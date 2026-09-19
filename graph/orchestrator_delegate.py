@@ -45,7 +45,8 @@ from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_utils import make_chat_ollama
+from utils.chat_models import make_chat_model
+from utils.agent_utils import invoke_with_provider_retry
 from utils.budget_tracker import BudgetTracker
 
 T = TypeVar("T", bound=BaseModel)
@@ -136,16 +137,18 @@ def _invoke_agent_with_structured_repair(
     agent_name: str,
 ) -> T:
     """Invoke an agent once; on parse failure, one repair turn with the validation error."""
-    result = agent.invoke({"messages": initial_messages}, config)
+    result = invoke_with_provider_retry(lambda: agent.invoke({"messages": initial_messages}, config))
     parsed, error = _parse_structured_candidate(_structured_from_agent_result(result), schema)
     if parsed is not None:
         return parsed
 
     repair_error = error or "unknown parse error"
     prior_messages = list(result.get("messages") or initial_messages)
-    repair_result = agent.invoke(
-        {"messages": prior_messages + [_repair_message(schema, repair_error)]},
-        config,
+    repair_result = invoke_with_provider_retry(
+        lambda: agent.invoke(
+            {"messages": prior_messages + [_repair_message(schema, repair_error)]},
+            config,
+        )
     )
     parsed2, error2 = _parse_structured_candidate(
         _structured_from_agent_result(repair_result),
@@ -181,7 +184,7 @@ def invoke_code_reviewer(
     """Run code-reviewer-agent and merge OccurrenceManifest onto the blackboard."""
     instructions = orchestrator_instructions if orchestrator_instructions is not None else orchestrator_hints
     agent = create_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_model(temperature=0.1),
         tools=code_reviewer_tools(),
         system_prompt=code_reviewer_system_prompt,
         response_format=OccurrenceManifest,
@@ -225,7 +228,7 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_ollama(temperature=0.1),
+        model=make_chat_model(temperature=0.1),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,
@@ -327,7 +330,7 @@ def invoke_patch_reviewer(
         }
 
     agent = create_agent(
-        model=make_chat_ollama(
+        model=make_chat_model(
             temperature=0.1,
             num_predict=patch_reviewer_num_predict(),
         ),

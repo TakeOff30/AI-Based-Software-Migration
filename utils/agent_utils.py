@@ -12,7 +12,8 @@ import inspect
 import json
 import os
 import re
-from typing import Any
+import time
+from typing import Any, Callable, TypeVar
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_ollama import ChatOllama
@@ -211,3 +212,32 @@ def extract_last_valid_json(text: str) -> dict[str, Any] | None:
         except json.JSONDecodeError:
             continue
     return None
+
+
+_T = TypeVar("_T")
+
+#: Provider-side noise worth one more try; anything else is a real fault.
+_TRANSIENT_PROVIDER_MARKERS = (
+    "Provider returned error",       # upstream 400 relayed by OpenRouter
+    "A Timeout Occurred",            # OpenRouter 504 gateway timeout
+    "'code': 504",
+    "'code': 502",
+)
+_RETRY_BACKOFF_SECONDS = (5, 20)
+
+
+def is_transient_provider_error(exc: BaseException) -> bool:
+    text = str(exc)
+    return any(marker in text for marker in _TRANSIENT_PROVIDER_MARKERS)
+
+
+def invoke_with_provider_retry(invoke: Callable[[], _T], *, attempts: int = 3) -> _T:
+    """Call ``invoke`` up to ``attempts`` times, retrying only transient provider rejections."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return invoke()
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if attempt == attempts or not is_transient_provider_error(exc):
+                raise
+            time.sleep(_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(_RETRY_BACKOFF_SECONDS) - 1)])
+    raise AssertionError("unreachable")

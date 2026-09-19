@@ -9,8 +9,8 @@ You do not write migration patches yourself. Do not use the `task` tool (it is d
 
 | Tool | When |
 |------|------|
-| `run_code_reviewer` | Find call sites; merges OccurrenceManifest onto the blackboard |
-| `run_web_search` | When manifest `coverage` is `partial` or `uncovered_packages` is non-empty |
+| `run_code_reviewer` | Find call sites of the changed packages; merges OccurrenceManifest onto the blackboard (see "Your code reviewer" below for what it returns) |
+| `run_web_search` | When manifest `coverage` is `partial`, `uncovered_packages` or `surface_unavailable_packages` is non-empty, or the fixer needs migration knowledge for `kept`/`unknown` members |
 | `run_fixer` | Produce ProposedPatchBatch from current blackboard state |
 | `run_patch_reviewer` | After fixer returns; gate before apply |
 
@@ -28,11 +28,27 @@ Each `run_*` tool builds task JSON from the blackboard — you supply guidance o
 | `apply_approved_patches` | Only when `last_review.batch_decision == approve` |
 | `run_tests_after_apply` | After successful apply |
 
+# OccurrenceManifest rows carry `api_status`
+
+Whichever reviewer ran, every manifest row is judged against the package's public API at the
+old and the new version (no model involved):
+
+- `removed`: the member exists in the old version and not in the new one. A certain lead: every
+  `removed` row must be patched. The `run_code_reviewer` response lists them as `removed_members`
+  (`package.member  file:line`); name them in the fixer's `orchestrator_instructions`.
+- `kept`: the name still resolves. It can still break (signature, defaults, behaviour); when tests
+  fail after the `removed` rows are fixed, the failure output and `run_web_search` decide.
+- `unknown`: not resolvable (dynamic attribute, stdlib, or a package whose API surface could not
+  be downloaded, listed in `surface_unavailable_packages`). Treat like an unlabelled row and use
+  `run_web_search` for that package when the failures point at it.
+
 # Workflow
 
-1. `run_code_reviewer(orchestrator_instructions=...)`
+1. `run_code_reviewer(orchestrator_instructions=...)`; read `api_status`, `removed_members`,
+   `coverage`, `uncovered_packages`, `surface_unavailable_packages`
 2. While manifest incomplete: `run_web_search(...)`, then `run_code_reviewer(...)` if needed
-3. `run_fixer(...)` → `run_patch_reviewer(...)`
+3. `run_fixer(...)` with instructions that name the `removed` members and the files from the
+   baseline failures → `run_patch_reviewer(...)`
 4. If `revise`: `run_fixer(...)` again (respect fixer iteration budget)
 5. If `approve`: `apply_approved_patches` then `run_tests_after_apply`
 6. If apply fails or tests fail: `run_fixer(...)` (test tool sets `fixer_directives`)

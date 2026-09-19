@@ -68,3 +68,34 @@ uv run python -m evaluation.timemachine_runner --limit 3
 ```
 
 *NOTE*: To validate the migration, the single tasks' container gets executed and automatically runs unit tests. This container is executed by the agents that run on the agentic-pipeline container. The tasks' container is executed by the same Docker deamon running on the main host and needs to "see" the migrated code. To enable this, volumes containing the source and target repo are mounted and shared between the host, the agentic-pipeline container and the single tasks' containers.
+
+## Comparing the two code reviewers
+
+`CODE_RETRIEVER=codeql` (default) or `CODE_RETRIEVER=llm` selects how the orchestrator's
+`run_code_reviewer` finds call sites; every row also carries `api_status` from the package's API at
+both versions. Docker image tags and the clone directory are scoped by `orchestrator_<retriever>`
+(`BENCH_WORKSPACE_DIR` overrides the directory), so two variants can run in parallel:
+
+```bash
+CODE_RETRIEVER=codeql BENCH_WORKSPACE_DIR=workspace/repos_a \
+    uv run python -m evaluation.timemachine_runner --limit 20 --results-jsonl evaluation/results/orch_codeql.jsonl &
+CODE_RETRIEVER=llm BENCH_WORKSPACE_DIR=workspace/repos_b \
+    uv run python -m evaluation.timemachine_runner --limit 20 --results-jsonl evaluation/results/orch_llm.jsonl &
+```
+
+Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (default 3600); the
+runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record
+`pipeline: orchestrator`, `retriever`, `duration_seconds`, the orchestrator's `pipeline_*` budget
+fields, `occurrence_count`, `search_summary` and the repo-relative `occurrences` (with `api_path`
+and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the manifest
+against the gold patch (`precision`, `recall`, `removed_precision`, `removed_recall`).
+Compare runs with:
+
+```bash
+uv run python -m evaluation.compare_retrievers --run codeql=evaluation/results/orch_codeql.jsonl --run llm=evaluation/results/orch_llm.jsonl --per-task
+```
+
+The task loader applies the benchmark's `patch` and `test_patch` with `git apply -p0`, and the
+pytest `--lf` cache is cleared before every test run so the final Docker verification executes the
+whole suite. Run benchmarks with `AGENTOPS_API_KEY` unset and `PIPELINE_PROJECT_ROOT` pointing at the
+checkout when running outside the compose container.

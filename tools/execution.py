@@ -1,6 +1,32 @@
+import shutil
 import subprocess
 from pathlib import Path
 from utils.agent_utils import tool_guard
+
+_CACHE_DIR_NAME = ".pytest_cache"
+_SKIP_DIRS = frozenset({".venv", "venv", "node_modules", "site-packages", ".git"})
+
+
+def clear_test_caches(root: Path | str) -> int:
+    """Delete every `.pytest_cache` under ``root`` (outside dependency trees); return the count.
+
+    A repo whose pytest config enables `--lf` re-runs only the previously failed
+    tests when the cache is present. The cache written by one validation run lived
+    on in the mounted repo, so the final Docker verification of
+    `Shokr/orderingSystem` executed 6 of 15 tests and "passed". Upstream runs in a
+    fresh container and never sees that cache; clearing it restores the same
+    semantics.
+    """
+    root = Path(root)
+    if not root.exists():
+        return 0
+    removed = 0
+    for cache in root.rglob(_CACHE_DIR_NAME):
+        if any(part in _SKIP_DIRS for part in cache.relative_to(root).parts):
+            continue
+        shutil.rmtree(cache, ignore_errors=True)
+        removed += 1
+    return removed
 
 
 @tool_guard
@@ -21,6 +47,7 @@ def run_tests(
     if not cwd.exists():
         return {"status": "error", "message": f"Working directory not found: {working_directory}"}
 
+    clear_test_caches(cwd)
     try:
         result = subprocess.run(
             test_command, shell=True, cwd=str(cwd),

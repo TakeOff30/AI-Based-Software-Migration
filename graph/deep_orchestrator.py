@@ -25,8 +25,10 @@ from graph.subagents.fixer import build_fixer_compiled_subagent
 from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
-from system_prompts import orchestrator_system_prompt
-from utils.agent_utils import make_chat_ollama
+from graph.retriever_choice import resolve_code_retriever
+from system_prompts import orchestrator_system_prompt_for
+from utils.agent_utils import invoke_with_provider_retry
+from utils.chat_models import make_chat_model
 from utils.budget_tracker import (
     BudgetExceeded,
     BudgetTracker,
@@ -95,6 +97,7 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "max_retries": spec.max_retries,
         },
         "baseline_passed": board.baseline.passed if board.baseline else None,
+        "code_reviewer": resolve_code_retriever(),
         "run_tools": [
             "run_code_reviewer",
             "run_web_search",
@@ -190,7 +193,8 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_ollama(temperature=0.1)
+    retriever = resolve_code_retriever()
+    model = make_chat_model(temperature=0.1)
     subagents = [
         build_code_reviewer_subagent(),
         build_web_search_subagent(),
@@ -199,8 +203,8 @@ def build_orchestrator_agent(
     ]
     return create_deep_agent(
         model=model,
-        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
-        system_prompt=orchestrator_system_prompt,
+        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks, retriever=retriever),
+        system_prompt=orchestrator_system_prompt_for(retriever),
         subagents=subagents,
         name="migration_orchestrator",
     )
@@ -247,9 +251,11 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         {"user_message_chars": len(user_message)},
     )
     try:
-        result = agent.invoke(
-            {"messages": [HumanMessage(content=user_message)]},
-            started_config,
+        result = invoke_with_provider_retry(
+            lambda: agent.invoke(
+                {"messages": [HumanMessage(content=user_message)]},
+                started_config,
+            )
         )
         log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:

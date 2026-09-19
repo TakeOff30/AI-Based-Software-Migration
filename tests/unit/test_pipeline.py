@@ -823,7 +823,7 @@ def test_run_code_reviewer_returns_error_without_blocking(monkeypatch):
         raise ValueError("reviewer failed")
 
     monkeypatch.setattr("graph.orchestrator_tools.invoke_code_reviewer", _fail)
-    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker, retriever="llm")
     assert ctx.run_code_reviewer()["status"] == "error"
     assert ctx.run_code_reviewer()["status"] == "error"
     assert calls["count"] == 2

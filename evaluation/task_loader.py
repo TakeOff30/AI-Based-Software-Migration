@@ -30,7 +30,11 @@ def prepare_task_repo(task: dict, workspace_dir: Path) -> tuple[Path, Path]:
         shutil.rmtree(target_path)
     shutil.copytree(source_path, target_path)
 
+    # Upstream (`03_apply_patches.sh`) applies both before the agent runs: the
+    # setup patch unpins dependencies, the test patch updates the suite to the new
+    # API. Without the second one a correct migration still fails its own tests.
     _apply_patch(task["patch"], target_path)
+    _apply_patch(task.get("test_patch") or "", target_path)
 
     return source_path, target_path
 
@@ -51,21 +55,13 @@ def _clone_at_commit(repo_url: str, commit_hash: str, dest: Path) -> None:
 
 
 def _apply_patch(patch: str, repo_dir: Path) -> None:
-    """Apply a TimeMachine benchmark patch using full repo-relative paths (-p0)."""
+    """Apply a benchmark patch. Paths are literal (`-p0`), as in the upstream harness."""
+    if not patch.strip():
+        return
     with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as f:
         f.write(patch)
         patch_file = f.name
     try:
-        result = subprocess.run(
-            ["git", "apply", "-p0", "--whitespace=nowarn", "--verbose", patch_file],
-            cwd=repo_dir,
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            raise RuntimeError(
-                f"git apply failed in {repo_dir} (exit {result.returncode}).\n{detail}"
-            )
+        subprocess.run(["git", "apply", "-p0", patch_file], cwd=repo_dir, check=True)
     finally:
         os.unlink(patch_file)

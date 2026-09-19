@@ -32,3 +32,9 @@ evaluation/results/*
 # cloned benchmark repos
 workspace/repos/
 
+
+# runtime artefacts
+workspace/
+logs/
+snapshots/
+evaluation/results/*

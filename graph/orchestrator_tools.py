@@ -14,7 +14,11 @@ from graph.orchestrator_delegate import (
     invoke_patch_reviewer,
     invoke_web_search,
 )
+from graph.api_status import annotate_blackboard_manifest
 from graph.blackboard_utils import merge_patch_review
+from graph.codeql_code_reviewer import CODEQL_REVIEWER_NAME, invoke_codeql_code_reviewer, review_response
+from graph.retriever_choice import RETRIEVER_CODEQL, resolve_code_retriever
+from graph.subagents.code_reviewer import CODE_REVIEWER_AGENT_NAME
 from graph.pipeline_errors import (
     SubagentOutputError,
     SubagentPreconditionError,
@@ -53,11 +57,32 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
     }
 
 
+#: What the orchestrator is told `run_code_reviewer` does, per reviewer. The tool
+#: is the same; what comes back and how far instructions reach differ.
+RUN_CODE_REVIEWER_DESCRIPTIONS = {
+    RETRIEVER_CODEQL: (
+        "Deterministic CodeQL scan of the target repo (no model): every use of every "
+        "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
+        "the package's API at the old and new version. Merges the OccurrenceManifest onto "
+        "the blackboard and returns coverage, per-status counts and the removed members "
+        "with their files. Same result on every call; orchestrator_instructions do not "
+        "change what is found."
+    ),
+    "llm": (
+        "Run code-reviewer-agent from the current blackboard (built-in task JSON): a ReAct "
+        "agent searches the target repo for call sites of changed packages and returns an "
+        "OccurrenceManifest, then each row is marked api_status removed/kept/unknown "
+        "against the package's API at both versions."
+    ),
+}
+
+
 @dataclass
 class OrchestratorToolContext:
     board: Blackboard
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
+    retriever: str = RETRIEVER_CODEQL
     _reviewer_failed_for_wave: int | None = None
 
     def _check_llm_budget(self) -> None:
@@ -105,17 +130,26 @@ class OrchestratorToolContext:
         return build_test_run_tool_response(snapshot)
 
     def run_code_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
-        """Run code-reviewer-agent from the current blackboard (built-in task JSON)."""
+        """Locate call sites of the changed packages and merge the OccurrenceManifest onto the blackboard."""
         self._check_llm_budget()
+        if self.retriever == RETRIEVER_CODEQL:
+            try:
+                return invoke_codeql_code_reviewer(self.board)
+            except Exception as exc:
+                return subagent_error_from_exception(CODEQL_REVIEWER_NAME, exc)
         try:
-            return invoke_code_reviewer(
+            response = invoke_code_reviewer(
                 self.board,
                 self.tracker,
                 orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
         except Exception as exc:
-            return subagent_error_from_exception("code-reviewer-agent", exc)
+            return subagent_error_from_exception(CODE_REVIEWER_AGENT_NAME, exc)
+        # The agent's rows get the same API-status judgement as CodeQL's, so the
+        # orchestrator and fixer read one vocabulary whichever reviewer ran.
+        annotation = annotate_blackboard_manifest(self.board)
+        return {**response, **review_response(self.board, CODE_REVIEWER_AGENT_NAME, annotation)}
 
     def run_web_search(
         self,
@@ -230,12 +264,16 @@ def build_orchestrator_tools(
     board: Blackboard,
     tracker: BudgetTracker,
     callbacks: list[BaseCallbackHandler] | None = None,
+    retriever: str | None = None,
 ) -> list[StructuredTool]:
     """Tools bound to a single run's blackboard and budget tracker."""
-    ctx = OrchestratorToolContext(board=board, tracker=tracker, callbacks=callbacks)
+    chosen = resolve_code_retriever(retriever)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker, callbacks=callbacks, retriever=chosen)
     return [
         StructuredTool.from_function(ctx.read_blackboard_status),
-        StructuredTool.from_function(ctx.run_code_reviewer),
+        StructuredTool.from_function(
+            ctx.run_code_reviewer, description=RUN_CODE_REVIEWER_DESCRIPTIONS[chosen]
+        ),
         StructuredTool.from_function(ctx.run_web_search),
         StructuredTool.from_function(ctx.run_fixer),
         StructuredTool.from_function(ctx.run_patch_reviewer),

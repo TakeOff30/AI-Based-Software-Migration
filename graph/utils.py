@@ -323,7 +323,7 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     test_result = execution.run_tests(
         spec.test_command,
         str(spec.target_repo_path),
-        timeout_seconds=120,
+        timeout_seconds=spec.test_timeout_s,
         truncate_tail_lines=_TEST_TAIL_LINES,
     )
     if not isinstance(test_result, dict):

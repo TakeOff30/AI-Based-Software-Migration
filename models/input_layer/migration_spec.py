@@ -7,6 +7,10 @@ from pathlib import Path
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
 
+    # Package ecosystem of the repository: selects the CodeQL pack, the test-path
+    # rule and which source files count as migratable.
+    ecosystem: Literal["pypi", "maven"] = "pypi"
+
     # source_sbom: SBOM
     # target_sbom: SBOM
     sbom_diff: SBOMDiff
@@ -20,7 +24,13 @@ class MigrationSpec(BaseModel):
     python_executable: Optional[Path] = None
 
     test_command: str
+    #: Wall-clock cap for one run of `test_command`. Large suites need more than the default.
+    test_timeout_s: int = 120
     python_version: str
+
+    # CodeQL prefixes to scan for occurrences: import roots for pypi, package prefixes
+    # for maven. When None they are derived from the SBOM diff (pypi only).
+    scan_prefixes: list[str] | None = None
 
     # Caps how many validation reports may be emitted before the pipeline stops retrying
     # (see migration.max_retries in pipeline.toml).

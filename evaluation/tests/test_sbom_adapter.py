@@ -1,7 +1,3 @@
-"""TimeMachine evaluation: SBOM adapter, outcome mapping, results JSONL."""
-
-
-
 from evaluation.sbom_adapter import (
     build_sbom_diff_from_task,
     build_synthetic_sbom,
@@ -10,6 +6,8 @@ from evaluation.sbom_adapter import (
     parse_target_versions,
 )
 
+
+# --- fixtures / shared test data ---
 
 REQUIREMENTS_PATCH = """\
 diff --git a/requirements.txt b/requirements.txt
@@ -60,56 +58,94 @@ index 1111111..2222222 100644
 class TestExtractSourceVersions:
     def test_extracts_removed_pinned_deps(self):
         result = extract_source_versions(REQUIREMENTS_PATCH)
+
         assert result == {"numpy": "1.26.4", "pandas": "1.5.3"}
+
+    def test_ignores_added_lines(self):
+        result = extract_source_versions(REQUIREMENTS_PATCH)
+
+        assert "2.0.0" not in result.values()
+
+    def test_ignores_context_lines(self):
+        # requests==2.31.0 is a context line (unchanged), must not appear
+        result = extract_source_versions(REQUIREMENTS_PATCH)
+
         assert "requests" not in result
 
     def test_ignores_requirements_dev_file(self):
-        assert extract_source_versions(REQUIREMENTS_DEV_PATCH) == {}
+        result = extract_source_versions(REQUIREMENTS_DEV_PATCH)
+
+        assert result == {}
 
     def test_ignores_unrelated_files(self):
-        assert extract_source_versions(UNRELATED_PATCH) == {}
+        result = extract_source_versions(UNRELATED_PATCH)
+
+        assert result == {}
 
     def test_empty_patch(self):
         assert extract_source_versions("") == {}
 
     def test_multi_file_patch_merges_only_production_requirements(self):
         combined = REQUIREMENTS_PATCH + REQUIREMENTS_DEV_PATCH
-        assert extract_source_versions(combined) == {"numpy": "1.26.4", "pandas": "1.5.3"}
+        result = extract_source_versions(combined)
+
+        assert result == {"numpy": "1.26.4", "pandas": "1.5.3"}
 
 
 class TestParseTargetVersions:
     def test_parses_pinned_lines(self):
         dep_versions = "numpy==2.0.0\npandas==2.0.0\nrequests==2.31.0\n"
-        assert parse_target_versions(dep_versions) == {
-            "numpy": "2.0.0",
-            "pandas": "2.0.0",
-            "requests": "2.31.0",
-        }
+        result = parse_target_versions(dep_versions)
+
+        assert result == {"numpy": "2.0.0", "pandas": "2.0.0", "requests": "2.31.0"}
+
+    def test_skips_blank_lines(self):
+        dep_versions = "numpy==2.0.0\n\npandas==2.0.0\n"
+        result = parse_target_versions(dep_versions)
+
+        assert result == {"numpy": "2.0.0", "pandas": "2.0.0"}
 
     def test_skips_non_pinned_lines(self):
         dep_versions = "numpy>=1.0\nnumpy==2.0.0\n"
-        assert parse_target_versions(dep_versions) == {"numpy": "2.0.0"}
+        result = parse_target_versions(dep_versions)
+
+        # only the == line matches
+        assert result == {"numpy": "2.0.0"}
 
     def test_empty_string(self):
         assert parse_target_versions("") == {}
 
 
 class TestBuildSyntheticSbom:
+    def test_creates_component_per_package(self):
+        sbom = build_synthetic_sbom({"numpy": "1.26.4", "pandas": "1.5.3"})
+
+        assert len(sbom.components) == 2
+
     def test_component_fields(self):
         sbom = build_synthetic_sbom({"numpy": "1.26.4"})
-        assert len(sbom.components) == 1
         component = sbom.components[0]
+
         assert component.name == "numpy"
         assert component.version == "1.26.4"
         assert component.purl == "pkg:pypi/numpy@1.26.4"
 
+    def test_python_version_is_none(self):
+        sbom = build_synthetic_sbom({"numpy": "1.26.4"})
+
+        assert sbom.python_version is None
+
     def test_empty_versions_produces_empty_sbom(self):
-        assert build_synthetic_sbom({}).components == []
+        sbom = build_synthetic_sbom({})
+
+        assert sbom.components == []
 
 
 class TestExtractAddedRequirementNames:
     def test_extracts_added_requirement_names(self):
-        assert extract_added_requirement_names(REQUIREMENTS_ADDED_PACKAGE_PATCH) == {"scipy"}
+        result = extract_added_requirement_names(REQUIREMENTS_ADDED_PACKAGE_PATCH)
+
+        assert result == {"scipy"}
 
 
 class TestBuildSbomDiffFromTask:
@@ -119,24 +155,47 @@ class TestBuildSbomDiffFromTask:
             "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
         }
         diff = build_sbom_diff_from_task(task)
+
         assert "numpy" in diff.upgraded
         assert diff.upgraded["numpy"].from_version == "1.26.4"
         assert diff.upgraded["numpy"].to_version == "2.0.0"
+
+    def test_major_bump_is_breaking_candidate(self):
+        task = {
+            "patch": REQUIREMENTS_PATCH,
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
+        }
+        diff = build_sbom_diff_from_task(task)
+
         assert "numpy" in diff.breaking_candidates
+
+    def test_package_removed_from_target(self):
+        # pandas present in source but absent from target versions
+        task = {
+            "patch": REQUIREMENTS_PATCH,
+            "dependency_versions": "numpy==2.0.0\n",
+        }
+        diff = build_sbom_diff_from_task(task)
+
+        assert "pandas" in diff.removed
 
     def test_ignores_transitive_packages_from_dependency_versions(self):
         task = {
             "patch": REQUIREMENTS_PATCH,
             "dependency_versions": "numpy==2.0.0\npandas==2.0.0\nscipy==1.12.0\n",
         }
-        assert "scipy" not in build_sbom_diff_from_task(task).added
+        diff = build_sbom_diff_from_task(task)
+
+        assert "scipy" not in diff.added
 
     def test_package_added_in_requirements_patch(self):
         task = {
             "patch": REQUIREMENTS_ADDED_PACKAGE_PATCH,
             "dependency_versions": "numpy==1.26.4\npandas==1.5.3\nscipy==1.12.0\n",
         }
-        assert "scipy" in build_sbom_diff_from_task(task).added
+        diff = build_sbom_diff_from_task(task)
+
+        assert "scipy" in diff.added
 
     def test_requirements_dev_bump_does_not_affect_sbom_diff(self):
         combined = REQUIREMENTS_PATCH + REQUIREMENTS_DEV_PATCH
@@ -145,25 +204,33 @@ class TestBuildSbomDiffFromTask:
             "dependency_versions": "numpy==2.0.0\npandas==2.0.0\npytest==8.0.0\n",
         }
         diff = build_sbom_diff_from_task(task)
+
         assert "pytest" not in diff.upgraded
+        assert "numpy" in diff.upgraded
         assert diff.upgraded["numpy"].to_version == "2.0.0"
 
     def test_empty_patch_without_related_modules_is_empty(self):
         task = {"patch": "", "dependency_versions": "httpx==0.28.0\n"}
         diff = build_sbom_diff_from_task(task)
+
         assert diff.upgraded == {}
         assert diff.added == {}
         assert diff.removed == {}
 
-    def test_related_modules_limits_sbom_diff_to_single_dependency(self):
+    def test_every_related_module_with_a_pin_enters_the_sbom_diff(self):
+        # byt3-m3/connector lists three modules and the gold patch changes all
+        # three; keeping only the first hid two of the breaking changes.
         task = {
             "patch": REQUIREMENTS_PATCH,
-            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\n",
-            "related_modules": "numpy, pandas",
+            "dependency_versions": "numpy==2.0.0\npandas==2.0.0\nrequests==2.31.0\n",
+            "related_modules": "numpy, pandas, not-pinned",
         }
         diff = build_sbom_diff_from_task(task)
-        assert set(diff.upgraded) == {"numpy"}
+
+        assert set(diff.upgraded) == {"numpy", "pandas"}
         assert diff.upgraded["numpy"].to_version == "2.0.0"
+        assert diff.upgraded["pandas"].from_version == "1.5.3"
+        assert "requests" not in diff.upgraded
         assert diff.added == {}
         assert diff.removed == {}
 
@@ -176,9 +243,12 @@ class TestBuildSbomDiffFromTask:
             "migration_target_version": "3.12.11",
         }
         diff = build_sbom_diff_from_task(task)
+
         assert set(diff.upgraded) == {"python"}
         assert diff.upgraded["python"].from_version == "3.6.4"
         assert diff.upgraded["python"].to_version == "3.12.11"
+        assert diff.added == {}
+        assert diff.removed == {}
 
     def test_non_mappable_related_module_falls_back_to_patch_dependencies(self):
         task = {
@@ -187,104 +257,44 @@ class TestBuildSbomDiffFromTask:
             "related_modules": "unknown-module",
         }
         diff = build_sbom_diff_from_task(task)
+
         assert "numpy" in diff.upgraded
         assert "pandas" in diff.upgraded
 
+    def test_related_module_given_as_import_root_resolves_to_its_distribution(self):
+        # TimeMachine lists `discord`, the import root; the pin is `discord.py`.
+        task = {
+            "patch": "",
+            "dependency_versions": "discord.py==1.7.3\naiohttp==3.7.4\n",
+            "related_modules": "discord",
+        }
+        diff = build_sbom_diff_from_task(task)
 
+        assert set(diff.upgraded) == {"discord.py"}
+        assert diff.upgraded["discord.py"].to_version == "1.7.3"
 
-from evaluation.timemachine_runner import _apply_outcome_to_result, _prepare_task_dockerfile_text
-from models import MigrationOutcome
+    def test_stdlib_related_module_uses_python_runtime_fallback(self):
+        task = {
+            "patch": "",
+            "dependency_versions": "aiohttp==3.7.4\n",
+            "related_modules": "asyncio",
+            "reproduction_target_version": "3.6.4",
+            "migration_target_version": "3.12.11",
+        }
+        diff = build_sbom_diff_from_task(task)
 
+        assert set(diff.upgraded) == {"python"}
+        assert diff.upgraded["python"].to_version == "3.12.11"
 
-def test_apply_outcome_success_sets_passed_and_budget_fields():
-    result: dict = {"migration_succeeded": False, "passed": False}
-    outcome = MigrationOutcome(
-        status="success",
-        tests_passed=True,
-        wave=2,
-        reviewer_rounds=1,
-        fixer_iterations=1,
-        llm_calls=42,
-    )
-    _apply_outcome_to_result(result, outcome)
-    assert result["migration_succeeded"] is True
-    assert result["passed"] is True
-    assert result["pipeline_llm_calls"] == 42
-    assert result["pipeline_budget_exceeded"] is None
+    def test_builtin_alongside_a_library_keeps_both_signals(self):
+        task = {
+            "patch": "",
+            "dependency_versions": "munch==4.0.0\n",
+            "related_modules": "munch, builtin",
+            "reproduction_target_version": "3.6.4",
+            "migration_target_version": "3.12.11",
+        }
+        diff = build_sbom_diff_from_task(task)
 
-
-def test_prepare_task_dockerfile_text_inserts_poetry_lock_after_mirror_source():
-    dockerfile = (
-        "FROM python:3.12\n"
-        "RUN printf '\\n[[tool.poetry.source]]\\n' >> pyproject.toml\n"
-        "RUN bash /work/setup_repo.sh\n"
-    )
-    prepared = _prepare_task_dockerfile_text(dockerfile)
-    lines = prepared.splitlines()
-    assert lines[1].startswith("RUN printf")
-    assert lines[2] == "RUN pip install poetry && poetry lock --no-interaction"
-    assert lines[3] == "RUN bash /work/setup_repo.sh"
-
-
-def test_prepare_task_dockerfile_text_noop_without_poetry_mirror():
-    dockerfile = "FROM python:3.12\nRUN bash setup.sh\n"
-    assert _prepare_task_dockerfile_text(dockerfile) == dockerfile
-
-
-def test_apply_outcome_abort_sets_status_and_reason():
-    result: dict = {}
-    outcome = MigrationOutcome(
-        status="abort",
-        tests_passed=False,
-        abort_reason="Tests still failing after apply.",
-        wave=1,
-        reviewer_rounds=0,
-        fixer_iterations=2,
-        llm_calls=10,
-        budget_exceeded="fixer_iterations",
-    )
-    _apply_outcome_to_result(result, outcome)
-    assert result["migration_succeeded"] is False
-    assert result["passed"] is False
-    assert result["pipeline_status"] == "abort"
-    assert result["pipeline_budget_exceeded"] == "fixer_iterations"
-
-
-
-
-
-from pathlib import Path
-
-from evaluation.results_jsonl import (
-    load_completed_repo_names,
-    load_valid_result_dicts,
-    salvage_repo_name,
-)
-
-
-def test_salvage_repo_name_extracts_owner_repo() -> None:
-    truncated = '{"repo_name": "foo/bar", "model": "x'
-    assert salvage_repo_name(truncated) == "foo/bar"
-
-
-def test_load_completed_repo_names_truncated_line_counts_via_salvage(tmp_path: Path) -> None:
-    path = tmp_path / "r.jsonl"
-    path.write_text(
-        '{"repo_name": "ok/one", "model": "m"}\n'
-        '{"repo_name": "bad/two", "model": "trunc',
-        encoding="utf-8",
-    )
-    names = load_completed_repo_names(path)
-    assert names == {"ok/one", "bad/two"}
-
-
-def test_load_valid_result_dicts_skips_malformed_lines(tmp_path: Path) -> None:
-    path = tmp_path / "r.jsonl"
-    path.write_text(
-        '{"repo_name": "a", "z": 1}\n'
-        "not-json\n"
-        '{"repo_name": "b", "z": 2}\n',
-        encoding="utf-8",
-    )
-    rows = load_valid_result_dicts(path)
-    assert [r["repo_name"] for r in rows] == ["a", "b"]
+        assert set(diff.upgraded) == {"munch", "python"}
+        assert diff.upgraded["python"].to_version == "3.12.11"

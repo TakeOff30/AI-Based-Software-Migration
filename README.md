@@ -37,6 +37,11 @@ Success: `MigrationOutcome(status="success")` when tests pass and patch review a
 
 ---
 
+
+### Code reviewer variants
+
+`CODE_RETRIEVER=codeql` (default) answers `run_code_reviewer` with a CodeQL scan of the target repo: every use of every changed package, each row marked `api_status` `removed` / `kept` / `unknown` against the package's public API at the old and new version (`graph/codeql_code_reviewer.py`, `graph/api_status.py`). `CODE_RETRIEVER=llm` keeps the code-reviewer agent; its rows get the same status. The orchestrator prompt is composed of the shared base plus a section for the selected reviewer (`system_prompts/orchestrator_reviewer_<retriever>.md`), and the fixer sees the manifest folded to one line per file and member with its status. Both variants are kept so they can be benchmarked against each other on TimeMachine-bench (`evaluation/README.md`).
+
 ## Config
 
 **`pipeline.toml`** (paths relative to the repo root unless noted):
