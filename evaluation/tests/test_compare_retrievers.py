@@ -38,6 +38,9 @@ def test_comparison_summarises_each_run_and_renders_one_column_per_label():
     header = table.splitlines()[0]
     assert "codeql" in header and "llm" in header
     assert "pass@1" in table
+    # The reviewer's own signal and its cost are the rows the comparison is about.
+    assert "removed precision" in table and "removed recall" in table
+    assert "mean llm calls" in table and "removed rows" in table
 
 
 def test_per_task_table_lists_every_shared_task_with_one_cell_group_per_run():

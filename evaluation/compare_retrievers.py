@@ -23,9 +23,13 @@ _ROWS: tuple[tuple[str, str], ...] = (
     ("errors", "errors"),
     ("retrieval precision", "retrieval.precision"),
     ("retrieval recall", "retrieval.recall"),
+    ("removed rows", "retrieval.removed_rows"),
+    ("removed precision", "retrieval.removed_precision"),
+    ("removed recall", "retrieval.removed_recall"),
     ("empty manifests", "retrieval.empty_manifests"),
     ("mean occurrences", "mean_occurrences"),
     ("mean iterations", "mean_iterations"),
+    ("mean llm calls", "mean_llm_calls"),
     ("mean seconds/task", "mean_duration_seconds"),
 )
 
@@ -71,7 +75,7 @@ def render_table(comparison: dict[str, dict]) -> str:
 
 def _task_cells(row: dict | None) -> str:
     if row is None:
-        return f"{'-':>6} {'-':>6} {'-':>4} {'-':>3}"
+        return f"{'-':>6} {'-':>6} {'-':>4} {'-':>3} {'-':>5} {'-':>3}"
     if row.get("error"):
         verdict = "ERR"
     elif row.get("docker_recheck_passed"):
@@ -79,22 +83,25 @@ def _task_cells(row: dict | None) -> str:
     else:
         verdict = "FAIL"
     secs = row.get("duration_seconds")
+    removed = sum(1 for o in row.get("occurrences") or [] if o.get("api_status") == "removed")
     return (
         f"{verdict:>6} {_cell(round(secs) if secs is not None else None):>6} "
-        f"{_cell(row.get('occurrence_count')):>4} {_cell(row.get('pipeline_iterations')):>3}"
+        f"{_cell(row.get('occurrence_count')):>4} {_cell(row.get('pipeline_iterations')):>3} "
+        f"{_cell(row.get('pipeline_llm_calls')):>5} {removed:>3}"
     )
 
 
 def render_per_task_table(runs: dict[str, list[dict]]) -> str:
-    """One line per task; per run: verdict, seconds, occurrences, iterations."""
+    """One line per task; per run: verdict, seconds, occurrences, iterations, LLM calls, removed rows."""
     labels = list(runs)
     by_repo = {label: {r["repo_name"]: r for r in rows} for label, rows in runs.items()}
     repos = sorted({repo for rows in by_repo.values() for repo in rows})
     width = max((len(r) for r in repos), default=4)
-    group = 6 + 1 + 6 + 1 + 4 + 1 + 3
+    group = 6 + 1 + 6 + 1 + 4 + 1 + 3 + 1 + 5 + 1 + 3
     lines = [f"{'task':<{width}}  " + "  ".join(f"{label:^{group}}" for label in labels)]
     lines.append(
-        f"{'':<{width}}  " + "  ".join(f"{'result':>6} {'secs':>6} {'occ':>4} {'it':>3}" for _ in labels)
+        f"{'':<{width}}  "
+        + "  ".join(f"{'result':>6} {'secs':>6} {'occ':>4} {'it':>3} {'calls':>5} {'rem':>3}" for _ in labels)
     )
     for repo in repos:
         cells = "  ".join(_task_cells(by_repo[label].get(repo)) for label in labels)

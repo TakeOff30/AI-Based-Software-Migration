@@ -258,6 +258,7 @@ def summarize_run(results: list[dict]) -> dict:
         "retrieval": compute_retrieval_quality(results),
         "mean_duration_seconds": _mean_of(results, "duration_seconds"),
         "mean_iterations": _mean_of(results, "pipeline_iterations"),
+        "mean_llm_calls": _mean_of(results, "pipeline_llm_calls"),
         "mean_occurrences": _mean_of(results, "occurrence_count"),
     }
 
