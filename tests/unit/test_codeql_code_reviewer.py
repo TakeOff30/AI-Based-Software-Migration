@@ -428,3 +428,12 @@ def test_rescan_reports_the_removed_rows_left_after_apply(tmp_path, monkeypatch)
         "status": "ok", "occurrences": 3, "files": 2, "coverage": "complete",
         "remaining_removed": 1, "removed_members": ["collections.Mapping  app.py:6"],
     }
+
+
+def test_rescan_of_an_empty_tree_reports_zero_remaining(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        node, "invoke_codeql_code_reviewer",
+        lambda board: {"status": "ok", "occurrences": 0, "files": 0, "coverage": "complete",
+                       "api_status": None, "removed_members": []},
+    )
+    assert node.rescan_after_apply(build_board(tmp_path))["remaining_removed"] == 0

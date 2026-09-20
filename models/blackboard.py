@@ -13,6 +13,11 @@ class Blackboard(BaseModel):
     baseline: TestRunSnapshot | None = None
 
     manifest: OccurrenceManifest | None = None
+    #: The manifest as the reviewer left it, kept when a post-apply rescan replaces
+    #: `manifest`: retrieval is measured on what the reviewer found, not on what is left.
+    reviewed_manifest: OccurrenceManifest | None = None
+    #: `removed` members still used after the last rescan; None until a rescan ran.
+    remaining_removed: int | None = None
     knowledge: list[ApiMigrationNote] = Field(default_factory=list)
 
     proposed: ProposedPatchBatch | None = None

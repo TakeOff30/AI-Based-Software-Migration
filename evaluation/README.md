@@ -86,8 +86,9 @@ CODE_RETRIEVER=llm BENCH_WORKSPACE_DIR=workspace/repos_b \
 Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (default 3600); the
 runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record
 `pipeline: orchestrator`, `retriever`, `duration_seconds`, the orchestrator's `pipeline_*` budget
-fields, `occurrence_count`, `search_summary` and the repo-relative `occurrences` (with `api_path`
-and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the manifest
+fields, `pipeline_remaining_removed` (CodeQL arm: `removed` members still used after the last
+rescan), `occurrence_count`, `search_summary` and the repo-relative `occurrences` of the reviewer's
+manifest (with `api_path` and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the manifest
 against the gold patch (`precision`, `recall`, `removed_precision`, `removed_recall`).
 Builtin tasks (`related_modules` contains `builtin`) put `python: <old> -> <new>` into the SBOM diff;
 with the CodeQL reviewer that triggers the stdlib scan, and the rows it keeps count as `removed`

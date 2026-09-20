@@ -314,6 +314,7 @@ def _attempt_task(task: dict, model: str, retriever: str, variant: str,
         _apply_outcome_to_result(result, outcome.outcome)
         result["duration_seconds"] = round(outcome.duration_seconds, 1)
         result["pipeline_iterations"] = outcome.iterations
+        result["pipeline_remaining_removed"] = outcome.remaining_removed
         manifest = outcome.occurrence_manifest
         result["occurrence_count"] = len(manifest.occurrences) if manifest else 0
         result["search_summary"] = manifest.search_summary if manifest else None

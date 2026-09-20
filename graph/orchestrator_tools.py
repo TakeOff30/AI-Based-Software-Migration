@@ -144,10 +144,13 @@ class OrchestratorToolContext:
         return response
 
     def _rescan_patched_tree(self) -> dict[str, Any]:
+        if self.board.reviewed_manifest is None:
+            self.board.reviewed_manifest = self.board.manifest
         try:
             rescan = self.rescan(self.board)
         except Exception as exc:  # the apply itself succeeded; the manifest just stays as it was
             return {"status": "error", "message": str(exc)}
+        self.board.remaining_removed = rescan.get("remaining_removed")
         remaining = rescan.get("remaining_removed") or 0
         if remaining:
             self.board.fixer_directives = "\n".join(

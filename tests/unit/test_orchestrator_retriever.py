@@ -140,6 +140,7 @@ def test_successful_apply_rescans_with_codeql_and_sets_directives_for_remaining_
 
     assert rescans == [board]
     assert response["rescan"]["remaining_removed"] == 1
+    assert board.remaining_removed == 1
     assert board.fixer_directives.startswith("1 removed member(s) still used after apply")
     assert "collections.Mapping  app.py:6" in board.fixer_directives
 
@@ -172,3 +173,26 @@ def test_only_the_codeql_variant_gets_a_rescan(monkeypatch):
         tools = ot.build_orchestrator_tools(board, BudgetTracker(board), retriever=retriever)
         response = _tool_named(tools, "apply_approved_patches").invoke({})
         assert ("rescan" in response) is expects_rescan, retriever
+
+
+def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
+    reviewed = OccurrenceManifest(
+        occurrences=[CodeOccurrence(file_path="/repo/app.py", line_start=5, line_end=5, snippet="x",
+                                    package_name="python", api_call="Callable",
+                                    api_path="collections.Callable", api_status="removed")],
+        search_summary="scan", empty=False,
+    )
+    board = Blackboard(spec=minimal_migration_spec(), manifest=reviewed)
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+    after = OccurrenceManifest(occurrences=[], search_summary="rescan", empty=True)
+
+    def rescan(b):
+        b.manifest = after
+        return {"status": "ok", "remaining_removed": 0, "removed_members": []}
+
+    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=rescan)
+    ctx.apply_approved_patches()
+    ctx.apply_approved_patches()  # a second wave must not overwrite the reviewer's copy
+
+    assert board.manifest is after and board.reviewed_manifest is reviewed
+    assert board.remaining_removed == 0

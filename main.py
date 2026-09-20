@@ -48,7 +48,8 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
             final_state = orchestrator_workflow.invoke(initial_state)
 
         outcome = _outcome_from(final_state)
-        manifest = _manifest_from(final_state)
+        board_state = _board_from(final_state)
+        manifest = _manifest_from(board_state)
         if outcome is None:
             log_write("Pipeline finished without outcome.")
         else:
@@ -57,6 +58,7 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
         return PipelineOutcome(
             outcome=outcome,
             occurrence_manifest=manifest,
+            remaining_removed=_field_from(board_state, "remaining_removed"),
             duration_seconds=time.perf_counter() - started,
         )
 
@@ -71,9 +73,19 @@ def _outcome_from(final_state) -> MigrationOutcome | None:
     return raw if isinstance(raw, MigrationOutcome) else MigrationOutcome.model_validate(raw)
 
 
-def _manifest_from(final_state) -> OccurrenceManifest | None:
-    board = final_state.get("blackboard") if isinstance(final_state, dict) else None
-    raw = board.get("manifest") if isinstance(board, dict) else getattr(board, "manifest", None)
+def _board_from(final_state):
+    return final_state.get("blackboard") if isinstance(final_state, dict) else None
+
+
+def _field_from(board, name: str):
+    if board is None:
+        return None
+    return board.get(name) if isinstance(board, dict) else getattr(board, name, None)
+
+
+def _manifest_from(board) -> OccurrenceManifest | None:
+    """The reviewer's manifest: the pre-rescan copy when a rescan replaced it, else the current one."""
+    raw = _field_from(board, "reviewed_manifest") or _field_from(board, "manifest")
     if not raw:
         return None
     return raw if isinstance(raw, OccurrenceManifest) else OccurrenceManifest.model_validate(raw)

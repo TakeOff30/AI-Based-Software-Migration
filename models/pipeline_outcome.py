@@ -10,7 +10,10 @@ from .outcome import MigrationOutcome
 
 class PipelineOutcome(BaseModel):
     outcome: MigrationOutcome | None
+    #: The reviewer's manifest (before any post-apply rescan replaced it on the blackboard).
     occurrence_manifest: OccurrenceManifest | None = None
+    #: `removed` members still used after the last rescan; None when no rescan ran.
+    remaining_removed: int | None = None
     duration_seconds: float = 0.0
 
     @property

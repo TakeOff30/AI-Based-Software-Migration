@@ -287,11 +287,13 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
     is the ground truth of remaining breakage, whatever the tests say."""
     response = invoke_codeql_code_reviewer(board)
     api_status = response.get("api_status") or {}
+    # An empty manifest is not annotated, so it carries no counts: nothing left means 0.
+    remaining = 0 if response["occurrences"] == 0 else api_status.get("removed")
     return {
         "status": "ok",
         "occurrences": response["occurrences"],
         "files": response["files"],
         "coverage": response["coverage"],
-        "remaining_removed": api_status.get("removed"),
+        "remaining_removed": remaining,
         "removed_members": response.get("removed_members", []),
     }
