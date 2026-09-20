@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _SNAPSHOT_DIR_ENV = "CANDIDATE_RETRIEVAL_SNAPSHOT_DIR"
 _RE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_RE_DOTTED_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+")
 _MAX_REMOVED_LISTED = 25
 
 
@@ -138,32 +139,48 @@ class InterpreterJudge:
             for row in rows:
                 row.api_status = "unknown"
             return Counter({"unknown": len(rows)})
-        ambiguous: list[CodeOccurrence] = []
-        for row in rows:
-            if _resolves(row.api_path, row.api_call, self._new):
-                row.api_status = "kept"
-            elif self._old and _resolves(row.api_path, row.api_call, self._old):
-                row.api_status = "removed"
-            elif row.api_path:
-                ambiguous.append(row)
-            else:
+        ambiguous: dict[int, str] = {}
+        for index, row in enumerate(rows):
+            path = self._path_of(row)
+            if path is None:
                 row.api_status = "unknown"
+            elif path in self._new:
+                row.api_status = "kept"
+            elif self._old and path in self._old:
+                row.api_status = "removed"
+            else:
+                ambiguous[index] = path
         if ambiguous:
-            self._probe(ambiguous)
+            self._probe(rows, ambiguous)
         return Counter(row.api_status for row in rows)
 
-    def _probe(self, rows: list[CodeOccurrence]) -> None:
-        paths = sorted({row.api_path for row in rows})
+    def _path_of(self, row: CodeOccurrence) -> str | None:
+        """The dotted stdlib path to judge, or None when the row names no such path.
+
+        Agent rows carry no CodeQL path; when their member is a dotted chain rooted
+        in a stdlib module (`collections.Callable`) it is that path. The last-
+        identifier fallback used for packages is wrong here: `Callable` alone
+        matches `typing.Callable` and would call a removed alias `kept`.
+        """
+        if row.api_path:
+            return row.api_path
+        member = row.api_call.split("(", 1)[0].strip()
+        if not _RE_DOTTED_PATH.fullmatch(member):
+            return None
+        return member if member.split(".")[0] in self.known_modules else None
+
+    def _probe(self, rows: list[CodeOccurrence], paths_by_row: dict[int, str]) -> None:
+        paths = sorted(set(paths_by_row.values()))
         on_new = self._surface.resolves(self._change.to_version, paths) or {}
         left = [path for path in paths if not on_new.get(path)]
         on_old = self._surface.resolves(self._change.from_version, left) or {}
-        for row in rows:
-            if on_new.get(row.api_path):
-                row.api_status = "kept"
-            elif on_old.get(row.api_path):
-                row.api_status = "removed"
+        for index, path in paths_by_row.items():
+            if on_new.get(path):
+                rows[index].api_status = "kept"
+            elif on_old.get(path):
+                rows[index].api_status = "removed"
             else:
-                row.api_status = "unknown"
+                rows[index].api_status = "unknown"
 
 
 def interpreter_judge_for(spec: MigrationSpec) -> InterpreterJudge | None:

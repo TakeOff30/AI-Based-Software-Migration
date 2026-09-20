@@ -286,3 +286,28 @@ def test_annotator_hands_python_rows_to_the_interpreter_judge():
     assert result.totals == {"removed": 1, "kept": 0, "unknown": 0}
     assert result.removed_members("/repo") == ["imp.load_source  app.py:1"]
     assert "python 3.6.4 -> 3.12.11: removed 1" in result.manifest.search_summary
+
+
+def test_interpreter_judge_reads_agent_rows_as_paths_and_never_by_last_identifier():
+    from graph.api_status import InterpreterJudge
+    from models import CodeOccurrence, VersionChange
+
+    interpreter = FakeInterpreter(
+        by_version={"3.12.11": {"typing.Callable", "collections.abc.Callable", "collections.OrderedDict"},
+                    "3.6.4": {"typing.Callable", "collections.abc.Callable", "collections.OrderedDict"}},
+        resolving={"3.12.11": set(), "3.6.4": {"collections.Callable"}},
+    )
+    judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
+
+    def agent_row(member):
+        return CodeOccurrence(file_path="/repo/app.py", line_start=5, line_end=5, snippet="x",
+                              package_name="python", api_call=member)
+
+    rows = [agent_row("collections.Callable"), agent_row("collections.OrderedDict"),
+            agent_row("Callable"), agent_row("c.Callable")]
+    judge.judge(rows)
+
+    # The dotted chain is probed like a CodeQL path: 3.6 serves it, 3.12 does not.
+    # A bare name or an aliased chain cannot be judged; `Callable` must not become
+    # `kept` because `typing.Callable` exists.
+    assert [r.api_status for r in rows] == ["removed", "kept", "unknown", "unknown"]
