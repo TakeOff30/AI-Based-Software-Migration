@@ -1,7 +1,6 @@
 """Judge each manifest row against the package's API surface at both versions.
 
-A code reviewer, deterministic or not, lists uses of a package; it cannot say
-which member changed. The package can: a member that exists at the source
+The code reviewer lists uses of a package; it cannot say which member changed. The package can: a member that exists at the source
 version and not at the target version is a removal, whatever the tests say.
 `removed` is a certain lead, `kept` only means the name still resolves (its
 signature or behaviour may have changed), `unknown` that the surface could not
@@ -192,7 +191,7 @@ def interpreter_judge_for(spec: MigrationSpec) -> InterpreterJudge | None:
 
 
 def _last_identifier(member: str) -> str | None:
-    """`np.linalg.norm(x)` -> `norm`: an LLM reviewer writes members free-form."""
+    """`np.linalg.norm(x)` -> `norm`: a row whose member name is free-form."""
     names = _RE_IDENTIFIER.findall(member.split("(", 1)[0])
     return names[-1] if names else None
 
@@ -251,7 +250,7 @@ class AnnotationResult:
         """`dotted.member  file:line` per removed member and file, capped for the tool reply.
 
         The dotted API path is shown when the row has one (`collections.Mapping`
-        rather than `python.Mapping`); agent rows fall back to `package.member`.
+        rather than `python.Mapping`); a row without one falls back to `package.member`.
         """
         seen: dict[tuple[str, str], int] = {}
         for row in self.removed:

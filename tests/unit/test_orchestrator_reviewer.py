@@ -1,17 +1,14 @@
-"""`run_code_reviewer` is one tool with two implementations; the orchestrator is told which."""
+"""`run_code_reviewer` is the CodeQL scan: what it tells the orchestrator and the fixer."""
 
 from __future__ import annotations
-
-import json
 
 import pytest
 
 from graph import orchestrator_tools as ot
-from graph.retriever_choice import CODE_RETRIEVER_ENV, resolve_code_retriever
 from graph.subgraphs.fixer_graph import _render_manifest
 from models import Blackboard, CodeOccurrence, OccurrenceManifest
 from models.migration_executor import ExecutionReport, PatchResult
-from system_prompts import orchestrator_system_prompt, orchestrator_system_prompt_for
+from system_prompts import orchestrator_system_prompt
 from utils.budget_tracker import BudgetTracker
 
 from tests.conftest import minimal_migration_spec
@@ -21,30 +18,17 @@ def _tool_named(tools, name):
     return next(t for t in tools if t.name == name)
 
 
-def test_retriever_is_selected_by_env_and_validated(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv(CODE_RETRIEVER_ENV, raising=False)
-    assert resolve_code_retriever() == "codeql"
-    monkeypatch.setenv(CODE_RETRIEVER_ENV, " LLM ")
-    assert resolve_code_retriever() == "llm"
-    with pytest.raises(ValueError, match="CODE_RETRIEVER"):
-        resolve_code_retriever("grep")
-
-
-def test_tool_description_tells_the_orchestrator_which_reviewer_it_has():
+def test_tool_description_tells_the_orchestrator_the_scan_is_deterministic():
     board = Blackboard(spec=minimal_migration_spec())
-    tracker = BudgetTracker(board)
+    tool = _tool_named(ot.build_orchestrator_tools(board, BudgetTracker(board)), "run_code_reviewer")
 
-    codeql = _tool_named(ot.build_orchestrator_tools(board, tracker, retriever="codeql"), "run_code_reviewer")
-    llm = _tool_named(ot.build_orchestrator_tools(board, tracker, retriever="llm"), "run_code_reviewer")
-
-    assert "CodeQL" in codeql.description and "Same result on every call" in codeql.description
-    assert "ReAct agent" in llm.description
-    assert "api_status" in codeql.description and "api_status" in llm.description
+    assert "CodeQL" in tool.description and "Same result on every call" in tool.description
+    assert "api_status" in tool.description
 
 
-def test_codeql_reviewer_is_dispatched_and_errors_become_tool_responses(monkeypatch):
+def test_the_scan_is_dispatched_and_errors_become_tool_responses(monkeypatch):
     board = Blackboard(spec=minimal_migration_spec())
-    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), retriever="codeql")
+    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board))
     monkeypatch.setattr(ot, "invoke_codeql_code_reviewer", lambda b: {"status": "ok", "subagent": "codeql-code-reviewer"})
     assert ctx.run_code_reviewer("ignored")["subagent"] == "codeql-code-reviewer"
 
@@ -56,43 +40,11 @@ def test_codeql_reviewer_is_dispatched_and_errors_become_tool_responses(monkeypa
     assert response["status"] == "error" and "codeql is not installed" in response["message"]
 
 
-def test_llm_reviewer_rows_are_annotated_and_reported_in_the_same_vocabulary(monkeypatch):
-    board = Blackboard(spec=minimal_migration_spec())
-    ctx = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), retriever="llm")
-
-    def fake_invoke(b, tracker, **_):
-        b.manifest = OccurrenceManifest(
-            occurrences=[CodeOccurrence(file_path="/tmp/target/a.py", line_start=3, line_end=3,
-                                        snippet="np.NaN", package_name="numpy", api_call="np.NaN")],
-            search_summary="agent found 1", empty=False, coverage="partial", uncovered_packages=["numpy"],
-        )
-        return {"status": "ok", "subagent": "code-reviewer-agent", "coverage": "partial",
-                "occurrences": 1, "uncovered_packages": ["numpy"]}
-
-    class FakeAnnotation:
-        def __init__(self, board):
-            board.manifest.occurrences[0].api_status = "removed"
-            self.board = board
-
-    monkeypatch.setattr(ot, "invoke_code_reviewer", fake_invoke)
-    monkeypatch.setattr(ot, "annotate_blackboard_manifest", lambda b: None)
-    response = ctx.run_code_reviewer("look at numpy")
-
-    assert response["subagent"] == "code-reviewer-agent"
-    assert response["coverage"] == "partial" and response["uncovered_packages"] == ["numpy"]
-    assert set(response) >= {"api_status", "removed_members", "surface_unavailable_packages", "files"}
-
-
-def test_orchestrator_prompt_carries_the_section_for_the_selected_reviewer():
-    codeql = orchestrator_system_prompt_for("codeql")
-    llm = orchestrator_system_prompt_for("llm")
-
-    assert codeql.startswith(orchestrator_system_prompt)
-    assert "Your code reviewer: a CodeQL scan" in codeql and "Call it once" in codeql
-    assert "Your code reviewer: the code-reviewer agent" in llm and "Instructions reach it" in llm
-    assert "removed_members" in orchestrator_system_prompt  # the base prompt explains api_status
-    with pytest.raises(FileNotFoundError):
-        orchestrator_system_prompt_for("grep")
+def test_orchestrator_prompt_describes_the_scan_and_the_status_vocabulary():
+    assert "Your code reviewer: a CodeQL scan" in orchestrator_system_prompt
+    assert "Call it once" in orchestrator_system_prompt
+    assert "removed_members" in orchestrator_system_prompt
+    assert "rescan.remaining_removed" in orchestrator_system_prompt
 
 
 def test_fixer_sees_the_manifest_folded_per_member_with_status_and_hints():
@@ -165,16 +117,6 @@ def test_rescan_with_nothing_left_leaves_directives_alone_and_failures_do_not_br
     assert response["rescan"] == {"status": "error", "message": "codeql database creation failed"}
 
 
-def test_only_the_codeql_variant_gets_a_rescan(monkeypatch):
-    board = Blackboard(spec=minimal_migration_spec())
-    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
-    for retriever, expects_rescan in (("codeql", True), ("llm", False)):
-        monkeypatch.setattr(ot, "rescan_after_apply", lambda b: {"status": "ok", "remaining_removed": 0})
-        tools = ot.build_orchestrator_tools(board, BudgetTracker(board), retriever=retriever)
-        response = _tool_named(tools, "apply_approved_patches").invoke({})
-        assert ("rescan" in response) is expects_rescan, retriever
-
-
 def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
     reviewed = OccurrenceManifest(
         occurrences=[CodeOccurrence(file_path="/repo/app.py", line_start=5, line_end=5, snippet="x",
@@ -198,13 +140,24 @@ def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
     assert board.remaining_removed == 0
 
 
-def test_the_reviewers_manifest_is_frozen_at_the_first_apply_for_every_variant(monkeypatch):
+def test_the_reviewers_manifest_is_frozen_at_the_first_apply_even_without_a_rescan(monkeypatch):
     reviewed = OccurrenceManifest(occurrences=[], search_summary="first scan", empty=True)
     board = Blackboard(spec=minimal_migration_spec(), manifest=reviewed)
     monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
 
     ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=None).apply_approved_patches()
-    # The LLM orchestrator may call run_code_reviewer again "to verify": that view is post-fix.
-    board.manifest = OccurrenceManifest(occurrences=[], search_summary="post-fix agent run", empty=True)
+    # Any later manifest describes the patched tree, so metrics must keep this one.
+    board.manifest = OccurrenceManifest(occurrences=[], search_summary="post-fix scan", empty=True)
 
     assert board.reviewed_manifest is reviewed
+
+
+def test_the_builder_wires_the_rescan(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+    monkeypatch.setattr(ot, "rescan_after_apply", lambda b: {"status": "ok", "remaining_removed": 0})
+
+    tools = ot.build_orchestrator_tools(board, BudgetTracker(board))
+    response = _tool_named(tools, "apply_approved_patches").invoke({})
+
+    assert response["rescan"]["remaining_removed"] == 0

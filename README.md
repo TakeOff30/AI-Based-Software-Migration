@@ -26,7 +26,7 @@ START → baseline_tests → deep_orchestrator → END
 
 Inside **`deep_orchestrator`** (Deep Agents + `task` subagents):
 
-1. **Discovery** — `code-reviewer-agent` → `OccurrenceManifest`; `web-search-agent` when coverage is partial.
+1. **Discovery** — `run_code_reviewer` (CodeQL scan, no model) → `OccurrenceManifest`; `web-search-agent` when coverage is partial.
 2. **Fix** — `fixer-agent` (compiled subgraph) → `ProposedPatchBatch`.
 3. **Review** — `patch-reviewer-agent` → `PatchReview` (prec@1 gate).
 4. **Apply / test** — `apply_approved_patches`, `run_tests_after_apply` (deterministic).
@@ -38,9 +38,9 @@ Success: `MigrationOutcome(status="success")` when tests pass and patch review a
 ---
 
 
-### Code reviewer variants
+### Code reviewer
 
-`CODE_RETRIEVER=codeql` (default) answers `run_code_reviewer` with a CodeQL scan of the target repo: every use of every changed package, each row marked `api_status` `removed` / `kept` / `unknown` against the package's public API at the old and new version (`graph/codeql_code_reviewer.py`, `graph/api_status.py`). When the interpreter itself is upgraded, the stdlib modules the repo imports are scanned too and each use is resolved on both interpreters; only uses the old interpreter accepts and the new one rejects stay in the manifest, as `removed` (`graph/stdlib_scan.py`). After a successful apply the scan is re-run on the patched tree so the orchestrator learns how many `removed` members are still used, independently of the tests. `CODE_RETRIEVER=llm` keeps the code-reviewer agent; its rows get the same status. The orchestrator prompt is composed of the shared base plus a section for the selected reviewer (`system_prompts/orchestrator_reviewer_<retriever>.md`), and the fixer sees the manifest folded to one line per file and member with its status. Both variants are kept so they can be benchmarked against each other on TimeMachine-bench (`evaluation/README.md`).
+`run_code_reviewer` is a CodeQL scan of the target repo, no model involved: every use of every changed package, each row marked `api_status` `removed` / `kept` / `unknown` against the package's public API at the old and new version (`graph/codeql_code_reviewer.py`, `graph/api_status.py`). When the interpreter itself is upgraded, the stdlib modules the repo imports are scanned too and each use is resolved on both interpreters; only uses the old interpreter accepts and the new one rejects stay in the manifest, as `removed` (`graph/stdlib_scan.py`). After a successful apply the scan is re-run on the patched tree so the orchestrator learns how many `removed` members are still used, independently of the tests. The fixer sees the manifest folded to one line per file and member with its status. An earlier ReAct code-reviewer agent was benchmarked against this scan on TimeMachine-bench and dropped: same pass rate, lower `removed` precision and recall, and about 70% more model calls per task.
 
 ## Config
 

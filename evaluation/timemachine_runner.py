@@ -19,7 +19,6 @@ _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 from evaluation import task_loader, sbom_adapter
 from evaluation.metrics import save_metrics
 from evaluation.results_jsonl import load_completed_repo_names
-from graph.retriever_choice import resolve_code_retriever
 from models import MigrationSpec
 from evaluation.pipeline_subprocess import run_in_subprocess, run_pipeline_payload, task_timeout_seconds
 from evaluation.quota import daily_quota_reset_epoch
@@ -30,6 +29,10 @@ TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl
 WORKSPACE_DIR = Path("workspace/repos")
 #: Override so two benchmark variants can run side by side without sharing clones.
 WORKSPACE_DIR_ENV = "BENCH_WORKSPACE_DIR"
+#: Label for this run: names the Docker tags and the results file, so two
+#: configurations (say a prompt ablation) can run at once without colliding.
+VARIANT_ENV = "BENCH_VARIANT"
+DEFAULT_VARIANT = "orchestrator"
 RESULTS_DIR = Path("evaluation/results")
 
 DEFAULT_PYTHON_VERSION = "3.12"
@@ -37,6 +40,10 @@ DEFAULT_PYTHON_VERSION = "3.12"
 
 def _workspace_dir() -> Path:
     return Path(os.environ.get(WORKSPACE_DIR_ENV) or WORKSPACE_DIR)
+
+
+def _variant() -> str:
+    return (os.environ.get(VARIANT_ENV) or "").strip() or DEFAULT_VARIANT
 
 
 def _image_tag(task: dict, variant: str) -> str:
@@ -210,8 +217,7 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
 def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     model = os.getenv("MODEL", "unknown")
-    retriever = resolve_code_retriever()
-    variant = f"orchestrator_{retriever}"
+    variant = _variant()
     workspace_dir = _workspace_dir()
     model_tag = model.replace("/", "_")
     if results_jsonl is None:
@@ -224,7 +230,7 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
     tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
     completed = load_completed_repo_names(results_path)
     print(f"Results file: {results_path}")
-    print(f"Pipeline: deep-agents orchestrator; code retriever: {retriever}; workspace: {workspace_dir}")
+    print(f"Pipeline: deep-agents orchestrator ({variant}); workspace: {workspace_dir}")
     print(f"Loaded {len(tasks)} tasks — {len(completed)} already completed")
 
     with results_path.open("a") as results_file:
@@ -236,7 +242,7 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 continue
 
             print(f"[RUN] {repo_name}")
-            result = _run_task(task, model, retriever, variant, workspace_dir)
+            result = _run_task(task, model, variant, workspace_dir)
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
             completed.add(repo_name)
@@ -251,11 +257,11 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
     print(f"\nMetrics saved to {metrics_path}")
 
 
-def _run_task(task: dict, model: str, retriever: str, variant: str,
+def _run_task(task: dict, model: str, variant: str,
               workspace_dir: Path) -> dict:
     """Run one task to a result row, waiting out a daily quota exhaustion instead of recording it."""
     while True:
-        result = _attempt_task(task, model, retriever, variant, workspace_dir)
+        result = _attempt_task(task, model, variant, workspace_dir)
         reset_epoch = daily_quota_reset_epoch(result.get("error") or "")
         if reset_epoch is None:
             return result
@@ -279,14 +285,14 @@ def _apply_outcome_to_result(result: dict, outcome: MigrationOutcome | None) -> 
         result["pipeline_test_summary"] = outcome.test_summary
 
 
-def _attempt_task(task: dict, model: str, retriever: str, variant: str,
+def _attempt_task(task: dict, model: str, variant: str,
                   workspace_dir: Path) -> dict:
     repo_name = task["repo_name"]
     result = {
         "repo_name": repo_name,
         "model": model,
         "pipeline": "orchestrator",
-        "retriever": retriever,
+        "variant": variant,
         "difficulty": task.get("difficulty"),
         "related_modules": task.get("related_modules"),
         "migration_succeeded": False,
@@ -354,7 +360,7 @@ if __name__ == "__main__":
         default=None,
         help=(
             "Append to this JSONL and skip repo_name rows already present (resume). "
-            "Default: new evaluation/results/run_<timestamp>_<model>_orchestrator_<retriever>.jsonl"
+            "Default: new evaluation/results/run_<timestamp>_<model>_<variant>.jsonl"
         ),
     )
     args = parser.parse_args()

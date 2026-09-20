@@ -9,12 +9,10 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool
 
 from graph.orchestrator_delegate import (
-    invoke_code_reviewer,
     invoke_fixer,
     invoke_patch_reviewer,
     invoke_web_search,
 )
-from graph.api_status import annotate_blackboard_manifest
 from graph.blackboard_utils import merge_patch_review
 from graph.codeql_code_reviewer import (
     CODEQL_REVIEWER_NAME,
@@ -22,8 +20,6 @@ from graph.codeql_code_reviewer import (
     rescan_after_apply,
     review_response,
 )
-from graph.retriever_choice import RETRIEVER_CODEQL, resolve_code_retriever
-from graph.subagents.code_reviewer import CODE_REVIEWER_AGENT_NAME
 from graph.pipeline_errors import (
     SubagentOutputError,
     SubagentPreconditionError,
@@ -65,26 +61,17 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
     }
 
 
-#: What the orchestrator is told `run_code_reviewer` does, per reviewer. The tool
-#: is the same; what comes back and how far instructions reach differ.
-RUN_CODE_REVIEWER_DESCRIPTIONS = {
-    RETRIEVER_CODEQL: (
-        "Deterministic CodeQL scan of the target repo (no model): every use of every "
-        "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
-        "the package's API at the old and new version. On an interpreter upgrade the stdlib "
-        "modules the repo imports are scanned as package `python` and only uses that no longer "
-        "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
-        "blackboard and returns coverage, per-status counts and the removed members with "
-        "their files. Same result on every call; orchestrator_instructions do not change what "
-        "is found. apply_approved_patches re-runs this scan after a successful apply."
-    ),
-    "llm": (
-        "Run code-reviewer-agent from the current blackboard (built-in task JSON): a ReAct "
-        "agent searches the target repo for call sites of changed packages and returns an "
-        "OccurrenceManifest, then each row is marked api_status removed/kept/unknown "
-        "against the package's API at both versions."
-    ),
-}
+#: What the orchestrator is told `run_code_reviewer` does.
+RUN_CODE_REVIEWER_DESCRIPTION = (
+    "Deterministic CodeQL scan of the target repo (no model): every use of every "
+    "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
+    "the package's API at the old and new version. On an interpreter upgrade the stdlib "
+    "modules the repo imports are scanned as package `python` and only uses that no longer "
+    "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
+    "blackboard and returns coverage, per-status counts and the removed members with "
+    "their files. Same result on every call; orchestrator_instructions do not change what "
+    "is found. apply_approved_patches re-runs this scan after a successful apply."
+)
 
 
 @dataclass
@@ -92,9 +79,8 @@ class OrchestratorToolContext:
     board: Blackboard
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
-    retriever: str = RETRIEVER_CODEQL
-    #: Deterministic re-scan of the patched tree after a successful apply; None
-    #: when the reviewer in use has no cheap re-run (the agent).
+    #: Re-scan of the patched tree after a successful apply; None leaves the
+    #: manifest as the reviewer left it.
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
 
@@ -170,26 +156,16 @@ class OrchestratorToolContext:
         return build_test_run_tool_response(snapshot)
 
     def run_code_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
-        """Locate call sites of the changed packages and merge the OccurrenceManifest onto the blackboard."""
+        """Scan the target repo and merge the OccurrenceManifest onto the blackboard.
+
+        `orchestrator_instructions` is accepted so every handoff looks alike, but the
+        scan is deterministic and ignores it.
+        """
         self._check_llm_budget()
-        if self.retriever == RETRIEVER_CODEQL:
-            try:
-                return invoke_codeql_code_reviewer(self.board)
-            except Exception as exc:
-                return subagent_error_from_exception(CODEQL_REVIEWER_NAME, exc)
         try:
-            response = invoke_code_reviewer(
-                self.board,
-                self.tracker,
-                orchestrator_instructions=orchestrator_instructions or None,
-                callbacks=self.callbacks,
-            )
+            return invoke_codeql_code_reviewer(self.board)
         except Exception as exc:
-            return subagent_error_from_exception(CODE_REVIEWER_AGENT_NAME, exc)
-        # The agent's rows get the same API-status judgement as CodeQL's, so the
-        # orchestrator and fixer read one vocabulary whichever reviewer ran.
-        annotation = annotate_blackboard_manifest(self.board)
-        return {**response, **review_response(self.board, CODE_REVIEWER_AGENT_NAME, annotation)}
+            return subagent_error_from_exception(CODEQL_REVIEWER_NAME, exc)
 
     def run_web_search(
         self,
@@ -304,21 +280,18 @@ def build_orchestrator_tools(
     board: Blackboard,
     tracker: BudgetTracker,
     callbacks: list[BaseCallbackHandler] | None = None,
-    retriever: str | None = None,
 ) -> list[StructuredTool]:
     """Tools bound to a single run's blackboard and budget tracker."""
-    chosen = resolve_code_retriever(retriever)
     ctx = OrchestratorToolContext(
         board=board,
         tracker=tracker,
         callbacks=callbacks,
-        retriever=chosen,
-        rescan=rescan_after_apply if chosen == RETRIEVER_CODEQL else None,
+        rescan=rescan_after_apply,
     )
     return [
         StructuredTool.from_function(ctx.read_blackboard_status),
         StructuredTool.from_function(
-            ctx.run_code_reviewer, description=RUN_CODE_REVIEWER_DESCRIPTIONS[chosen]
+            ctx.run_code_reviewer, description=RUN_CODE_REVIEWER_DESCRIPTION
         ),
         StructuredTool.from_function(ctx.run_web_search),
         StructuredTool.from_function(ctx.run_fixer),

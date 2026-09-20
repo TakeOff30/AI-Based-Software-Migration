@@ -1,11 +1,9 @@
-"""Deterministic code reviewer: a CodeQL scan in place of the code-reviewer agent.
+"""The code reviewer: a CodeQL scan behind the orchestrator's ``run_code_reviewer``.
 
-Selected with ``CODE_RETRIEVER=codeql``. The orchestrator calls the same
-``run_code_reviewer`` tool; instead of a ReAct agent reading files, CodeQL lists
-every use of every changed package, the API-status annotator marks each row
-removed / kept / unknown, and the manifest is merged onto the blackboard exactly
-as the agent's would be. No model is involved, so a second call returns the same
-manifest and ``orchestrator_instructions`` cannot change what is found.
+CodeQL lists every use of every changed package, the API-status annotator marks
+each row removed / kept / unknown, and the manifest is merged onto the
+blackboard. No model is involved, so a second call returns the same manifest and
+``orchestrator_instructions`` cannot change what is found.
 """
 
 from __future__ import annotations

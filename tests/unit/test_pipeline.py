@@ -822,8 +822,8 @@ def test_run_code_reviewer_returns_error_without_blocking(monkeypatch):
         calls["count"] += 1
         raise ValueError("reviewer failed")
 
-    monkeypatch.setattr("graph.orchestrator_tools.invoke_code_reviewer", _fail)
-    ctx = OrchestratorToolContext(board=board, tracker=tracker, retriever="llm")
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_codeql_code_reviewer", _fail)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
     assert ctx.run_code_reviewer()["status"] == "error"
     assert ctx.run_code_reviewer()["status"] == "error"
     assert calls["count"] == 2
@@ -857,7 +857,7 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
         initial_messages=[HumanMessage(content="task")],
         config={},
         schema=OccurrenceManifest,
-        agent_name="code-reviewer-agent",
+        agent_name="web-search-agent",
     )
     assert calls["count"] == 2
     assert result.coverage == "complete"
@@ -874,7 +874,7 @@ def test_invoke_agent_with_structured_repair_raises_after_failed_repair():
             initial_messages=[HumanMessage(content="task")],
             config={},
             schema=OccurrenceManifest,
-            agent_name="code-reviewer-agent",
+            agent_name="web-search-agent",
         )
 
 

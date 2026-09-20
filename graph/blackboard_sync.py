@@ -7,10 +7,6 @@ import logging
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
-from graph.subagents.code_reviewer import (
-    CODE_REVIEWER_AGENT_NAME,
-    apply_code_reviewer_result,
-)
 from graph.subagents.fixer import FIXER_AGENT_NAME, apply_fixer_result
 from graph.subagents.patch_reviewer import (
     PATCH_REVIEWER_AGENT_NAME,
@@ -23,7 +19,6 @@ from utils import log_structured_output, log_write
 logger = logging.getLogger(__name__)
 
 _APPLIERS = {
-    CODE_REVIEWER_AGENT_NAME: apply_code_reviewer_result,
     WEB_SEARCH_AGENT_NAME: apply_web_search_result,
     FIXER_AGENT_NAME: apply_fixer_result,
     PATCH_REVIEWER_AGENT_NAME: apply_patch_reviewer_result,

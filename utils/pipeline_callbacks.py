@@ -24,8 +24,9 @@ _GENERIC_RUN_NAMES = frozenset(
     }
 )
 
+#: Tools that hand off to a subagent. `run_code_reviewer` is absent on purpose:
+#: the CodeQL scan is not an agent and logs its own invocation.
 _DELEGATE_TOOL_HANDOFFS = {
-    "run_code_reviewer": "code-reviewer-agent",
     "run_web_search": "web-search-agent",
     "run_fixer": "fixer-agent",
     "run_patch_reviewer": "patch-reviewer-agent",

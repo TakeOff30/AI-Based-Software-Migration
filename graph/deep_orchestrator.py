@@ -20,13 +20,11 @@ from langchain_core.callbacks import BaseCallbackHandler
 
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.orchestrator_tools import build_orchestrator_tools
-from graph.subagents.code_reviewer import build_code_reviewer_subagent
 from graph.subagents.fixer import build_fixer_compiled_subagent
 from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
-from graph.retriever_choice import resolve_code_retriever
-from system_prompts import orchestrator_system_prompt_for
+from system_prompts import orchestrator_system_prompt
 from utils.agent_utils import invoke_with_provider_retry
 from utils.chat_models import make_chat_model
 from utils.budget_tracker import (
@@ -136,7 +134,6 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "max_retries": spec.max_retries,
         },
         "baseline_passed": board.baseline.passed if board.baseline else None,
-        "code_reviewer": resolve_code_retriever(),
         "run_tools": [
             "run_code_reviewer",
             "run_web_search",
@@ -232,18 +229,16 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    retriever = resolve_code_retriever()
     model = make_chat_model(temperature=0.1)
     subagents = [
-        build_code_reviewer_subagent(),
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),
         build_patch_reviewer_subagent(),
     ]
     return create_deep_agent(
         model=model,
-        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks, retriever=retriever),
-        system_prompt=orchestrator_system_prompt_for(retriever),
+        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
+        system_prompt=orchestrator_system_prompt,
         subagents=subagents,
         name="migration_orchestrator",
     )
