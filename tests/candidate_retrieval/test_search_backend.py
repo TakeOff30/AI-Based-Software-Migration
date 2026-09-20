@@ -39,7 +39,7 @@ def restore_default_backend():
 class TestLiveDDGSBackend:
     def search_with(self, hits):
         with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.__enter__.return_value.text.return_value = hits
+            ddgs_cls.return_value.text.return_value = hits
             return LiveDDGSBackend().search("pandas alternatives", max_results=5)
 
     def test_maps_ddgs_hits_onto_search_results(self):
@@ -216,3 +216,60 @@ class TestSearchDeadline:
             LiveDDGSBackend(timeout_seconds=7).search("q", max_results=1)
 
         assert ddgs_cls.call_args.kwargs.get("timeout") == 7
+
+
+class TestLiveDDGSBackendConcurrency:
+    """Eight parallel `web_search` tool calls froze the interpreter: each call built its
+    own DDGS (a Rust HTTP client) while the library lazily imported itself under a class
+    lock. One client per backend, built once, and a bounded number of searches in flight."""
+
+    def test_the_client_is_built_once_across_concurrent_searches(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        constructions = []
+        lock = threading.Lock()
+
+        class FakeDDGS:
+            def __init__(self, **kwargs):
+                with lock:
+                    constructions.append(kwargs)
+
+            def text(self, query, max_results):
+                return [{"title": query, "href": f"https://x/{query}", "body": ""}]
+
+        with patch("tools.search_backend.DDGS", FakeDDGS):
+            backend = LiveDDGSBackend(timeout_seconds=7)
+            with ThreadPoolExecutor(8) as pool:
+                results = list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(16)]))
+
+        assert len(constructions) == 1 and constructions[0] == {"timeout": 7}
+        assert sorted(r[0].title for r in results) == sorted(f"q{i}" for i in range(16))
+
+    def test_searches_in_flight_are_bounded(self):
+        import threading, time
+        from concurrent.futures import ThreadPoolExecutor
+
+        in_flight, peak = 0, 0
+        lock = threading.Lock()
+
+        class SlowDDGS:
+            def __init__(self, **kwargs):
+                pass
+
+            def text(self, query, max_results):
+                nonlocal in_flight, peak
+                with lock:
+                    in_flight += 1
+                    peak = max(peak, in_flight)
+                time.sleep(0.05)
+                with lock:
+                    in_flight -= 1
+                return []
+
+        with patch("tools.search_backend.DDGS", SlowDDGS):
+            backend = LiveDDGSBackend(max_concurrent=2)
+            with ThreadPoolExecutor(8) as pool:
+                list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(8)]))
+
+        assert peak == 2

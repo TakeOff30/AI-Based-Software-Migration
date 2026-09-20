@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Protocol
@@ -61,17 +63,40 @@ class SearchBackend(Protocol):
 
 
 class LiveDDGSBackend:
-    """DuckDuckGo. Non-deterministic by nature; use only for discovery."""
+    """DuckDuckGo. Non-deterministic by nature; use only for discovery.
+
+    One `DDGS` client per backend, built on first use under a lock, and at most
+    `max_concurrent` searches in flight. Eight parallel `web_search` tool calls
+    once froze the whole interpreter: every call constructed its own client (a
+    Rust HTTP client behind a lazily imported class) at the same moment, and
+    the timed waits of the calling threads never returned.
+    """
 
     #: Per-request timeout handed to the library; the tool adds a hard deadline on top.
     DEFAULT_TIMEOUT_SECONDS = 20
+    #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
+    DEFAULT_MAX_CONCURRENT = 2
+    MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
 
-    def __init__(self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
+    ) -> None:
         self._timeout = timeout_seconds
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+        limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
+        self._gate = threading.BoundedSemaphore(max(1, limit))
+
+    def _shared_client(self) -> Any:
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = DDGS(timeout=self._timeout)
+        return self._client
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
-        with DDGS(timeout=self._timeout) as ddgs:
-            hits = list(ddgs.text(query, max_results=max_results))
+        with self._gate:
+            hits = list(self._shared_client().text(query, max_results=max_results))
         results = []
         for hit in hits:
             url = hit.get("href", "")

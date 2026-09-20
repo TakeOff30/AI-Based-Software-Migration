@@ -18,6 +18,10 @@
 
 - **Provider-agnostic models.** `utils/chat_models.make_chat_model` replaces `make_chat_ollama` everywhere: Ollama by default, an OpenAI-compatible endpoint when `OPENAI_API_BASE` is set (`num_predict` maps to `max_tokens`). `utils.agent_utils.invoke_with_provider_retry` retries transient provider rejections around the orchestrator, structured subagents and the fixer migrator. `candidate_retrieval/` (CodeQL analysis, ecosystems, API surfaces, snapshot store) is brought over from the `recon-pipeline` branch as the retrieval toolkit.
 
+### Fixed
+
+- **Parallel `web_search` calls froze the task process.** When the web-search agent issued several searches in one turn, each tool call built its own `DDGS` client (a Rust HTTP client behind a lazily imported class) at the same moment; the interpreter froze with every thread on a futex, the tool deadline never fired, and the task was killed at its two-hour budget (three tasks across both arms on 2026-09-20). `LiveDDGSBackend` now builds one client per backend under a lock and bounds searches in flight with a semaphore (`WEB_SEARCH_MAX_CONCURRENT`, default 2).
+
 ### Changed
 
 - **Generation caps for the web-search and code-reviewer agents** (`WEB_SEARCH_NUM_PREDICT` 4096, `CODE_REVIEWER_NUM_PREDICT` 8192, `none` to disable), like the fixer's and patch reviewer's. A web-search turn on the free OpenRouter endpoint once generated 31k tokens in nine minutes and the following call never returned, so the task hit its two-hour deadline.
