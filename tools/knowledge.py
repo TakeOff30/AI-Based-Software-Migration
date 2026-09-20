@@ -1,13 +1,56 @@
-import os
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from typing import Any, Callable, TypeVar
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
 
+import os
 import httpx
 from bs4 import BeautifulSoup
-from ddgs import DDGS
+from tools.search_backend import active_backend
 from utils.agent_utils import tool_guard
 
-_T = TypeVar("_T")
+
+class LookupCache(Protocol):
+    """Record/replay seam; `candidate_retrieval.snapshot.SnapshotStore` satisfies it."""
+
+    def fetch(self, source: str, key: str, fetcher: Callable[[], Any]) -> Any: ...
+
+
+from utils.deadline import DeadlineExceeded, call_with_deadline
+
+LOOKUP_TIMEOUT_ENV = "LOOKUP_TIMEOUT_SECONDS"
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 45.0
+
+
+def lookup_timeout_seconds() -> float:
+    """Hard deadline for one external lookup made by an agent tool."""
+    return float(os.environ.get(LOOKUP_TIMEOUT_ENV) or DEFAULT_LOOKUP_TIMEOUT_SECONDS)
+
+@dataclass(frozen=True)
+class KnowledgeConfig:
+    ecosystem: str = "pypi"
+    cache: LookupCache | None = None
+
+
+_config = KnowledgeConfig()
+
+
+def configure(*, ecosystem: str = "pypi", cache: LookupCache | None = None) -> None:
+    """Set the ecosystem `fetch_changelog` serves and an optional lookup cache.
+
+    A reproducible run routes every network read through `cache`, so two
+    repetitions read the same registry page and the same changelog text.
+    """
+    global _config
+    _config = KnowledgeConfig(ecosystem=ecosystem, cache=cache)
+
+
+def _cached(source: str, key: str, fetcher: Callable[[], Any]) -> Any:
+    if _config.cache is None:
+        return fetcher()
+    return _config.cache.fetch(source, key, fetcher)
+
+_CHANGELOG_SOURCE = "pypi_metadata"
+_CHANGELOG_PAGE_SOURCE = "changelog_page"
+
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
 _CHANGELOG_URL_KEYS = [
@@ -20,49 +63,6 @@ _CHANGELOG_URL_KEYS = [
     "History",
     "News",
 ]
-
-_DEFAULT_KNOWLEDGE_TIMEOUT_SECONDS = 45.0
-_DEFAULT_HTTP_TIMEOUT_SECONDS = 15.0
-_DEFAULT_CHANGELOG_MAX_BYTES = 524_288
-
-
-def knowledge_timeout_seconds() -> float:
-    """Wall-clock cap for DuckDuckGo search (``TOOL_KNOWLEDGE_TIMEOUT_SECONDS``)."""
-    raw = os.getenv("TOOL_KNOWLEDGE_TIMEOUT_SECONDS", "").strip()
-    if not raw:
-        return _DEFAULT_KNOWLEDGE_TIMEOUT_SECONDS
-    return max(5.0, float(raw))
-
-
-def http_timeout_seconds() -> float:
-    """httpx timeout for PyPI/changelog fetches (``TOOL_HTTP_TIMEOUT_SECONDS``)."""
-    raw = os.getenv("TOOL_HTTP_TIMEOUT_SECONDS", "").strip()
-    if not raw:
-        return _DEFAULT_HTTP_TIMEOUT_SECONDS
-    return max(3.0, float(raw))
-
-
-def changelog_max_bytes() -> int:
-    """Max downloaded changelog HTML size (``TOOL_CHANGELOG_MAX_BYTES``)."""
-    raw = os.getenv("TOOL_CHANGELOG_MAX_BYTES", "").strip()
-    if not raw:
-        return _DEFAULT_CHANGELOG_MAX_BYTES
-    return max(4096, int(raw))
-
-
-def _run_with_timeout(seconds: float, func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
-    """Run a blocking callable in a worker thread with a hard wall-clock limit."""
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(func, *args, **kwargs)
-        try:
-            return future.result(timeout=seconds)
-        except FuturesTimeoutError as exc:
-            raise TimeoutError(f"Timed out after {seconds}s") from exc
-
-
-def _ddgs_text_search(query: str, max_results: int) -> list[dict[str, Any]]:
-    with DDGS() as ddgs:
-        return list(ddgs.text(query, max_results=max_results))
 
 
 @tool_guard
@@ -94,13 +94,30 @@ def fetch_changelog(
           "content_available": true
         }
     """
+    if _config.ecosystem != "pypi":
+        return {
+            "status": "success",
+            "package": package_name,
+            "from_version": from_version,
+            "to_version": to_version,
+            "changelog_url": None,
+            "changelog_content": None,
+            "content_available": False,
+            "note": (
+                f"Changelog lookup is not available for the {_config.ecosystem} ecosystem; "
+                "use web_search for release notes."
+            ),
+        }
+
     pypi_url = f"https://pypi.org/pypi/{package_name}/json"
-    timeout = http_timeout_seconds()
+
+    def fetch_metadata() -> dict:
+        response = httpx.get(pypi_url, follow_redirects=True, timeout=10.0)
+        response.raise_for_status()
+        return response.json()
 
     try:
-        response = httpx.get(pypi_url, follow_redirects=True, timeout=timeout)
-        response.raise_for_status()
-        data = response.json()
+        data = _cached(_CHANGELOG_SOURCE, package_name, fetch_metadata)
     except Exception as e:
         return {
             "status": "error",
@@ -123,7 +140,9 @@ def fetch_changelog(
             "content_available": False,
         }
 
-    changelog_content = _fetch_url_content(changelog_url)
+    changelog_content = _cached(
+        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_url_content(changelog_url)
+    )
 
     return {
         "status": "success",
@@ -140,9 +159,8 @@ def fetch_changelog(
 def web_search(query: str, max_results: int = 5) -> dict:
     """
     Search the web for information about API changes, deprecations, and
-    migration patterns using the DuckDuckGo Instant Answer API. Use this
-    when fetch_changelog does not provide enough detail about a specific
-    breaking change.
+    migration patterns. Use this when fetch_changelog does not provide enough
+    detail about a specific breaking change.
 
     Good queries combine the package name, old API name, and migration
     keywords. Examples:
@@ -161,39 +179,58 @@ def web_search(query: str, max_results: int = 5) -> dict:
             {
               "title": "...",
               "url": "...",
-              "snippet": "..."
+              "snippet": "...",
+              "doc_id": "3f9a..."   # only when the backend is a frozen corpus
             },
             ...
           ],
           "total": 5
         }
     """
-    timeout = knowledge_timeout_seconds()
     try:
-        hits = _run_with_timeout(
-            timeout,
-            _ddgs_text_search,
-            query,
-            max_results,
+        backend = active_backend()
+        results = call_with_deadline(
+            lambda: backend.search(query, max_results), seconds=lookup_timeout_seconds()
         )
-    except TimeoutError:
+    except DeadlineExceeded:
         return {
             "status": "error",
-            "message": f"DuckDuckGo search timed out after {timeout}s",
+            "message": f"Search timed out after {lookup_timeout_seconds():.0f}s; proceed without it.",
         }
     except Exception as e:
-        return {"status": "error", "message": f"DuckDuckGo search failed: {e}"}
+        return {"status": "error", "message": f"Search failed: {e}"}
 
-    results = [
-        {"title": h.get("title", ""), "url": h.get("href", ""), "snippet": h.get("body", "")}
-        for h in hits
-    ]
-
+    payloads = [result.as_payload() for result in results]
     return {
         "status": "success",
-        "results": results,
-        "total": len(results),
+        "results": payloads,
+        "total": len(payloads),
     }
+
+
+@tool_guard
+def get_document(doc_id: str) -> dict:
+    """
+    Fetch the full text behind a search result, by the `doc_id` that
+    `web_search` returned. Use it when a snippet is too short to decide
+    whether a page really names a substitute library.
+
+    Only available when searching a frozen corpus; live search has no
+    document store and always reports an error.
+
+    Args:
+        doc_id: The `doc_id` field of a `web_search` result.
+
+    Returns:
+        {"status": "success", "doc_id": "...", "text": "..."}
+    """
+    text = active_backend().get_document(doc_id)
+    if text is None:
+        return {
+            "status": "error",
+            "message": f"No document {doc_id!r} in the active search backend",
+        }
+    return {"status": "success", "doc_id": doc_id, "text": text}
 
 
 def _find_changelog_url(project_urls: dict) -> str | None:
@@ -211,16 +248,10 @@ def _find_changelog_url(project_urls: dict) -> str | None:
 
 def _fetch_url_content(url: str) -> str | None:
     """Fetch a URL and return its content as clean plain text. Returns None on any error."""
-    timeout = http_timeout_seconds()
-    max_bytes = changelog_max_bytes()
     try:
-        response = httpx.get(url, follow_redirects=True, timeout=timeout)
+        response = httpx.get(url, follow_redirects=True, timeout=10.0)
         response.raise_for_status()
-        raw = response.content
-        if len(raw) > max_bytes:
-            raw = raw[:max_bytes]
-        html = raw.decode(response.encoding or "utf-8", errors="replace")
-        return _html_to_text(html)
+        return _html_to_text(response.text)
     except Exception:
         return None
 

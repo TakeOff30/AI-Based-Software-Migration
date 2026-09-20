@@ -1,0 +1,197 @@
+from pathlib import Path
+
+import pytest
+
+from candidate_retrieval.ecosystems import PyPIEcosystem
+from candidate_retrieval.services.api_surface import (
+    ApiObject,
+    PyPIApiSurface,
+    coverage,
+    matches,
+    parse_javap,
+    verify_mapping,
+)
+from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
+
+SURFACE = {
+    "polars.read_csv": ApiObject("polars.read_csv", "function", ("source",)),
+    "polars.DataFrame": ApiObject("polars.DataFrame", "class"),
+    "polars.DataFrame.filter": ApiObject("polars.DataFrame.filter", "method"),
+}
+
+JAVAP_OUTPUT = """Compiled from "HttpClients.java"
+public class org.apache.http.impl.client.HttpClients {
+  public static org.apache.http.impl.client.CloseableHttpClient createDefault();
+  public static org.apache.http.impl.client.HttpClientBuilder custom();
+  public org.apache.http.impl.client.HttpClients(java.lang.String, int);
+  public static final int DEFAULT_TIMEOUT;
+}
+"""
+
+
+class TestMemberMatching:
+    @pytest.mark.parametrize(
+        "member,path,expected",
+        [
+            ("read_csv", "polars.read_csv", True),
+            ("DataFrame.filter", "polars.DataFrame.filter", True),
+            ("polars.read_csv", "polars.read_csv", True),
+            ("csv", "polars.read_csv", False),
+            ("read_csv", "polars.read_csv_batched", False),
+        ],
+    )
+    def test_matches_on_the_qualified_tail(self, member, path, expected):
+        assert matches(member, path) is expected
+
+
+class TestCoverage:
+    def test_is_the_share_of_used_members_the_candidate_exposes(self):
+        assert coverage(["read_csv", "DataFrame"], SURFACE) == 1.0
+        assert coverage(["read_csv", "to_parquet"], SURFACE) == 0.5
+
+    def test_duplicated_members_are_counted_once(self):
+        assert coverage(["read_csv", "read_csv", "to_parquet"], SURFACE) == 0.5
+
+    def test_no_members_means_no_evidence_of_coverage(self):
+        assert coverage([], SURFACE) == 0.0
+
+    def test_an_empty_surface_covers_nothing(self):
+        assert coverage(["read_csv"], {}) == 0.0
+
+
+class TestVerifyMapping:
+    def test_keeps_targets_that_exist(self):
+        mapping = {"read_csv": "polars.read_csv", "DataFrame": "polars.DataFrame"}
+
+        assert verify_mapping(mapping, SURFACE) == mapping
+
+    def test_rejects_invented_targets(self):
+        mapping = {"read_csv": "polars.read_csv", "to_sql": "polars.to_sql"}
+
+        assert verify_mapping(mapping, SURFACE) == {"read_csv": "polars.read_csv"}
+
+    def test_accepts_an_unqualified_target_that_resolves(self):
+        assert verify_mapping({"read_csv": "read_csv"}, SURFACE) == {"read_csv": "read_csv"}
+
+
+class TestJavapParsing:
+    def test_reads_methods_constructors_and_the_declaring_type(self):
+        surface = parse_javap(JAVAP_OUTPUT)
+
+        assert surface["org.apache.http.impl.client.HttpClients"]["kind"] == "class"
+        assert "org.apache.http.impl.client.HttpClients.createDefault" in surface
+        assert "org.apache.http.impl.client.HttpClients.custom" in surface
+
+    def test_constructors_use_the_simple_type_name_as_codeql_reports_them(self):
+        """CodeQL emits `HttpClients.HttpClients`; javap spells the FQN."""
+        surface = parse_javap(JAVAP_OUTPUT)
+
+        constructor = surface["org.apache.http.impl.client.HttpClients.HttpClients"]
+        assert constructor["parameters"] == ["java.lang.String", "int"]
+
+    def test_a_codeql_constructor_member_matches_the_parsed_surface(self):
+        surface = parse_javap(JAVAP_OUTPUT)
+
+        assert any(matches("HttpClients.HttpClients", path) for path in surface)
+
+    def test_fields_without_signatures_are_not_methods(self):
+        surface = parse_javap(JAVAP_OUTPUT)
+
+        assert "org.apache.http.impl.client.HttpClients.DEFAULT_TIMEOUT" not in surface
+
+    def test_handles_generics_and_inheritance_in_the_declaration(self):
+        surface = parse_javap(
+            "public class com.x.Box<T> extends java.lang.Object implements java.io.Serializable {\n"
+            "  public T get();\n"
+            "}\n"
+        )
+
+        assert "com.x.Box.get" in surface
+
+    def test_empty_output_yields_an_empty_surface(self):
+        assert parse_javap("") == {}
+
+
+FAKE_PACKAGE = '''
+"""A tiny package standing in for an installed distribution."""
+
+CONSTANT = 3
+
+
+def read_table(source, *, lazy=False):
+    return source
+
+
+def _private():
+    return None
+
+
+class Frame:
+    def filter(self, predicate):
+        return self
+'''
+
+
+class TestPyPIApiSurface:
+    """Runs griffe over a real installed tree, without importing it."""
+
+    def provider(self, tmp_path: Path, module: str) -> PyPIApiSurface:
+        class FixedPrefix(PyPIEcosystem):
+            def code_prefixes(self, ref):
+                return [module]
+
+        store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.LIVE)
+        return PyPIApiSurface(FixedPrefix(), store)
+
+    @pytest.fixture
+    def installed(self, tmp_path: Path) -> Path:
+        site = tmp_path / "site"
+        package = site / "fakelib"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text(FAKE_PACKAGE, encoding="utf-8")
+        return site
+
+    def test_extracts_public_members_with_their_parameters(self, tmp_path, installed):
+        surface = self.provider(tmp_path, "fakelib").surface_from_path(
+            installed, PyPIEcosystem().ref("fakelib", "1.0")
+        )
+
+        assert surface["fakelib.read_table"].kind == "function"
+        assert surface["fakelib.read_table"].parameters == ("source", "lazy")
+        assert "fakelib.CONSTANT" in surface
+
+    def test_descends_into_classes(self, tmp_path, installed):
+        surface = self.provider(tmp_path, "fakelib").surface_from_path(
+            installed, PyPIEcosystem().ref("fakelib", "1.0")
+        )
+
+        assert "fakelib.Frame" in surface
+        assert "fakelib.Frame.filter" in surface
+
+    def test_omits_private_members(self, tmp_path, installed):
+        surface = self.provider(tmp_path, "fakelib").surface_from_path(
+            installed, PyPIEcosystem().ref("fakelib", "1.0")
+        )
+
+        assert "fakelib._private" not in surface
+
+    def test_an_absent_package_yields_an_empty_surface_not_a_crash(self, tmp_path, installed):
+        assert (
+            self.provider(tmp_path, "not_installed_anywhere").surface_from_path(
+                installed, PyPIEcosystem().ref("nope", "1.0")
+            )
+            == {}
+        )
+
+    def test_a_failed_install_yields_an_empty_surface(self, tmp_path, monkeypatch):
+        import subprocess
+
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface.subprocess.run",
+            lambda *a, **k: (_ for _ in ()).throw(
+                subprocess.CalledProcessError(1, "uv", stderr="no such package")
+            ),
+        )
+
+        provider = self.provider(tmp_path, "fakelib")
+        assert provider.surface(PyPIEcosystem().ref("nonexistent-xyz", "9.9.9")) == {}

@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool
 
 from graph.orchestrator_delegate import (
-    invoke_code_reviewer,
     invoke_fixer,
     invoke_patch_reviewer,
     invoke_web_search,
 )
 from graph.blackboard_utils import merge_patch_review
+from graph.codeql_code_reviewer import (
+    CODEQL_REVIEWER_NAME,
+    invoke_codeql_code_reviewer,
+    rescan_after_apply,
+    review_response,
+)
 from graph.pipeline_errors import (
     SubagentOutputError,
     SubagentPreconditionError,
@@ -38,6 +43,9 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
         "reviewer_rounds": board.reviewer_rounds,
         "manifest_coverage": manifest.coverage if manifest else None,
         "uncovered_packages": manifest.uncovered_packages if manifest else [],
+        "manifest_removed_rows": (
+            sum(1 for o in manifest.occurrences if o.api_status == "removed") if manifest else None
+        ),
         "knowledge_notes": len(board.knowledge),
         "proposed_patches": len(board.proposed.patches) if board.proposed else 0,
         "last_review_decision": review.batch_decision if review else None,
@@ -48,11 +56,27 @@ def _board_summary(board: Blackboard) -> dict[str, Any]:
     }
 
 
+#: What the orchestrator is told `run_code_reviewer` does.
+RUN_CODE_REVIEWER_DESCRIPTION = (
+    "Deterministic CodeQL scan of the target repo (no model): every use of every "
+    "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
+    "the package's API at the old and new version. On an interpreter upgrade the stdlib "
+    "modules the repo imports are scanned as package `python` and only uses that no longer "
+    "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
+    "blackboard and returns coverage, per-status counts and the removed members with "
+    "their files. Same result on every call; orchestrator_instructions do not change what "
+    "is found. apply_approved_patches re-runs this scan after a successful apply."
+)
+
+
 @dataclass
 class OrchestratorToolContext:
     board: Blackboard
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
+    #: Re-scan of the patched tree after a successful apply; None leaves the
+    #: manifest as the reviewer left it.
+    rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
 
     def _check_llm_budget(self) -> None:
@@ -65,17 +89,16 @@ class OrchestratorToolContext:
         return {"status": "ok", "blackboard": _board_summary(self.board)}
 
     def run_code_reviewer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
-        """Run code-reviewer-agent from the current blackboard (built-in task JSON)."""
+        """Scan the target repo and merge the OccurrenceManifest onto the blackboard.
+
+        `orchestrator_instructions` is accepted so every handoff looks alike, but the
+        scan is deterministic and ignores it.
+        """
         self._check_llm_budget()
         try:
-            return invoke_code_reviewer(
-                self.board,
-                self.tracker,
-                orchestrator_instructions=orchestrator_instructions or None,
-                callbacks=self.callbacks,
-            )
+            return invoke_codeql_code_reviewer(self.board)
         except Exception as exc:
-            return subagent_error_from_exception("code-reviewer-agent", exc)
+            return subagent_error_from_exception(CODEQL_REVIEWER_NAME, exc)
 
     def run_web_search(
         self,
@@ -187,7 +210,7 @@ class OrchestratorToolContext:
 
         batch_decision = result.get("batch_decision")
         if batch_decision == "approve":
-            validation = apply_approved_batch_and_run_tests(self.board)
+            validation = apply_approved_batch_and_run_tests(self.board, self.rescan)
             result["validation"] = validation
             result["next_action"] = validation.get("next_action")
             if validation.get("tests_ran"):
@@ -216,10 +239,17 @@ def build_orchestrator_tools(
     callbacks: list[BaseCallbackHandler] | None = None,
 ) -> list[StructuredTool]:
     """Tools bound to a single run's blackboard and budget tracker."""
-    ctx = OrchestratorToolContext(board=board, tracker=tracker, callbacks=callbacks)
+    ctx = OrchestratorToolContext(
+        board=board,
+        tracker=tracker,
+        callbacks=callbacks,
+        rescan=rescan_after_apply,
+    )
     return [
         StructuredTool.from_function(ctx.read_blackboard_status),
-        StructuredTool.from_function(ctx.run_code_reviewer),
+        StructuredTool.from_function(
+            ctx.run_code_reviewer, description=RUN_CODE_REVIEWER_DESCRIPTION
+        ),
         StructuredTool.from_function(ctx.run_web_search),
         StructuredTool.from_function(ctx.run_fixer),
         StructuredTool.from_function(ctx.run_patch_reviewer),

@@ -20,13 +20,13 @@ from langchain_core.callbacks import BaseCallbackHandler
 
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.orchestrator_tools import build_orchestrator_tools
-from graph.subagents.code_reviewer import build_code_reviewer_subagent
 from graph.subagents.fixer import build_fixer_compiled_subagent
 from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
 from utils.agent_utils import (
+    invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
     make_chat_model,
     tool_call_repair_human_message,
@@ -96,17 +96,22 @@ def _orchestrator_tool_call_repair_attempts() -> int:
 
 def _invoke_orchestrator_with_tool_call_repair(
     agent: Any,
-    user_message: str,
+    messages: list[Any],
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    """Invoke the deep orchestrator; on recoverable tool-call parse errors, prompt and retry."""
-    messages: list[HumanMessage] = [HumanMessage(content=user_message)]
+    """Invoke the deep orchestrator on `messages`; retry recoverable tool-call parse errors.
+
+    Transient provider rejections (429, 502) are retried underneath; a provider that
+    rejects the model's tool-call JSON gets a repair turn appended instead. `messages`
+    is the conversation so far, so a resumed run keeps its history.
+    """
+    messages = list(messages)
     max_repairs = _orchestrator_tool_call_repair_attempts()
     last_exc: Exception | None = None
 
     for attempt in range(max_repairs + 1):
         try:
-            return agent.invoke({"messages": messages}, config)
+            return invoke_with_provider_retry(lambda: agent.invoke({"messages": messages}, config))
         except (BudgetExceeded, GraphRecursionError):
             raise
         except Exception as exc:
@@ -154,6 +159,45 @@ def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
         "output_tail": tail[:800] if tail else None,
     }
 
+def _max_resumes() -> int:
+    """How often a run that stopped with work pending is nudged to continue."""
+    return max(0, int(os.getenv("ORCHESTRATOR_MAX_RESUMES", "2")))
+
+
+def pending_work(board: Blackboard) -> str | None:
+    """The next step the blackboard still calls for, or None when the run is settled.
+
+    The agent loop ends on any assistant message without a tool call, and the
+    free endpoints sometimes return an empty one. A patch reviewer `abort` is a
+    verdict and is respected; everything else with budget left is unfinished.
+    """
+    review = board.last_review
+    if review is not None and review.batch_decision == "abort":
+        return None
+    proposed = board.proposed
+    if proposed is not None and proposed.patches and (review is None or board.reviewer_rounds == 0):
+        return "a proposed patch batch awaits run_patch_reviewer, which applies and tests on approval"
+    if board.last_test is not None and not board.last_test.passed:
+        return "tests still fail; run_fixer with the failure directives, then run_patch_reviewer"
+    if board.remaining_removed:
+        return (
+            f"{board.remaining_removed} removed member(s) are still used after the last apply; "
+            "run_fixer with them, then run_patch_reviewer"
+        )
+    if board.manifest is None:
+        return "no code review has run yet; start with run_code_reviewer"
+    return "no patch has been validated yet; run_fixer, then run_patch_reviewer"
+
+
+def build_resume_message(board: Blackboard, reason: str) -> str:
+    return (
+        "Your previous message ended the run without a tool call, but the migration is not "
+        f"finished: {reason}. Blackboard: wave={board.wave}, llm_calls={board.llm_calls}, "
+        f"fixer_iterations={board.fixer_iterations}, reviewer_rounds={board.reviewer_rounds}, "
+        f"last_test_passed={board.last_test.passed if board.last_test else None}. "
+        "Continue by calling the next tool now."
+    )
+
 
 def build_orchestrator_initial_message(board: Blackboard) -> str:
     """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
@@ -175,8 +219,9 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
         ],
         "validation_guidance": (
             "run_patch_reviewer reviews proposed patches and, on approval, automatically applies "
-            "them and runs tests before returning. Use the returned passed/summary/next_action "
-            "fields to decide the next step — do not run tests yourself."
+            "them, re-scans the patched tree and runs tests before returning. Use the returned "
+            "passed/summary/next_action fields and validation.rescan.remaining_removed to decide "
+            "the next step — do not run tests yourself."
         ),
         "handoff_guidance": (
             "Each run_* subagent tool accepts orchestrator_instructions: a thorough brief with "
@@ -268,7 +313,6 @@ def build_orchestrator_agent(
     _register_migration_harness()
     model = make_chat_model(temperature=0.1)
     subagents = [
-        build_code_reviewer_subagent(),
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),
         build_patch_reviewer_subagent(),
@@ -323,11 +367,20 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         {"user_message_chars": len(user_message)},
     )
     try:
-        result = _invoke_orchestrator_with_tool_call_repair(
-            agent,
-            user_message,
-            started_config,
-        )
+        messages: list[Any] = [HumanMessage(content=user_message)]
+        resumes = 0
+        while True:
+            result = _invoke_orchestrator_with_tool_call_repair(agent, messages, started_config)
+            messages = list(result.get("messages", []))
+            sync_blackboard_from_messages(board, messages)
+            if derive_migration_outcome(board).status == "success" or resumes >= _max_resumes():
+                break
+            reason = pending_work(board)
+            if reason is None or tracker.check_llm_budget():
+                break
+            resumes += 1
+            log_write(f"  [deep_orchestrator] RESUME {resumes}/{_max_resumes()}: {reason}")
+            messages.append(HumanMessage(content=build_resume_message(board, reason)))
         log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
@@ -353,9 +406,7 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
         raise
 
-    messages = result.get("messages", [])
     log_agent_final_response("migration_orchestrator", messages)
-    sync_blackboard_from_messages(board, messages)
     if tracker.check_fixer_budget() is not None:
         run_budget_exhaustion_fallback(board, tracker)
     outcome = derive_migration_outcome(board)

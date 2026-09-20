@@ -23,6 +23,7 @@ from .patching import (
 from .testing import TestFailure, TestRunSnapshot
 from .blackboard import Blackboard
 from .outcome import MigrationOutcome
+from .pipeline_outcome import PipelineOutcome
 
 __all__ = [
     "SBOMComponent",
@@ -44,4 +45,5 @@ __all__ = [
     "TestRunSnapshot",
     "Blackboard",
     "MigrationOutcome",
+    "PipelineOutcome",
 ]

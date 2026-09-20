@@ -10,12 +10,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ValidationError
 
-from graph.subagents.code_reviewer import (
-    CODE_REVIEWER_AGENT_NAME,
-    apply_code_reviewer_result,
-    build_code_reviewer_task,
-    code_reviewer_tools,
-)
 from graph.subagents.fixer import (
     FIXER_AGENT_NAME,
     apply_fixer_result,
@@ -30,6 +24,7 @@ from graph.subagents.patch_reviewer import (
     patch_reviewer_tools,
 )
 from graph.subagents.web_search import (
+    web_search_num_predict,
     WEB_SEARCH_AGENT_NAME,
     apply_web_search_result,
     build_web_search_task,
@@ -41,11 +36,10 @@ from graph.migrator_findings import classify_fixer_zero_patch_reason
 from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
 from system_prompts import (
-    code_reviewer_system_prompt,
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_utils import make_chat_model
+from utils.agent_utils import invoke_with_provider_retry, make_chat_model
 from utils.budget_tracker import BudgetTracker
 
 T = TypeVar("T", bound=BaseModel)
@@ -136,16 +130,18 @@ def _invoke_agent_with_structured_repair(
     agent_name: str,
 ) -> T:
     """Invoke an agent once; on parse failure, one repair turn with the validation error."""
-    result = agent.invoke({"messages": initial_messages}, config)
+    result = invoke_with_provider_retry(lambda: agent.invoke({"messages": initial_messages}, config))
     parsed, error = _parse_structured_candidate(_structured_from_agent_result(result), schema)
     if parsed is not None:
         return parsed
 
     repair_error = error or "unknown parse error"
     prior_messages = list(result.get("messages") or initial_messages)
-    repair_result = agent.invoke(
-        {"messages": prior_messages + [_repair_message(schema, repair_error)]},
-        config,
+    repair_result = invoke_with_provider_retry(
+        lambda: agent.invoke(
+            {"messages": prior_messages + [_repair_message(schema, repair_error)]},
+            config,
+        )
     )
     parsed2, error2 = _parse_structured_candidate(
         _structured_from_agent_result(repair_result),
@@ -170,50 +166,6 @@ def _task_message(
     )
 
 
-def invoke_code_reviewer(
-    board: Blackboard,
-    tracker: BudgetTracker,
-    *,
-    orchestrator_hints: str | None = None,
-    orchestrator_instructions: str | None = None,
-    callbacks: list[BaseCallbackHandler] | None = None,
-) -> dict[str, Any]:
-    """Run code-reviewer-agent and merge OccurrenceManifest onto the blackboard."""
-    instructions = orchestrator_instructions if orchestrator_instructions is not None else orchestrator_hints
-    agent = create_agent(
-        model=make_chat_model(temperature=0.1),
-        tools=code_reviewer_tools(),
-        system_prompt=code_reviewer_system_prompt,
-        response_format=OccurrenceManifest,
-        name=CODE_REVIEWER_AGENT_NAME,
-    )
-    config = _invoke_config(
-        tracker,
-        recursion_limit=_recursion_limit("CODE_REVIEWER_RECURSION_LIMIT", 48),
-        agent_name=CODE_REVIEWER_AGENT_NAME,
-        callbacks=callbacks,
-    )
-    task_json = build_code_reviewer_task(
-        board,
-        orchestrator_instructions=instructions,
-    )
-    manifest = _invoke_agent_with_structured_repair(
-        agent,
-        initial_messages=[_task_message(task_json, instructions)],
-        config=config,
-        schema=OccurrenceManifest,
-        agent_name=CODE_REVIEWER_AGENT_NAME,
-    )
-    apply_code_reviewer_result(board, manifest.model_dump_json())
-    return {
-        "status": "ok",
-        "subagent": CODE_REVIEWER_AGENT_NAME,
-        "coverage": manifest.coverage,
-        "occurrences": len(manifest.occurrences),
-        "uncovered_packages": manifest.uncovered_packages,
-    }
-
-
 def invoke_web_search(
     board: Blackboard,
     tracker: BudgetTracker,
@@ -225,7 +177,7 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_model(temperature=0.1),
+        model=make_chat_model(temperature=0.1, num_predict=web_search_num_predict()),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,

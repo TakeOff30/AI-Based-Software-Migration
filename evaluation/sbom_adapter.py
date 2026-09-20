@@ -1,8 +1,11 @@
 import re
+import sys
 from pathlib import Path
 
 from unidiff import LINE_TYPE_ADDED, LINE_TYPE_REMOVED, PatchSet, PatchedFile
+from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from models import SBOM, SBOMComponent, SBOMDiff
+from utils.code_retrieval import import_name_for
 
 _PINNED_RE = re.compile(r'^([\w\-\.]+)==([^\s]+)')
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)")
@@ -51,9 +54,20 @@ def _normalize_pypi_name(name: str) -> str:
 
 
 def _canonical_key_for_package(name: str, freeze: dict[str, str]) -> str | None:
+    """Resolve a benchmark module name to a pinned distribution.
+
+    `related_modules` mixes distribution names (`scikit-learn`) with import roots
+    (`discord` for the `discord.py` pin), so a miss on the distribution name is
+    retried against each pin's import root.
+    """
     target = _normalize_pypi_name(name)
     for key in freeze:
         if _normalize_pypi_name(key) == target:
+            return key
+
+    module = name.strip().lower()
+    for key in freeze:
+        if import_name_for(key).lower() == module:
             return key
     return None
 
@@ -65,7 +79,12 @@ def _parse_related_modules(raw: str | None) -> list[str]:
 
 
 def _has_builtin_related_module(raw_related_modules: list[str]) -> bool:
-    return any(module.strip().lower() == "builtin" for module in raw_related_modules)
+    """`builtin` is the benchmark's label; a bare stdlib name (`asyncio`) means the same."""
+    for module in raw_related_modules:
+        name = module.strip()
+        if name.lower() == "builtin" or name in sys.stdlib_module_names:
+            return True
+    return False
 
 
 def _select_related_runtime_keys(
@@ -73,20 +92,19 @@ def _select_related_runtime_keys(
     resolved_target_versions: dict[str, str],
 ) -> list[str]:
     """
-    Use benchmark-provided related modules as authoritative signal for changed
-    runtime dependencies.
+    Use benchmark-provided related modules as the authoritative list of changed
+    runtime dependencies: every module that resolves to a pin is kept, in order.
 
-    We intentionally keep this focused to at most one package to avoid noisy
-    SBOM diffs from benchmark setup/unpin patches.
+    The gold patches confirm this is the right scope: `byt3-m3/connector` lists
+    pysnmp, marshmallow and netmiko and changes all three. Modules with no pin
+    (`builtin`, stdlib names) are handled by the caller.
     """
     related = _parse_related_modules(task.get("related_modules"))
     selected: list[str] = []
     for module_name in related:
         key = _canonical_key_for_package(module_name, resolved_target_versions)
-        if key is None:
-            continue
-        selected.append(key)
-        break
+        if key is not None and key not in selected:
+            selected.append(key)
     return selected
 
 
@@ -172,9 +190,12 @@ def build_sbom_diff_from_task(
     if related_modules:
         selected_related_keys = _select_related_runtime_keys(task, resolved_target_versions)
     if selected_related_keys:
-        key = selected_related_keys[0]
-        target_versions: dict[str, str] = {key: resolved_target_versions[key]}
-        source_for_target: dict[str, str] = {key: source_versions_canon.get(key, "unknown")}
+        target_versions: dict[str, str] = {
+            key: resolved_target_versions[key] for key in selected_related_keys
+        }
+        source_for_target: dict[str, str] = {
+            key: source_versions_canon.get(key, "unknown") for key in selected_related_keys
+        }
     else:
         added_requirement_names = extract_added_requirement_names(patch)
         target_versions = _select_target_versions_from_requirements_patch(
@@ -191,16 +212,17 @@ def build_sbom_diff_from_task(
                 source_for_target[key] = source_versions_canon[key]
             elif key not in added_canonical:
                 source_for_target[key] = "unknown"
+        # A pin dropped from the target lockfile only shows up as `removed` if the
+        # source SBOM still lists it.
+        for key, version in source_versions_canon.items():
+            if key not in resolved_target_versions:
+                source_for_target[key] = version
 
-        # Builtin-only migrations are Python stdlib breakages; if no package-level
-        # dependency changed in manifests, anchor the diff on Python runtime version.
-        if (
-            not target_versions
-            and _has_builtin_related_module(related_modules)
-            and task.get("migration_target_version")
-        ):
-            target_versions["python"] = task["migration_target_version"]
-            source_for_target["python"] = task.get("reproduction_target_version", "unknown")
+    # `builtin` means stdlib breakage on the new interpreter, alone or next to a
+    # library change; the diff carries the interpreter bump in both cases.
+    if _has_builtin_related_module(related_modules) and task.get("migration_target_version"):
+        target_versions[INTERPRETER_PACKAGE] = task["migration_target_version"]
+        source_for_target[INTERPRETER_PACKAGE] = task.get("reproduction_target_version", "unknown")
 
     source_sbom = build_synthetic_sbom(source_for_target)
     target_sbom = build_synthetic_sbom(target_versions)

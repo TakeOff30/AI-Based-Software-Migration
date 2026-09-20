@@ -1,0 +1,3 @@
+col0,col1,memberName,col3
+/path/to/file.py:10:5,read_csv,read_csv,"The codebase calls the 'read_csv' method from pandas."
+/path/to/file.py:20:1,DataFrame,DataFrame,"The codebase calls the 'DataFrame' method from pandas."

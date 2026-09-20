@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
 from models.testing import TestFailure, TestRunSnapshot
@@ -320,12 +320,19 @@ def _format_apply_errors_as_directives(errors: list[dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def apply_approved_batch_and_run_tests(board: Blackboard) -> dict[str, Any]:
+def apply_approved_batch_and_run_tests(
+    board: Blackboard,
+    rescan: Callable[[Blackboard], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """
     Apply the current approved ProposedPatchBatch, then run migration tests when apply succeeds.
 
-    Sets ``board.fixer_directives`` on apply or test failure. Returns a structured response
-    for the orchestrator with apply stats, optional test results, and ``next_action``.
+    When `rescan` is given it runs on the patched tree before the tests: the
+    scan is the only check that does not depend on the suite, so `removed`
+    members still in the code are reported even when the tests pass.
+
+    Sets ``board.fixer_directives`` on apply, rescan or test failure. Returns a structured
+    response for the orchestrator with apply stats, optional test results, and ``next_action``.
     """
     try:
         report = apply_proposed_batch(board)
@@ -342,6 +349,12 @@ def apply_approved_batch_and_run_tests(board: Blackboard) -> dict[str, Any]:
             "next_action": "run_fixer",
         }
 
+    if apply_payload["applied"] > 0 and board.reviewed_manifest is None:
+        # The tree changes from here on; any later scan describes the patched
+        # code, not the migration problem metrics are scored against.
+        board.reviewed_manifest = board.manifest
+    rescan_payload = _rescan_patched_tree(board, rescan) if rescan and apply_payload["applied"] else None
+
     snapshot = run_migration_tests(board)
     if not snapshot.passed:
         board.fixer_directives = format_test_failures_as_directives(snapshot)
@@ -352,7 +365,29 @@ def apply_approved_batch_and_run_tests(board: Blackboard) -> dict[str, Any]:
         "tests_ran": True,
         **build_test_run_tool_response(snapshot),
     }
+    if rescan_payload is not None:
+        response["rescan"] = rescan_payload
+        if snapshot.passed and (rescan_payload.get("remaining_removed") or 0):
+            response["next_action"] = "run_fixer"
     return response
+
+
+def _rescan_patched_tree(
+    board: Blackboard, rescan: Callable[[Blackboard], dict[str, Any]]
+) -> dict[str, Any]:
+    """Re-scan after a successful apply; failures never fail the apply."""
+    try:
+        payload = rescan(board)
+    except Exception as exc:  # the patches are already on disk
+        return {"status": "error", "message": str(exc)}
+    board.remaining_removed = payload.get("remaining_removed")
+    remaining = payload.get("remaining_removed") or 0
+    if remaining:
+        board.fixer_directives = "\n".join(
+            [f"{remaining} removed member(s) still used after apply; patch them:"]
+            + list(payload.get("removed_members", []))
+        )
+    return payload
 
 
 def run_budget_exhaustion_fallback(board: Blackboard, tracker: BudgetTracker) -> bool:
@@ -385,7 +420,7 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     test_result = execution.run_tests(
         spec.test_command,
         str(spec.target_repo_path),
-        timeout_seconds=120,
+        timeout_seconds=spec.test_timeout_s,
         truncate_tail_lines=_TEST_TAIL_LINES,
     )
     if not isinstance(test_result, dict):

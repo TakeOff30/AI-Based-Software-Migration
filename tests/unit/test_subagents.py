@@ -165,12 +165,12 @@ def test_fixer_migrator_tools_exclude_web_and_changelog():
 
 import json
 
-from graph.subagents.code_reviewer import apply_code_reviewer_result
-from models import Blackboard
+from graph.blackboard_utils import merge_manifest
+from models import Blackboard, OccurrenceManifest
 from tests.conftest import minimal_migration_spec
 
 
-def test_apply_code_reviewer_result_merges_manifest_with_normalized_ids():
+def test_merged_manifests_get_normalized_occurrence_ids():
     board = Blackboard(spec=minimal_migration_spec())
     payload = {
         "occurrences": [
@@ -188,7 +188,7 @@ def test_apply_code_reviewer_result_merges_manifest_with_normalized_ids():
         "coverage": "partial",
         "uncovered_packages": ["numpy"],
     }
-    apply_code_reviewer_result(board, json.dumps(payload))
+    merge_manifest(board, OccurrenceManifest.model_validate(payload))
     assert board.manifest is not None
     assert board.manifest.occurrences[0].id == "app/models.py:4"
     assert board.manifest.uncovered_packages == ["numpy"]

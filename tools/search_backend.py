@@ -1,0 +1,179 @@
+"""Pluggable backend for the `web_search` tool.
+
+The agents always call the same tool. What changes between a discovery run and a
+reproducible one is the object behind it: the live search engine, or a frozen
+corpus. Keeping the seam here lets `tools.knowledge` depend on the abstraction
+while corpus building stays in `candidate_retrieval`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Callable, Iterator, Protocol
+from urllib.parse import urlsplit, urlunsplit
+
+from ddgs import DDGS
+
+logger = logging.getLogger(__name__)
+
+
+def canonical_url(url: str) -> str:
+    """Normalised URL: the identity of a page, ignoring fragment and trailing slash."""
+    parts = urlsplit(url.strip())
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
+
+
+def doc_id_for(url: str) -> str:
+    """Stable id for a page, derived only from its URL.
+
+    Because it is a pure function of the URL, a citation made during a live run
+    still resolves once that page is frozen into a corpus.
+    """
+    return hashlib.sha256(canonical_url(url).encode("utf-8")).hexdigest()[:32]
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    title: str
+    url: str
+    snippet: str
+    #: Stable identifier of the backing page, derived from its URL. It is what a
+    #: candidate cites as evidence, and is present in every mode so the agents are
+    #: given the same contract live as on a frozen corpus.
+    doc_id: str | None = None
+
+    def as_payload(self) -> dict[str, str]:
+        payload = {"title": self.title, "url": self.url, "snippet": self.snippet}
+        if self.doc_id is not None:
+            payload["doc_id"] = self.doc_id
+        return payload
+
+
+class SearchBackend(Protocol):
+    def search(self, query: str, max_results: int) -> list[SearchResult]: ...
+
+    def get_document(self, doc_id: str) -> str | None:
+        """Full text behind a search result, or None when the backend has no corpus."""
+
+
+class LiveDDGSBackend:
+    """DuckDuckGo. Non-deterministic by nature; use only for discovery.
+
+    One `DDGS` client per backend, built on first use under a lock, and at most
+    `max_concurrent` searches in flight. Eight parallel `web_search` tool calls
+    once froze the whole interpreter: every call constructed its own client (a
+    Rust HTTP client behind a lazily imported class) at the same moment, and
+    the timed waits of the calling threads never returned.
+    """
+
+    #: Per-request timeout handed to the library; the tool adds a hard deadline on top.
+    DEFAULT_TIMEOUT_SECONDS = 20
+    #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
+    DEFAULT_MAX_CONCURRENT = 2
+    MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
+
+    def __init__(
+        self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
+    ) -> None:
+        self._timeout = timeout_seconds
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+        limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
+        self._gate = threading.BoundedSemaphore(max(1, limit))
+
+    def _shared_client(self) -> Any:
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = DDGS(timeout=self._timeout)
+        return self._client
+
+    def search(self, query: str, max_results: int) -> list[SearchResult]:
+        with self._gate:
+            hits = list(self._shared_client().text(query, max_results=max_results))
+        results = []
+        for hit in hits:
+            url = hit.get("href", "")
+            results.append(
+                SearchResult(
+                    title=hit.get("title", ""),
+                    url=url,
+                    snippet=hit.get("body", ""),
+                    doc_id=doc_id_for(url) if url else None,
+                )
+            )
+        return results
+
+    def get_document(self, doc_id: str) -> str | None:
+        return None
+
+
+class LookupCache(Protocol):
+    def fetch(self, source: str, key: str, fetcher: Callable[[], Any]) -> Any: ...
+
+
+class RecordedSearchBackend:
+    """Wraps another backend behind a record/replay cache.
+
+    In record mode the first run asks `inner` and keeps the answer; in replay
+    every later run is served the same results, so repetitions of a migration
+    see the same web and their cost stays comparable.
+    """
+
+    SEARCH_SOURCE = "web_search"
+    DOCUMENT_SOURCE = "web_document"
+
+    def __init__(self, inner: SearchBackend, cache: LookupCache):
+        self._inner = inner
+        self._cache = cache
+
+    def search(self, query: str, max_results: int) -> list[SearchResult]:
+        key = f"{max_results}|{query}"
+        payloads = self._cache.fetch(
+            self.SEARCH_SOURCE,
+            key,
+            lambda: [r.as_payload() for r in self._inner.search(query, max_results)],
+        )
+        return [
+            SearchResult(
+                title=p.get("title", ""),
+                url=p.get("url", ""),
+                snippet=p.get("snippet", ""),
+                doc_id=p.get("doc_id"),
+            )
+            for p in payloads
+        ]
+
+    def get_document(self, doc_id: str) -> str | None:
+        return self._cache.fetch(
+            self.DOCUMENT_SOURCE, doc_id, lambda: self._inner.get_document(doc_id)
+        )
+
+
+_active: SearchBackend = LiveDDGSBackend()
+
+
+def active_backend() -> SearchBackend:
+    return _active
+
+
+def set_search_backend(backend: SearchBackend) -> None:
+    global _active
+    logger.info("Search backend set to %s", type(backend).__name__)
+    _active = backend
+
+
+@contextmanager
+def use_backend(backend: SearchBackend) -> Iterator[SearchBackend]:
+    previous = active_backend()
+    set_search_backend(backend)
+    try:
+        yield backend
+    finally:
+        set_search_backend(previous)
