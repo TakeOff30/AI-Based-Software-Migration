@@ -11,6 +11,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ValidationError
 
 from graph.subagents.code_reviewer import (
+    code_reviewer_num_predict,
     CODE_REVIEWER_AGENT_NAME,
     apply_code_reviewer_result,
     build_code_reviewer_task,
@@ -30,6 +31,7 @@ from graph.subagents.patch_reviewer import (
     patch_reviewer_tools,
 )
 from graph.subagents.web_search import (
+    web_search_num_predict,
     WEB_SEARCH_AGENT_NAME,
     apply_web_search_result,
     build_web_search_task,
@@ -184,7 +186,7 @@ def invoke_code_reviewer(
     """Run code-reviewer-agent and merge OccurrenceManifest onto the blackboard."""
     instructions = orchestrator_instructions if orchestrator_instructions is not None else orchestrator_hints
     agent = create_agent(
-        model=make_chat_model(temperature=0.1),
+        model=make_chat_model(temperature=0.1, num_predict=code_reviewer_num_predict()),
         tools=code_reviewer_tools(),
         system_prompt=code_reviewer_system_prompt,
         response_format=OccurrenceManifest,
@@ -228,7 +230,7 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_model(temperature=0.1),
+        model=make_chat_model(temperature=0.1, num_predict=web_search_num_predict()),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,

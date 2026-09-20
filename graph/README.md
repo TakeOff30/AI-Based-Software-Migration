@@ -37,6 +37,8 @@ Built-in controls (no custom invoke wrappers):
 | Non-streaming agents | `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false |
 | Fixer generation cap | `FIXER_NUM_PREDICT` | 4096 |
 | Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | 2048 |
+| Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 4096 |
+| Code-reviewer agent generation cap | `CODE_REVIEWER_NUM_PREDICT` | 8192 |
 | Fixer ReAct steps | `CODE_MIGRATOR_RECURSION_LIMIT` | 40 |
 | Reviewer ReAct steps | `PATCH_REVIEWER_RECURSION_LIMIT` | 16 |
 

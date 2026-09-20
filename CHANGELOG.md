@@ -20,6 +20,7 @@
 
 ### Changed
 
+- **Generation caps for the web-search and code-reviewer agents** (`WEB_SEARCH_NUM_PREDICT` 4096, `CODE_REVIEWER_NUM_PREDICT` 8192, `none` to disable), like the fixer's and patch reviewer's. A web-search turn on the free OpenRouter endpoint once generated 31k tokens in nine minutes and the following call never returned, so the task hit its two-hour deadline.
 - **Knowledge tool timeouts:** `web_search` runs DuckDuckGo in a thread with `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` (default 45s); `fetch_changelog` uses `TOOL_HTTP_TIMEOUT_SECONDS` (default 15s) and truncates changelog HTML at `TOOL_CHANGELOG_MAX_BYTES` so web-search agents return structured errors instead of hanging.
 - **LLM timeout config:** default httpx timeout for ChatOllama now comes from `pipeline.toml` `[budget].llm_timeout_seconds` (still overridable via `OLLAMA_LLM_TIMEOUT`).
 - **Fixer failure loop:** compact `prior_proposed` summaries no longer crash `build_proposed_patch_batch` (`patches` defaults to `[]`); when the migrator skips `compute_diff`, inline edits are recovered from the final AIMessage and validated on disk; empty fixer waves return `reason` and `next_action` to the orchestrator; fixer migrator prompt states prose-only edits are ignored.

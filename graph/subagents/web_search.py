@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from langchain_core.tools import StructuredTool
@@ -12,6 +13,20 @@ from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt
 from tools import knowledge
+
+_DEFAULT_NUM_PREDICT = 4096
+
+
+def web_search_num_predict() -> int | None:
+    """Max generated tokens for web-search-agent LLM calls (``WEB_SEARCH_NUM_PREDICT``).
+
+    A runaway generation on a slow endpoint once produced 31k tokens in one
+    web-search turn and stalled the task past its deadline; the cap ends it.
+    """
+    raw = os.getenv("WEB_SEARCH_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    if not raw or raw.lower() in ("none", "off"):
+        return None
+    return int(raw)
 
 WEB_SEARCH_AGENT_NAME = "web-search-agent"
 

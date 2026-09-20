@@ -15,6 +15,20 @@ from models import Blackboard, OccurrenceManifest
 from system_prompts import code_reviewer_system_prompt
 from tools import filesystem
 
+_DEFAULT_NUM_PREDICT = 8192
+
+
+def code_reviewer_num_predict() -> int | None:
+    """Max generated tokens for code-reviewer-agent LLM calls (``CODE_REVIEWER_NUM_PREDICT``).
+
+    A runaway generation on a slow endpoint once produced 31k tokens in one
+    web-search turn and stalled the task past its deadline; the cap ends it.
+    """
+    raw = os.getenv("CODE_REVIEWER_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    if not raw or raw.lower() in ("none", "off"):
+        return None
+    return int(raw)
+
 CODE_REVIEWER_AGENT_NAME = "code-reviewer-agent"
 
 
