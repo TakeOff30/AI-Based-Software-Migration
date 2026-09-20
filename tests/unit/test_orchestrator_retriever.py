@@ -196,3 +196,15 @@ def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
 
     assert board.manifest is after and board.reviewed_manifest is reviewed
     assert board.remaining_removed == 0
+
+
+def test_the_reviewers_manifest_is_frozen_at_the_first_apply_for_every_variant(monkeypatch):
+    reviewed = OccurrenceManifest(occurrences=[], search_summary="first scan", empty=True)
+    board = Blackboard(spec=minimal_migration_spec(), manifest=reviewed)
+    monkeypatch.setattr(ot, "apply_proposed_batch", _applied_report)
+
+    ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=None).apply_approved_patches()
+    # The LLM orchestrator may call run_code_reviewer again "to verify": that view is post-fix.
+    board.manifest = OccurrenceManifest(occurrences=[], search_summary="post-fix agent run", empty=True)
+
+    assert board.reviewed_manifest is reviewed

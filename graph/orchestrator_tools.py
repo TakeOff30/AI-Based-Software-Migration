@@ -139,13 +139,15 @@ class OrchestratorToolContext:
             "skipped": sum(1 for r in report.results if r.status == "skipped"),
             "errors": errors,
         }
+        if applied > 0 and self.board.reviewed_manifest is None:
+            # The tree changes from here on; whatever the reviewer finds later (a rescan
+            # or a re-run agent) describes the patched code, not the migration problem.
+            self.board.reviewed_manifest = self.board.manifest
         if self.rescan is not None and applied > 0 and failed == 0:
             response["rescan"] = self._rescan_patched_tree()
         return response
 
     def _rescan_patched_tree(self) -> dict[str, Any]:
-        if self.board.reviewed_manifest is None:
-            self.board.reviewed_manifest = self.board.manifest
         try:
             rescan = self.rescan(self.board)
         except Exception as exc:  # the apply itself succeeded; the manifest just stays as it was
