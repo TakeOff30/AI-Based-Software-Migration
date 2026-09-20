@@ -40,11 +40,12 @@ Built-in controls (no custom invoke wrappers):
 | Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 4096 |
 | Code-reviewer agent generation cap | `CODE_REVIEWER_NUM_PREDICT` | 8192 |
 | Fixer ReAct steps | `CODE_MIGRATOR_RECURSION_LIMIT` | 40 |
+| Orchestrator resumes after an early stop | `ORCHESTRATOR_MAX_RESUMES` | 2 |
 | Reviewer ReAct steps | `PATCH_REVIEWER_RECURSION_LIMIT` | 16 |
 
 Patch reviewer fast path skips the LLM when batches are small, manifest-scoped, and minimally changed. On reviewer failure, `run_patch_reviewer` sets `revise` directives and blocks repeat calls on the same wave until `run_fixer()` produces a new batch.
 
-**Orchestrator instructions:** pass `orchestrator_instructions` on every `run_*` handoff so the subagent receives the orchestrator's latest observations alongside the auto-built JSON payload. Structured subagents (`code-reviewer`, `web-search`, `patch-reviewer`) get one repair re-prompt when output fails schema validation. Loop control relies on `max_llm_calls` and `max_fixer_iterations` budgets only.
+**Orchestrator instructions:** pass `orchestrator_instructions` on every `run_*` handoff so the subagent receives the orchestrator's latest observations alongside the auto-built JSON payload. Structured subagents (`code-reviewer`, `web-search`, `patch-reviewer`) get one repair re-prompt when output fails schema validation. Loop control relies on `max_llm_calls` and `max_fixer_iterations` budgets only. The agent loop ends on any assistant message without a tool call, and free endpoints sometimes return an empty one; when that happens with work still pending on the blackboard (`deep_orchestrator.pending_work`: unreviewed batch, approved batch not applied, applied but untested, failing tests, no patch yet) and budget left, the run is resumed with its history plus a message naming the pending step, at most `ORCHESTRATOR_MAX_RESUMES` times. A patch reviewer `abort` is a verdict and is never resumed.
 
 ## Observability
 

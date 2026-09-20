@@ -961,3 +961,71 @@ def test_invoke_fixer_raises_subagent_output_error_when_no_batch(monkeypatch):
     )
     with pytest.raises(SubagentOutputError, match="structured_response"):
         invoke_fixer(board, tracker, orchestrator_instructions="fix imports")
+
+
+
+def _resume_fixture(monkeypatch, script):
+    """A fake orchestrator agent driven by `script`: one callable per invoke, given the
+    board and the incoming messages; returns the AI messages to append."""
+    from langchain_core.messages import AIMessage
+
+    board = Blackboard(spec=minimal_migration_spec())
+    calls: list[list] = []
+    captured: dict = {}
+
+    class _FakeAgent:
+        def invoke(self, payload, *_args, **_kwargs):
+            incoming = list(payload["messages"])
+            calls.append(incoming)
+            step = script[len(calls) - 1]
+            step(captured["board"])
+            return {"messages": incoming + [AIMessage(content="")]}
+
+    def fake_build(board_arg, *_args, **_kwargs):
+        captured["board"] = board_arg
+        return _FakeAgent()
+
+    monkeypatch.setattr("graph.deep_orchestrator.build_orchestrator_agent", fake_build)
+    monkeypatch.setattr("graph.deep_orchestrator.build_pipeline_callbacks", lambda **_kwargs: [])
+    monkeypatch.setattr("graph.deep_orchestrator.run_budget_exhaustion_fallback", lambda *_a, **_k: False)
+    monkeypatch.setattr("graph.deep_orchestrator.sync_blackboard_from_messages", lambda *_a, **_k: None)
+    return board, calls
+
+
+def _leave_patch_unreviewed(board):
+    board.proposed = ProposedPatchBatch(patches=[ProposedPatch(file_path="a.py", unified_diff="x",
+                                                                occurrence_ids=[], rationale="r")], wave_id=1)
+
+
+def _finish_successfully(board):
+    board.last_review = PatchReview(items=[], batch_decision="approve", reviewer_summary="ok")
+    board.last_test = TestRunSnapshot(status="success", passed=True)
+
+
+def test_orchestrator_is_resumed_when_it_stops_with_unfinished_work(monkeypatch):
+    # The free endpoint sometimes answers with an empty message; the agent loop reads
+    # that as "done" while a proposed batch still waits for review.
+    board, calls = _resume_fixture(monkeypatch, [_leave_patch_unreviewed, _finish_successfully])
+
+    result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
+
+    assert result["outcome"]["status"] == "success"
+    assert len(calls) == 2
+    nudge = calls[1][-1]
+    assert nudge.type == "human" and "not finished" in nudge.content
+    assert "run_patch_reviewer" in nudge.content
+
+
+def test_resumes_are_capped_and_an_aborting_review_is_respected(monkeypatch):
+    monkeypatch.setenv("ORCHESTRATOR_MAX_RESUMES", "2")
+    board, calls = _resume_fixture(monkeypatch, [_leave_patch_unreviewed] * 3)
+    result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
+    assert result["outcome"]["status"] == "abort" and len(calls) == 3
+
+    def reviewer_aborted(b):
+        _leave_patch_unreviewed(b)
+        b.last_review = PatchReview(items=[], batch_decision="abort", reviewer_summary="cannot migrate")
+
+    board, calls = _resume_fixture(monkeypatch, [reviewer_aborted])
+    result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
+    assert result["outcome"]["status"] == "abort" and len(calls) == 1

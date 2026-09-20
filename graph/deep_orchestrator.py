@@ -87,6 +87,45 @@ def _orchestrator_recursion_limit() -> int:
     return max(24, int(os.getenv("ORCHESTRATOR_RECURSION_LIMIT", "64")))
 
 
+def _max_resumes() -> int:
+    """How often a run that stopped with work pending is nudged to continue."""
+    return max(0, int(os.getenv("ORCHESTRATOR_MAX_RESUMES", "2")))
+
+
+def pending_work(board: Blackboard) -> str | None:
+    """The next step the blackboard still calls for, or None when the run is settled.
+
+    The agent loop ends on any assistant message without a tool call, and the
+    free endpoints sometimes return an empty one. A patch reviewer `abort` is a
+    verdict and is respected; everything else with budget left is unfinished.
+    """
+    review = board.last_review
+    if review is not None and review.batch_decision == "abort":
+        return None
+    proposed = board.proposed
+    if proposed is not None and proposed.patches and (review is None or board.reviewer_rounds == 0):
+        return "a proposed patch batch awaits run_patch_reviewer"
+    if review is not None and review.batch_decision == "approve" and board.last_apply is None:
+        return "an approved batch awaits apply_approved_patches"
+    if board.last_apply is not None and board.last_test is None:
+        return "applied patches await run_tests_after_apply"
+    if board.last_test is not None and not board.last_test.passed:
+        return "tests still fail; run_fixer with the failure directives, then review, apply, test"
+    if board.manifest is None:
+        return "no code review has run yet; start with run_code_reviewer"
+    return "no patch has been proposed yet; run_fixer, then run_patch_reviewer, apply and test"
+
+
+def build_resume_message(board: Blackboard, reason: str) -> str:
+    return (
+        "Your previous message ended the run without a tool call, but the migration is not "
+        f"finished: {reason}. Blackboard: wave={board.wave}, llm_calls={board.llm_calls}, "
+        f"fixer_iterations={board.fixer_iterations}, reviewer_rounds={board.reviewer_rounds}, "
+        f"last_test_passed={board.last_test.passed if board.last_test else None}. "
+        "Continue by calling the next tool now."
+    )
+
+
 def build_orchestrator_initial_message(board: Blackboard) -> str:
     """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
@@ -251,12 +290,22 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         {"user_message_chars": len(user_message)},
     )
     try:
-        result = invoke_with_provider_retry(
-            lambda: agent.invoke(
-                {"messages": [HumanMessage(content=user_message)]},
-                started_config,
+        messages: list[Any] = [HumanMessage(content=user_message)]
+        resumes = 0
+        while True:
+            result = invoke_with_provider_retry(
+                lambda: agent.invoke({"messages": messages}, started_config)
             )
-        )
+            messages = list(result.get("messages", []))
+            sync_blackboard_from_messages(board, messages)
+            if derive_migration_outcome(board).status == "success" or resumes >= _max_resumes():
+                break
+            reason = pending_work(board)
+            if reason is None or tracker.check_llm_budget():
+                break
+            resumes += 1
+            log_write(f"  [deep_orchestrator] RESUME {resumes}/{_max_resumes()}: {reason}")
+            messages.append(HumanMessage(content=build_resume_message(board, reason)))
         log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
@@ -282,9 +331,7 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
         raise
 
-    messages = result.get("messages", [])
     log_agent_final_response("migration_orchestrator", messages)
-    sync_blackboard_from_messages(board, messages)
     if tracker.check_fixer_budget() is not None:
         run_budget_exhaustion_fallback(board, tracker)
     outcome = derive_migration_outcome(board)
