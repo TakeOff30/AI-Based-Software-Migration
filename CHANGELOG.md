@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- **`web_search` stalls traced to a yanked dependency.** Bounding concurrent searches was not enough: a task still froze with nine searches issued and none returned. The lock pinned `primp` 1.2.2, which upstream yanked for a "parallel client initialization deadlock"; `ddgs` is now 9.16.0 and `primp` 2.0.1. Four benchmark tasks were killed at their two-hour budget by this. `LiveDDGSBackend` keeps its shared client and `WEB_SEARCH_MAX_CONCURRENT` gate as defence in depth.
 - **Orchestrator run ending on an empty model reply.** The agent loop ends on any assistant message without a tool call; a free endpoint returned an empty one right after the fixer proposed a patch, and the run was recorded as aborted with an unreviewed batch. `run_deep_orchestrator_node` now resumes the agent with its history and a message naming the pending step (`pending_work`), up to `ORCHESTRATOR_MAX_RESUMES` (default 2) times while budget remains; a patch reviewer `abort` is respected.
 
 - **Parallel `web_search` calls froze the task process.** When the web-search agent issued several searches in one turn, each tool call built its own `DDGS` client (a Rust HTTP client behind a lazily imported class) at the same moment; the interpreter froze with every thread on a futex, the tool deadline never fired, and the task was killed at its two-hour budget (three tasks across both arms on 2026-09-20). `LiveDDGSBackend` now builds one client per backend under a lock and bounds searches in flight with a semaphore (`WEB_SEARCH_MAX_CONCURRENT`, default 2).
