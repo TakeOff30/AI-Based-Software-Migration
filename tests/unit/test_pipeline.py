@@ -453,6 +453,7 @@ def test_summarize_test_snapshot_caps_failures_messages_and_tail():
             "error_message": "load() mis",
             "file_path": "tests/test_a.py",
             "line_number": 5,
+            "tests": 1,
         }
     ]
     assert summary["output_tail"] == snap.raw_output_tail[-50:]
@@ -525,6 +526,32 @@ def test_a_failure_raised_in_the_test_itself_points_at_the_test():
     [failure] = parse_test_failures_from_raw(PYTEST_TEST_FAILURE_OUTPUT)[1:]
 
     assert (failure.file_path, failure.line_number) == ("tests/test_a.py", 9)
+
+
+def test_failures_are_found_when_truncation_cut_off_the_failures_header():
+    """run_tests keeps the last 2500 lines; pyswarms' 3596-line output lost its FAILURES header."""
+    truncated = _pyswarms_like_output().split("\n", 1)[1]
+    assert "= FAILURES =" not in truncated
+
+    [failure] = parse_test_failures_from_raw(truncated)
+
+    assert failure.error_type == "ValueError"
+    assert failure.file_path == "pyswarms/backend/topology/random.py"
+
+
+def test_the_summary_lists_each_distinct_failure_once_with_its_test_count():
+    section = _pyswarms_like_output().split("=========================== short test summary info")[0]
+    body = section.split("\n", 1)[1]
+    repeated = "=================================== FAILURES ===================================\n" + "".join(
+        body.replace("TestRandom.test_compute_gbest", f"TestRandom.test_{i}") for i in range(3)
+    ) + PYTEST_TEST_FAILURE_OUTPUT.split("= FAILURES =")[1].split("\n", 1)[1]
+    snap = build_test_run_snapshot(_failed_run(repeated))
+
+    summary = summarize_test_snapshot(snap)
+
+    assert [(f["test_id"], f["tests"]) for f in summary["failures"]] == [
+        ("TestRandom.test_0", 3), ("test_load", 1), ("test_two", 1),
+    ]
 
 
 def test_format_test_failures_as_directives_includes_collection_summary():

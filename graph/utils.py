@@ -293,20 +293,26 @@ def summarize_test_snapshot(
         return None
     if snapshot.passed:
         return {"passed": True, "summary": build_test_run_summary(snapshot)}
+    # One entry per distinct error: 30 tests failing on the same line are one lead, not 30.
+    distinct: dict[tuple, dict[str, Any]] = {}
+    for failure in snapshot.failures:
+        key = (failure.error_type, failure.error_message, failure.file_path, failure.line_number)
+        if key in distinct:
+            distinct[key]["tests"] += 1
+            continue
+        distinct[key] = {
+            "test_id": failure.test_id,
+            "error_type": failure.error_type,
+            "error_message": failure.error_message[:message_chars],
+            "file_path": failure.file_path,
+            "line_number": failure.line_number,
+            "tests": 1,
+        }
     return {
         "passed": False,
         "failure_kind": snapshot.failure_kind,
         "summary": build_test_run_summary(snapshot),
-        "failures": [
-            {
-                "test_id": failure.test_id,
-                "error_type": failure.error_type,
-                "error_message": failure.error_message[:message_chars],
-                "file_path": failure.file_path,
-                "line_number": failure.line_number,
-            }
-            for failure in snapshot.failures[:max_failures]
-        ],
+        "failures": list(distinct.values())[:max_failures],
         "output_tail": snapshot.raw_output_tail[-tail_chars:],
     }
 
@@ -527,12 +533,13 @@ def _failure_from_section(test_id: str | None, body: str, *, default_type: str) 
 
 
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    blocks = re.split(r"(?:^|\n)=+ FAILURES =+\n", raw_output)
-    if len(blocks) < 2:
-        return []
+    # Truncated output can lose the FAILURES header while keeping its sections (pyswarms: the
+    # last 2500 of 3596 lines); then every section is read, collection errors left to their parser.
+    region = re.split(r"(?:^|\n)=+ FAILURES =+\n", raw_output)[-1]
     failures = [
         _failure_from_section(title, body, default_type="AssertionError")
-        for title, body in _pytest_sections(blocks[-1])
+        for title, body in _pytest_sections(region)
+        if not title.startswith("ERROR collecting")
     ]
     return failures[:_MAX_PARSED_FAILURES]
 
