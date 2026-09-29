@@ -1,0 +1,47 @@
+diff --git a/agents/src/main/solve_openai.py b/agents/src/main/solve_openai.py
+index da095a8..d92e475 100644
+--- a/agents/src/main/solve_openai.py
++++ b/agents/src/main/solve_openai.py
+@@ -104,7 +104,23 @@ openai_args = {
+ if os.environ.get("OPENROUTER_PROVIDER"):
+     openai_args["extra_body"] = {"provider": json.loads(os.environ["OPENROUTER_PROVIDER"])}
+ 
+-llm_with_tools = ChatOpenAI(**openai_args).bind_tools(TOOLS)
++# The error class of a request the provider rejects (HTTP 400): not retried, rolled back.
++CLIENT_ERRORS = (BadRequestError,)
++
++if openai_model.startswith("gemini"):
++    # Gemini 3 rejects a tool call whose thought signature is not sent back on the next turn.
++    # Its OpenAI-compatible endpoint drops the signature; the native client keeps it.
++    from langchain_google_genai import ChatGoogleGenerativeAI
++    from langchain_google_genai.chat_models import GoogleInvalidRequestError
++
++    chat_model = ChatGoogleGenerativeAI(
++        model=openai_model, temperature=0, google_api_key=os.environ["GEMINI_API_KEY"]
++    )
++    CLIENT_ERRORS = (BadRequestError, GoogleInvalidRequestError)
++else:
++    chat_model = ChatOpenAI(**openai_args)
++
++llm_with_tools = chat_model.bind_tools(TOOLS)
+ 
+ # helpers
+ def find_last_message(
+@@ -176,7 +192,7 @@ def truncate_history(messages: List[BaseMessage]) -> List[BaseMessage]:
+ 
+     return new_messages
+ 
+-@retry(wait=wait_fixed(30), stop=stop_after_attempt(5), retry=retry_if_not_exception_type(BadRequestError))
++@retry(wait=wait_fixed(30), stop=stop_after_attempt(5), retry=retry_if_not_exception_type(CLIENT_ERRORS))
+ def _llm_call(messages: list):
+     return llm_with_tools.invoke(messages)
+ 
+@@ -204,7 +220,7 @@ def llm_call(state: State):
+         call_messages = msg_prefix + truncated_messages
+         response = _llm_call(call_messages)
+ 
+-    except BadRequestError as e:
++    except CLIENT_ERRORS as e:
+ 
+         return {
+             "client_error_count": client_error_count + 1,
