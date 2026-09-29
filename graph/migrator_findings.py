@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import json
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from models.code_retriever import OccurrenceManifest
 from models.patching import ProposedPatch, ProposedPatchBatch
+from tools.diff_tools import unified_diff_text
 from utils.agent_utils import (
     extract_last_valid_json,
     message_text,
@@ -254,20 +254,6 @@ def _build_rationale(file_path: str, occurrence_ids: list[str], manifest: Occurr
     return f"Migrate breaking API usage in {Path(file_path).name}"
 
 
-def _unified_diff_from_strings(
-    original_content: str,
-    modified_content: str,
-    file_path: str,
-) -> str:
-    diff_lines = difflib.unified_diff(
-        original_content.splitlines(keepends=True),
-        modified_content.splitlines(keepends=True),
-        fromfile=f"a/{file_path}",
-        tofile=f"b/{file_path}",
-    )
-    return "".join(diff_lines)
-
-
 def _collect_partial_edits(
     findings: dict[str, Any],
 ) -> dict[str, list[tuple[str, str, str]]]:
@@ -360,7 +346,7 @@ def build_proposed_patch_batch(
         baseline, merged = _merge_partial_edits_on_disk(file_path, edits)
         if baseline is None or merged is None:
             continue
-        unified_diff = _unified_diff_from_strings(baseline, merged, file_path)
+        unified_diff = unified_diff_text(baseline, merged, file_path)
         if not unified_diff.strip():
             continue
         occurrence_ids = _match_occurrence_ids(file_path, manifest)

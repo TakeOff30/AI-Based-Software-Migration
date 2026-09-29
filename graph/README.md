@@ -35,7 +35,7 @@ Set `LLM_PROVIDER` (`ollama` | `vllm` | `openrouter`) and `MODEL` in `.env`, or 
 
 ## LLM limits
 
-Built-in controls (no custom invoke wrappers). Generation is uncapped by default, like the single-agent baseline: DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
+Built-in controls (no custom invoke wrappers). Generation is uncapped by default for the fixer and patch reviewer, like the single-agent baseline, and capped at 32768 for web search, the one agent seen looping (a 131,072-token turn): DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
 
 | Control | Env var | Default |
 |---------|---------|---------|
@@ -43,7 +43,7 @@ Built-in controls (no custom invoke wrappers). Generation is uncapped by default
 | Non-streaming agents (Ollama) | `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false |
 | Fixer generation cap | `FIXER_NUM_PREDICT` | none |
 | Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | none |
-| Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | none |
+| Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 32768 |
 | Web-search ReAct steps | `WEB_SEARCH_RECURSION_LIMIT` | 16 |
 | Web searches per handoff | `WEB_SEARCH_MAX_SEARCHES` | 6 |
 | Page reads per handoff (`read_page`, `fetch_changelog`) | `WEB_SEARCH_MAX_PAGES` | 3 |

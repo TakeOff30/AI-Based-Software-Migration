@@ -577,7 +577,6 @@ import pytest
     [
         ("FIXER_NUM_PREDICT", "graph.subgraphs.fixer_graph:fixer_num_predict"),
         ("PATCH_REVIEWER_NUM_PREDICT", "graph.subagents.patch_reviewer:patch_reviewer_num_predict"),
-        ("WEB_SEARCH_NUM_PREDICT", "graph.subagents.web_search:web_search_num_predict"),
     ],
 )
 def test_subagent_output_is_uncapped_unless_configured(monkeypatch, env, reader):
@@ -591,3 +590,13 @@ def test_subagent_output_is_uncapped_unless_configured(monkeypatch, env, reader)
     assert read() is None
     monkeypatch.setenv(env, "8192")
     assert read() == 8192
+
+
+def test_web_search_output_is_capped_well_above_its_legitimate_turns(monkeypatch):
+    """The web-search agent looped for 131,072 tokens uncapped; its real turns stay under 12k."""
+    from graph.subagents.web_search import web_search_num_predict
+
+    monkeypatch.delenv("WEB_SEARCH_NUM_PREDICT", raising=False)
+    assert web_search_num_predict() == 32768
+    monkeypatch.setenv("WEB_SEARCH_NUM_PREDICT", "none")
+    assert web_search_num_predict() is None

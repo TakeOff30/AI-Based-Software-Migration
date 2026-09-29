@@ -7,22 +7,37 @@ from typing import Any
 from utils.agent_utils import tool_guard
 
 
+_NO_NEWLINE_MARKER = "\\ No newline at end of file\n"
+
+
+def _unified_diff_lines(original_content: str, modified_content: str, file_path: str) -> list[str]:
+    """`difflib` lines with the marker `patch` needs after a last line that has no newline;
+    without it the next diff line is glued onto that line and the hunk is malformed."""
+    lines: list[str] = []
+    for line in difflib.unified_diff(
+        original_content.splitlines(keepends=True),
+        modified_content.splitlines(keepends=True),
+        fromfile=f"a/{file_path}",
+        tofile=f"b/{file_path}",
+    ):
+        lines.append(line)
+        if not line.endswith("\n"):
+            lines[-1] += "\n"
+            lines.append(_NO_NEWLINE_MARKER)
+    return lines
+
+
+def unified_diff_text(original_content: str, modified_content: str, file_path: str) -> str:
+    """Unified diff of two versions of `file_path`, appliable with `patch`."""
+    return "".join(_unified_diff_lines(original_content, modified_content, file_path))
+
+
 def _build_unified_diff(
     original_content: str,
     modified_content: str,
     file_path: str,
 ) -> dict[str, Any]:
-    original_lines = original_content.splitlines(keepends=True)
-    modified_lines = modified_content.splitlines(keepends=True)
-
-    diff_lines = list(
-        difflib.unified_diff(
-            original_lines,
-            modified_lines,
-            fromfile=f"a/{file_path}",
-            tofile=f"b/{file_path}",
-        )
-    )
+    diff_lines = _unified_diff_lines(original_content, modified_content, file_path)
     unified_diff = "".join(diff_lines)
     added = sum(
         1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")

@@ -528,3 +528,33 @@ class TestRunCommand:
 
 import time
 
+
+
+@pytest.mark.parametrize(
+    ("original", "modified"),
+    [
+        ("a = 1\nretries = fields.Integer(default=3)", "a = 1\nretries = fields.Integer(load_default=3)"),
+        ("a = 1\nb = 2", "a = 1\nb = 2\n"),
+        ("a = 1\nb = 2\n", "a = 1\nb = 3"),
+    ],
+)
+def test_a_diff_touching_a_last_line_without_newline_applies_with_patch(tmp_path, original, modified):
+    """connector's discover_snmp.py ends without a newline; the diff was rejected as malformed 5 times."""
+    from tools.diff_tools import unified_diff_text
+
+    target = tmp_path / "target" / "discover_snmp.py"
+    target.parent.mkdir()
+    target.write_text(original, encoding="utf-8")
+
+    diff = unified_diff_text(original, modified, str(target))
+    result = apply_diff(str(target), diff, str(tmp_path / "source"))
+
+    assert result["status"] == "success", result
+    assert target.read_text(encoding="utf-8") == modified
+
+
+def test_the_batch_builder_and_compute_diff_share_one_diff_format():
+    from graph import migrator_findings
+    from tools.diff_tools import unified_diff_text
+
+    assert migrator_findings.unified_diff_text is unified_diff_text
