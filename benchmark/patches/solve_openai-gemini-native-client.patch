@@ -1,5 +1,5 @@
 diff --git a/agents/src/main/solve_openai.py b/agents/src/main/solve_openai.py
-index da095a8..d92e475 100644
+index da095a8..45c5b46 100644
 --- a/agents/src/main/solve_openai.py
 +++ b/agents/src/main/solve_openai.py
 @@ -104,7 +104,23 @@ openai_args = {
@@ -36,7 +36,18 @@ index da095a8..d92e475 100644
  def _llm_call(messages: list):
      return llm_with_tools.invoke(messages)
  
-@@ -204,7 +220,7 @@ def llm_call(state: State):
+@@ -189,6 +205,10 @@ def llm_call(state: State):
+ 
+     current_messages = state["messages"].copy()
+     truncated_messages = truncate_history(current_messages)
++    if openai_model.startswith("gemini") and truncated_messages and isinstance(truncated_messages[0], AIMessage):
++        # Truncation can drop the task message, leaving a function-call turn first; Gemini rejects
++        # that ("function call turn comes immediately after a user turn or after a function response turn").
++        truncated_messages = [HumanMessage(content="Earlier conversation omitted.")] + truncated_messages
+ 
+     msg_prefix = [
+         SystemMessage(
+@@ -204,7 +224,7 @@ def llm_call(state: State):
          call_messages = msg_prefix + truncated_messages
          response = _llm_call(call_messages)
  
