@@ -21,12 +21,10 @@ logger = logging.getLogger(__name__)
 PATCH_REVIEWER_AGENT_NAME = "patch-reviewer-agent"
 _DEFAULT_FAST_PATH_MAX_PATCHES = 6
 _DEFAULT_FAST_PATH_MAX_DIFF_LINES = 20
-_DEFAULT_NUM_PREDICT = 2048
-
 
 def patch_reviewer_num_predict() -> int | None:
     """Max generated tokens for patch-reviewer LLM calls (``PATCH_REVIEWER_NUM_PREDICT``)."""
-    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", "").strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

@@ -35,12 +35,10 @@ from utils.budget_tracker import BudgetTracker
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_FIXER_NUM_PREDICT = 4096
-
 
 def fixer_num_predict() -> int | None:
     """Max generated tokens for fixer migrator LLM calls (``FIXER_NUM_PREDICT``)."""
-    raw = os.getenv("FIXER_NUM_PREDICT", str(_DEFAULT_FIXER_NUM_PREDICT)).strip()
+    raw = os.getenv("FIXER_NUM_PREDICT", "").strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

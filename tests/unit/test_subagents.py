@@ -567,3 +567,27 @@ def test_invoke_migrator_collecting_messages_keeps_partial_on_recursion():
     messages = _invoke_migrator_collecting_messages(_FakeAgent(), "task", {})
     findings = collect_migrator_findings(messages)
     assert len(findings["essential_tool_outputs"]) == 1
+
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    ("env", "reader"),
+    [
+        ("FIXER_NUM_PREDICT", "graph.subgraphs.fixer_graph:fixer_num_predict"),
+        ("PATCH_REVIEWER_NUM_PREDICT", "graph.subagents.patch_reviewer:patch_reviewer_num_predict"),
+        ("WEB_SEARCH_NUM_PREDICT", "graph.subagents.web_search:web_search_num_predict"),
+    ],
+)
+def test_subagent_output_is_uncapped_unless_configured(monkeypatch, env, reader):
+    """Reasoning tokens count against the cap: at 2048 the reviewer never reached its answer."""
+    import importlib
+
+    module, name = reader.split(":")
+    read = getattr(importlib.import_module(module), name)
+
+    monkeypatch.delenv(env, raising=False)
+    assert read() is None
+    monkeypatch.setenv(env, "8192")
+    assert read() == 8192

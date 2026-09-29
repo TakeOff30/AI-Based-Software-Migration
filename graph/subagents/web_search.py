@@ -17,16 +17,15 @@ from system_prompts import web_search_system_prompt
 from tools import knowledge
 from utils.agent_utils import tool_guard
 
-_DEFAULT_NUM_PREDICT = 4096
-
 
 def web_search_num_predict() -> int | None:
-    """Max generated tokens for web-search-agent LLM calls (``WEB_SEARCH_NUM_PREDICT``).
+    """Max generated tokens for web-search-agent LLM calls (``WEB_SEARCH_NUM_PREDICT``); unset, none.
 
-    A runaway generation on a slow endpoint once produced 31k tokens in one
-    web-search turn and stalled the task past its deadline; the cap ends it.
+    Uncapped like the single-agent baseline: reasoning models count their reasoning
+    against the cap, and a capped turn ended before the answer. The per-task wall-clock
+    limit bounds a runaway generation instead.
     """
-    raw = os.getenv("WEB_SEARCH_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    raw = os.getenv("WEB_SEARCH_NUM_PREDICT", "").strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

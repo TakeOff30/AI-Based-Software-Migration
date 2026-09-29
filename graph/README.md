@@ -35,15 +35,15 @@ Set `LLM_PROVIDER` (`ollama` | `vllm` | `openrouter`) and `MODEL` in `.env`, or 
 
 ## LLM limits
 
-Built-in controls (no custom invoke wrappers):
+Built-in controls (no custom invoke wrappers). Generation is uncapped by default, like the single-agent baseline: DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
 
 | Control | Env var | Default |
 |---------|---------|---------|
 | Request timeout | `LLM_TIMEOUT` / `OLLAMA_LLM_TIMEOUT` | 180s |
 | Non-streaming agents (Ollama) | `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false |
-| Fixer generation cap | `FIXER_NUM_PREDICT` | 4096 |
-| Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | 2048 |
-| Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 4096 |
+| Fixer generation cap | `FIXER_NUM_PREDICT` | none |
+| Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | none |
+| Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | none |
 | Web-search ReAct steps | `WEB_SEARCH_RECURSION_LIMIT` | 16 |
 | Web searches per handoff | `WEB_SEARCH_MAX_SEARCHES` | 6 |
 | Page reads per handoff (`read_page`, `fetch_changelog`) | `WEB_SEARCH_MAX_PAGES` | 3 |
