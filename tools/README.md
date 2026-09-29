@@ -26,6 +26,10 @@ The web-search agent does not call these directly: `graph/subagents/web_search.W
 
 PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.
 
+## Filesystem (`filesystem.py`)
+
+`read_file` refuses binary files (a NUL byte in the first 8 KiB, git's test) with `reason: binary_file`, and returns at most `READ_FILE_MAX_CHARS` (100,000 characters, about 25k tokens) per call, cut at a whole line (a single longer line is cut at the limit); a capped read has `truncated: true` and a `message` naming the `start_line` to continue from. `grep_pattern` skips binary files. One read of a SQLite test database had put about 208k tokens into every later turn of the fixer.
+
 ## Repository scope (`repo_scope.py`)
 
 `RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The fixer (`fixer_migrator_tools`) and the patch reviewer (`patch_reviewer_tools`) get them for the target repository. Unconfined, the fixer read `/etc/passwd` and `/proc/self/environ` (the process environment, API keys included) while searching for a clone that had been deleted. Approved patches were already refused outside the target by `graph.utils` when applied.

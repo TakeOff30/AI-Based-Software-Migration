@@ -329,7 +329,7 @@ class TestEnsureDirectory:
 import textwrap
 import pytest
 from pathlib import Path
-from tools.filesystem import list_files, read_file, grep_pattern, get_imports, parse_ast_calls
+from tools.filesystem import READ_FILE_MAX_CHARS, list_files, read_file, grep_pattern, get_imports, parse_ast_calls
 
 
 @pytest.fixture
@@ -385,8 +385,52 @@ class TestReadFile:
         result = read_file(str(tmp_path / "ghost.py"))
         assert result["status"] == "error"
 
+    def test_refuses_a_binary_file(self, tmp_path: Path):
+        """One read of a repo's SQLite test database added 208k tokens to every later fixer turn."""
+        db = tmp_path / "bugtracker_test.sqlite"
+        db.write_bytes(b"SQLite format 3\x00" + bytes(range(256)) * 64)
+
+        result = read_file(str(db), start_line=40, end_line=132)
+
+        assert result["status"] == "error" and result["reason"] == "binary_file"
+        assert "content" not in result
+
+    def test_caps_the_returned_text_at_whole_lines(self, tmp_path: Path):
+        path = tmp_path / "big.py"
+        path.write_text("".join(f"value_{i} = {'x' * 90}\n" for i in range(3000)))
+
+        result = read_file(str(path), start_line=11)
+
+        assert result["truncated"] is True
+        assert len(result["content"]) <= READ_FILE_MAX_CHARS
+        assert result["content"].startswith("value_10 = ") and result["content"].endswith("\n")
+        last = 10 + len(result["content"].splitlines())
+        assert result["returned_lines"] == f"11-{last}"
+        assert f"start_line={last + 1}" in result["message"]
+
+    def test_caps_a_single_line_longer_than_the_limit(self, tmp_path: Path):
+        path = tmp_path / "bundle.min.js"
+        path.write_text("var a=1;" * 20000 + "\n")
+
+        result = read_file(str(path))
+
+        assert result["truncated"] is True and len(result["content"]) == READ_FILE_MAX_CHARS
+
+    def test_a_file_under_the_cap_is_returned_whole(self, repo: Path):
+        result = read_file(str(repo / "src" / "client.py"))
+
+        assert result["truncated"] is False and "message" not in result
+
 
 class TestGrepPattern:
+    def test_skips_binary_files(self, tmp_path: Path):
+        (tmp_path / "app.py").write_text("import requests\n")
+        (tmp_path / "cache.sqlite").write_bytes(b"requests\x00" + b"\xff" * 5000)
+
+        result = grep_pattern("requests", str(tmp_path))
+
+        assert [m["file_path"] for m in result["matches"]] == ["app.py"]
+
     def test_finds_matching_lines(self, repo: Path):
         result = grep_pattern("requests", str(repo / "src"))
         assert result["status"] == "success"
