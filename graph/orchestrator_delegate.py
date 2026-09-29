@@ -29,6 +29,7 @@ from graph.subagents.web_search import (
     apply_web_search_result,
     build_web_search_task,
     web_search_tools,
+    WebSearchToolContext,
 )
 from graph.pipeline_errors import SubagentOutputError, SubagentPreconditionError
 from graph.subagent_results import format_subagent_task_message, parse_subagent_structured_output
@@ -39,7 +40,13 @@ from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_utils import invoke_with_provider_retry, make_chat_model
+from utils.agent_utils import (
+    AGENT_TEMPERATURE,
+    close_dangling_tool_calls,
+    invoke_with_provider_retry,
+    make_chat_model,
+    stream_agent_to_completion,
+)
 from utils.budget_tracker import BudgetTracker
 
 T = TypeVar("T", bound=BaseModel)
@@ -121,6 +128,22 @@ def _repair_message(schema: type[BaseModel], error: str) -> HumanMessage:
     )
 
 
+#: `__start__` plus one structured-output step, with room for one disobedient tool
+#: round and two validation retries.
+_STRUCTURED_REPAIR_RECURSION_LIMIT = 6
+
+
+def _budget_spent_message(schema: type[BaseModel], partial_hint: str | None) -> HumanMessage:
+    # ToolStrategy binds tool_choice="any": the answer is a call to the schema-named tool.
+    hint = f" {partial_hint}" if partial_hint else ""
+    return HumanMessage(
+        content=(
+            f"Your tool budget is spent. Call the `{schema.__name__}` output tool now with what "
+            f"you have found so far; do not call any other tool. Empty lists are acceptable.{hint}"
+        )
+    )
+
+
 def _invoke_agent_with_structured_repair(
     agent: Any,
     *,
@@ -128,32 +151,46 @@ def _invoke_agent_with_structured_repair(
     config: dict[str, Any],
     schema: type[T],
     agent_name: str,
+    partial_hint: str | None = None,
 ) -> T:
-    """Invoke an agent once; on parse failure, one repair turn with the validation error."""
-    result = invoke_with_provider_retry(lambda: agent.invoke({"messages": initial_messages}, config))
-    parsed, error = _parse_structured_candidate(_structured_from_agent_result(result), schema)
+    """Run an agent once; on no parsable answer, one repair turn.
+
+    After a recursion-limit stop the repair asks for the partial result under a small
+    recursion limit, so the work done so far is kept instead of failing the handoff.
+    """
+    run = invoke_with_provider_retry(
+        lambda: stream_agent_to_completion(
+            agent, {"messages": initial_messages}, config, agent_name=agent_name
+        )
+    )
+    parsed, error = _parse_structured_candidate(_structured_from_agent_result(run.state), schema)
     if parsed is not None:
         return parsed
 
-    repair_error = error or "unknown parse error"
-    prior_messages = list(result.get("messages") or initial_messages)
-    repair_result = invoke_with_provider_retry(
-        lambda: agent.invoke(
-            {"messages": prior_messages + [_repair_message(schema, repair_error)]},
-            config,
+    prior_messages = close_dangling_tool_calls(list(run.state.get("messages") or initial_messages))
+    if run.recursion_limit_hit:
+        repair = _budget_spent_message(schema, partial_hint)
+        repair_config = {**config, "recursion_limit": _STRUCTURED_REPAIR_RECURSION_LIMIT}
+    else:
+        repair = _repair_message(schema, error or "unknown parse error")
+        repair_config = config
+    repair_run = invoke_with_provider_retry(
+        lambda: stream_agent_to_completion(
+            agent, {"messages": prior_messages + [repair]}, repair_config, agent_name=agent_name
         )
     )
     parsed2, error2 = _parse_structured_candidate(
-        _structured_from_agent_result(repair_result),
+        _structured_from_agent_result(repair_run.state),
         schema,
     )
     if parsed2 is not None:
         return parsed2
 
+    last_error = "recursion limit hit again" if repair_run.recursion_limit_hit else error2 or error
     raise SubagentOutputError(
         agent_name,
         f"{agent_name} returned unparseable structured output after repair. "
-        f"Last error: {error2 or repair_error}",
+        f"Last error: {last_error}",
     )
 
 
@@ -177,15 +214,15 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_model(temperature=0.1, num_predict=web_search_num_predict()),
-        tools=web_search_tools(),
+        model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
+        tools=web_search_tools(WebSearchToolContext()),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
         tracker,
-        recursion_limit=_recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 32),
+        recursion_limit=_recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 16),
         agent_name=WEB_SEARCH_AGENT_NAME,
         callbacks=callbacks,
     )
@@ -201,6 +238,10 @@ def invoke_web_search(
         config=config,
         schema=ResearchDigest,
         agent_name=WEB_SEARCH_AGENT_NAME,
+        partial_hint=(
+            "Include every note you have evidence for; an empty notes list with a summary "
+            "of what you searched is acceptable."
+        ),
     )
     apply_web_search_result(board, digest.model_dump_json())
     return {
@@ -227,7 +268,7 @@ def invoke_fixer(
     )
     task_json = build_fixer_task(board, orchestrator_instructions=orchestrator_instructions)
     result = graph.invoke(
-        {"messages": [_task_message(task_json, orchestrator_instructions)]},
+        {"messages": [_task_message(task_json)]},
         config,
     )
     batch = result.get("structured_response")
@@ -280,7 +321,7 @@ def invoke_patch_reviewer(
 
     agent = create_agent(
         model=make_chat_model(
-            temperature=0.1,
+            temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
         tools=patch_reviewer_tools(),
@@ -304,6 +345,11 @@ def invoke_patch_reviewer(
         config=config,
         schema=PatchReview,
         agent_name=PATCH_REVIEWER_AGENT_NAME,
+        # An approve applies and tests immediately, so a partial review must never approve.
+        partial_hint=(
+            "Review only the patches you have read. If any patch was not reviewed, set "
+            "batch_decision to revise and name those files."
+        ),
     )
     apply_patch_reviewer_result(board, review.model_dump_json())
     return {

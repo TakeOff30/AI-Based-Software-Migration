@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,8 @@ from models import Blackboard, MigrationOutcome
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 BudgetKind = Literal["llm_calls", "fixer_iterations"]
+#: Chars of the last test output kept on the outcome (the tail is at most 150 lines).
+TEST_SUMMARY_MAX_CHARS = 8000
 
 
 @dataclass(frozen=True)
@@ -87,18 +90,22 @@ class BudgetTracker:
     def __init__(self, board: Blackboard, limits: BudgetLimits | None = None) -> None:
         self.board = board
         self.limits = limits or load_budget_limits()
+        # Subagents run on LangGraph tool-node threads and share this board.
+        self._lock = threading.Lock()
 
     def record_llm_call(self, count: int = 1) -> None:
         if count < 1:
             return
-        if self.board.llm_calls + count > self.limits.llm_calls_limit:
-            raise BudgetExceeded("llm_calls", limits=self.limits, board=self.board)
-        self.board.llm_calls += count
+        with self._lock:
+            if self.board.llm_calls + count > self.limits.llm_calls_limit:
+                raise BudgetExceeded("llm_calls", limits=self.limits, board=self.board)
+            self.board.llm_calls += count
 
     def begin_fixer_iteration(self) -> None:
-        if self.board.fixer_iterations >= self.limits.fixer_iterations_limit:
-            raise BudgetExceeded("fixer_iterations", limits=self.limits, board=self.board)
-        self.board.fixer_iterations += 1
+        with self._lock:
+            if self.board.fixer_iterations >= self.limits.fixer_iterations_limit:
+                raise BudgetExceeded("fixer_iterations", limits=self.limits, board=self.board)
+            self.board.fixer_iterations += 1
 
     def check_llm_budget(self) -> BudgetKind | None:
         if self.board.llm_calls >= self.limits.llm_calls_limit:
@@ -142,10 +149,12 @@ def build_budget_abort_outcome(
         reviewer_rounds=board.reviewer_rounds,
         fixer_iterations=board.fixer_iterations,
         llm_calls=board.llm_calls,
+        input_tokens=board.input_tokens,
+        output_tokens=board.output_tokens,
         budget_exceeded=kind,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
-        test_summary=last_test.raw_output_tail[:500] if last_test else None,
+        test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
     )
 
 

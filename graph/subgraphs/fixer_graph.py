@@ -11,7 +11,6 @@ from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
-from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 
 from graph.migrator_findings import (
@@ -26,9 +25,11 @@ from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
 from tools import diff_tools, filesystem
 from utils.agent_utils import (
+    AGENT_TEMPERATURE,
     extract_first_json_object,
     invoke_with_provider_retry,
     make_chat_model,
+    stream_agent_to_completion,
 )
 from utils.budget_tracker import BudgetTracker
 
@@ -114,6 +115,8 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
         "prior_proposed": payload.get("prior_proposed"),
         "fixer_directives": payload.get("fixer_directives"),
         "last_test": payload.get("last_test"),
+        "baseline": payload.get("baseline"),
+        "orchestrator_instructions": (payload.get("orchestrator_instructions") or "").strip() or None,
         "wave_id": int(payload.get("wave_id", 1)),
         "subgraph_pass": 1,
         "max_subgraph_retries": max_retries,
@@ -123,7 +126,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
 def _build_fixer_migrator_agent():
     return create_agent(
         model=make_chat_model(
-            temperature=0.1,
+            temperature=AGENT_TEMPERATURE,
             num_predict=fixer_num_predict(),
         ),
         tools=fixer_migrator_tools(),
@@ -137,25 +140,18 @@ def _invoke_migrator_collecting_messages(
     user_message: str,
     invoke_config: dict[str, Any],
 ) -> list[BaseMessage]:
-    """Stream the agent's full message state so every ``compute_diff`` tool result is kept.
-
-    Using ``stream_mode="values"`` yields the cumulative conversation after each step, so
-    the final (often short) agent turn cannot drop earlier ``ToolMessage`` outputs, and a
-    recursion-limit stop still retains the last complete snapshot.
-    """
-    messages: list[BaseMessage] = []
+    """Full message state of the run, so every ``compute_diff`` tool result is kept."""
     inputs = {"messages": [{"role": "user", "content": user_message}]}
-    try:
-        for state in agent.stream(inputs, invoke_config, stream_mode="values"):
-            if isinstance(state, dict) and state.get("messages"):
-                messages = state["messages"]
-    except GraphRecursionError as exc:
-        logger.warning(
-            "fixer_migrator_agent hit recursion limit; keeping %d message(s): %s",
-            len(messages),
-            exc,
-        )
-    return messages
+    run = stream_agent_to_completion(agent, inputs, invoke_config, agent_name="fixer_migrator_agent")
+    return run.state.get("messages") or []
+
+
+def _failing_test_run(state: FixerGraphState) -> dict[str, Any] | None:
+    """The latest failing run: ``last_test`` after a patch was tested, else the baseline."""
+    run = state.get("last_test") or state.get("baseline")
+    if isinstance(run, dict) and not run.get("passed"):
+        return run
+    return None
 
 
 def _render_manifest(state: FixerGraphState) -> str:
@@ -164,11 +160,12 @@ def _render_manifest(state: FixerGraphState) -> str:
     manifest = OccurrenceManifest.model_validate(raw) if isinstance(raw, dict) else raw
     spec = state.get("migration_spec") or {}
     root = Path(str(spec.get("target_repo_path") or "."))
-    last_test = state.get("last_test") or {}
+    run = _failing_test_run(state) or {}
     error_text = "\n".join(
         part for part in (
             str(state.get("fixer_directives") or ""),
-            str(last_test.get("raw_output_tail") or "") if isinstance(last_test, dict) else "",
+            str(run.get("output_tail") or ""),
+            *(str(failure.get("error_message") or "") for failure in run.get("failures") or []),
         ) if part
     )
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
@@ -185,8 +182,14 @@ def propose_patches_node(
     prior_json = to_prompt_json(state.get("prior_proposed"))
     directives_json = to_prompt_json(state.get("fixer_directives"))
     last_test_json = to_prompt_json(state.get("last_test"))
+    baseline_json = to_prompt_json(state.get("baseline"))
+    instructions = state.get("orchestrator_instructions")
+    instructions_text = (
+        f"Orchestrator instructions (follow these first):\n{instructions}\n\n" if instructions else ""
+    )
 
     user_message = (
+        f"{instructions_text}"
         "Migration Specification:\n"
         f"{spec_json}\n\n"
         f"{manifest_text}\n\n"
@@ -198,6 +201,8 @@ def propose_patches_node(
         f"{directives_json}\n\n"
         "Last test snapshot (null before any apply/test):\n"
         f"{last_test_json}\n\n"
+        "Baseline test run before any patch (null once last_test is set):\n"
+        f"{baseline_json}\n\n"
         "Follow the Fixer migrator procedure. Call compute_diff with file_path, "
         "old_string, and new_string for each distinct change. Do not use web_search or "
         "fetch_changelog. A downstream builder assembles ProposedPatchBatch from your "
@@ -213,9 +218,10 @@ def propose_patches_node(
         lambda: _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
     )
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
-    if state.get("fixer_directives") and not findings.get("essential_tool_outputs"):
+    ignored = _ignored_failure_signal(state)
+    if ignored and not findings.get("essential_tool_outputs"):
         logger.warning(
-            "fixer_migrator_agent returned no compute_diff outputs while fixer_directives were set."
+            "fixer_migrator_agent returned no compute_diff outputs while %s was set.", ignored
         )
     return {"migrator_findings": findings}
 
@@ -236,14 +242,22 @@ def format_batch_node(
     return {"structured_response": batch}
 
 
+def _ignored_failure_signal(state: FixerGraphState) -> str | None:
+    """Name of the failure signal that demands edits; instructions alone never do."""
+    if state.get("fixer_directives"):
+        return "fixer_directives"
+    if _failing_test_run(state) is not None:
+        return "last_test" if state.get("last_test") else "baseline"
+    return None
+
+
 def _route_after_propose(state: FixerGraphState) -> str:
     findings = state.get("migrator_findings") or {}
     if findings.get("essential_tool_outputs"):
         return "format_batch"
-    directives = state.get("fixer_directives")
     pass_n = int(state.get("subgraph_pass", 1))
     max_r = int(state.get("max_subgraph_retries", 1))
-    if directives and pass_n < max_r:
+    if _ignored_failure_signal(state) and pass_n < max_r:
         return "retry_propose"
     return "format_batch"
 

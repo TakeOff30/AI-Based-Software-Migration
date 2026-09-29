@@ -32,3 +32,5 @@ class Blackboard(BaseModel):
     reviewer_rounds: int = 0
     fixer_iterations: int = 0
     llm_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0

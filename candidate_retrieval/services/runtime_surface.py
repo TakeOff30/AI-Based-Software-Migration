@@ -28,7 +28,11 @@ from utils.code_retrieval import import_name_for
 
 logger = logging.getLogger(__name__)
 
-SOURCE = "api_surface_runtime"
+#: Stdlib surfaces are recorded as name lists.
+STDLIB_SOURCE = "api_surface_runtime"
+#: PyPI surfaces also carry each callable's parameters; a new key, so recordings
+#: made before parameters were extracted are rebuilt instead of read without them.
+PYPI_SOURCE = "api_surface_runtime_v2"
 
 #: Interpreters to try, newest first; an old release often has wheels only for
 #: the Pythons of its day, and `uv` fetches whichever one is asked for.
@@ -80,6 +84,22 @@ with open(modules_path) as handle:
 _INTROSPECT_BODY = r'''
 _SKIP = {"tests", "test", "testing", "conftest", "benchmarks", "_pytesttester"}
 names = set()
+params = {}
+
+
+def parameters(obj):
+    """`[name, kind, has_default]` per parameter; None for non-callables and C builtins
+    without a signature. Compared structurally: default reprs differ between versions."""
+    if not callable(obj):
+        return None
+    try:
+        signature = inspect.signature(obj)
+    except (TypeError, ValueError):
+        return None
+    return [
+        [p.name, p.kind.name, p.default is not inspect.Parameter.empty]
+        for p in signature.parameters.values()
+    ]
 
 
 def load(module_name):
@@ -101,6 +121,9 @@ def record(prefix, obj, depth):
             attr = getattr(obj, name)
             path = prefix + "." + name
             names.add(path)
+            signature = parameters(attr)
+            if signature is not None:
+                params[path] = signature
             if depth == 0 and inspect.isclass(attr):
                 record(path, attr, 1)
         except BaseException:
@@ -132,7 +155,7 @@ for root in roots:
         walk(root, module)
 
 with open(out_path, "w") as handle:
-    json.dump(sorted(names), handle)
+    json.dump({"names": sorted(names), "params": params}, handle)
 '''
 
 INTROSPECT_SCRIPT = _DISTRIBUTION_HEAD + _INTROSPECT_BODY
@@ -164,7 +187,8 @@ def preferred_pythons(first: str | None, defaults: tuple[str, ...] = DEFAULT_PYT
 
 
 class PyPIRuntimeSurface:
-    """Qualified names reachable from a distribution's import roots, per version."""
+    """Qualified names reachable from a distribution's import roots, and the
+    parameters of the callable ones, per version."""
 
     def __init__(
         self,
@@ -180,18 +204,33 @@ class PyPIRuntimeSurface:
         self._timeout = timeout
         self._run = runner
         self._release_date = release_date
+        self._surfaces: dict[str, dict | None] = {}
 
     def paths(self, package: str, version: str) -> set[str] | None:
         """Names at `version`, or None when they cannot be extracted (never recorded)."""
-        key = f"pypi/{package}@{version}"
-        try:
-            names = self._store.fetch(SOURCE, key, lambda: self._extract(package, version))
-        except SurfaceUnavailable as exc:
-            logger.warning("%s", exc)
+        surface = self._surface(package, version)
+        if surface is None:
             return None
-        return set(names) or None
+        return set(surface["names"]) or None
 
-    def _extract(self, package: str, version: str) -> list[str]:
+    def params(self, package: str, version: str) -> dict[str, list] | None:
+        """`[name, kind, has_default]` rows per callable path at `version`; None when unavailable."""
+        surface = self._surface(package, version)
+        return surface["params"] if surface else None
+
+    def _surface(self, package: str, version: str) -> dict | None:
+        key = f"pypi/{package}@{version}"
+        if key not in self._surfaces:
+            try:
+                self._surfaces[key] = self._store.fetch(
+                    PYPI_SOURCE, key, lambda: self._extract(package, version)
+                )
+            except SurfaceUnavailable as exc:
+                logger.warning("%s", exc)
+                self._surfaces[key] = None
+        return self._surfaces[key]
+
+    def _extract(self, package: str, version: str) -> dict:
         requirement = f"{package}=={version}"
         for python in self._pythons:
             for strategy, extra_args in self._install_strategies(package, version):
@@ -199,9 +238,9 @@ class PyPIRuntimeSurface:
                     venv = Path(workdir) / "venv"
                     if not self._install(python, venv, requirement, extra_args):
                         continue
-                    names = self._introspect(venv, package, Path(workdir) / "surface.json")
-                    if names:
-                        return names
+                    surface = self._introspect(venv, package, Path(workdir) / "surface.json")
+                    if surface.get("names"):
+                        return surface
                     logger.info(
                         "%s imported nothing under Python %s (%s)", requirement, python, strategy
                     )
@@ -236,7 +275,7 @@ class PyPIRuntimeSurface:
             logger.info("%s on Python %s: %s", requirement, python, detail)
             return False
 
-    def _introspect(self, venv: Path, package: str, out_path: Path) -> list[str]:
+    def _introspect(self, venv: Path, package: str, out_path: Path) -> dict:
         try:
             self._run(
                 [str(venv / "bin" / "python"), "-c", INTROSPECT_SCRIPT,
@@ -246,9 +285,9 @@ class PyPIRuntimeSurface:
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             detail = (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]
             logger.warning("Introspection of %s failed: %s", package, detail)
-            return []
+            return {}
         if not out_path.exists():
-            return []
+            return {}
         return json.loads(out_path.read_text(encoding="utf-8"))
 
 
@@ -347,7 +386,7 @@ class PythonStdlibSurface:
         for candidate in self.candidates(version):
             key = f"python@{candidate}"
             try:
-                names = self._store.fetch(SOURCE, key, lambda: self._extract(candidate))
+                names = self._store.fetch(STDLIB_SOURCE, key, lambda: self._extract(candidate))
             except SurfaceUnavailable as exc:
                 logger.info("%s", exc)
                 continue
@@ -430,7 +469,7 @@ class PythonStdlibSurface:
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 detail = (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]
                 raise SurfaceUnavailable(f"Stdlib introspection on Python {version} failed: {detail}") from exc
-            names = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else []
+            names = json.loads(out_path.read_text(encoding="utf-8"))["names"] if out_path.exists() else []
         if not names:
             raise SurfaceUnavailable(f"Stdlib introspection on Python {version} produced no names")
         return names

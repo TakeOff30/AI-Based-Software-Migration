@@ -192,20 +192,26 @@ def test_derive_migration_outcome_success():
             reviewer_summary="ok",
         ),
         last_test=TestRunSnapshot(status="success", passed=True),
+        input_tokens=1200,
+        output_tokens=300,
     )
     outcome = derive_migration_outcome(board)
     assert outcome.status == "success"
     assert outcome.tests_passed is True
+    assert (outcome.input_tokens, outcome.output_tokens) == (1200, 300)
 
 
 def test_derive_migration_outcome_abort_on_failed_tests():
     board = Blackboard(
         spec=minimal_migration_spec(),
         last_test=TestRunSnapshot(status="failure", passed=False, failed_tests=2),
+        input_tokens=900,
+        output_tokens=90,
     )
     outcome = derive_migration_outcome(board)
     assert outcome.status == "abort"
     assert outcome.tests_passed is False
+    assert (outcome.input_tokens, outcome.output_tokens) == (900, 90)
 
 
 def test_derive_migration_outcome_success_when_review_bypassed_and_tests_pass():
@@ -288,7 +294,9 @@ from graph.utils import (
     build_test_run_tool_response,
     format_test_failures_as_directives,
     parse_collection_failures_from_raw,
+    parse_test_failures_from_raw,
     run_budget_exhaustion_fallback,
+    summarize_test_snapshot,
 )
 from models import Blackboard, PatchReview, ProposedPatch, ProposedPatchBatch
 from models.patching import PatchReviewItem
@@ -372,6 +380,90 @@ def test_parse_collection_failures_from_raw_extracts_import_error():
     failures = parse_collection_failures_from_raw(PYTEST_COLLECTION_FAILURE_OUTPUT)
     assert len(failures) >= 1
     assert any("compas.robots" in failure.error_message for failure in failures)
+
+
+PYTEST_TEST_FAILURE_OUTPUT = """\
+============================= test session starts ==============================
+collected 2 items
+
+tests/test_a.py FF                                                       [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_load ___________________________________
+
+    def test_load():
+>       data = yaml.load(open("x.yml"))
+E       TypeError: load() missing 1 required positional argument: 'Loader'
+
+tests/test_a.py:5: TypeError
+___________________________________ test_two ___________________________________
+
+    def test_two():
+>       assert f() == 2
+E       assert 1 == 2
+
+tests/test_a.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_a.py::test_load - TypeError: load() missing 1 required positional argument: 'Loader'
+FAILED tests/test_a.py::test_two - assert 1 == 2
+============================== 2 failed in 0.12s ===============================
+"""
+
+
+def _failed_run(raw_output: str) -> dict:
+    return {"status": "success", "passed": False, "raw_output": raw_output, "timed_out": False}
+
+
+def test_parse_test_failures_from_raw_splits_pytest_sections():
+    failures = parse_test_failures_from_raw(PYTEST_TEST_FAILURE_OUTPUT)
+
+    assert [f.test_id for f in failures] == ["test_load", "test_two"]
+    assert failures[0].error_type == "TypeError"
+    assert failures[0].error_message == "load() missing 1 required positional argument: 'Loader'"
+    assert failures[1].error_type == "AssertionError"
+    assert failures[1].error_message == "assert 1 == 2"
+
+
+def test_build_test_run_snapshot_parses_test_failures():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_TEST_FAILURE_OUTPUT))
+
+    assert [f.test_id for f in snap.failures] == ["test_load", "test_two"]
+
+
+def test_build_test_run_snapshot_falls_back_to_collection_failures():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_COLLECTION_FAILURE_OUTPUT))
+
+    assert snap.failures
+    assert "compas.robots" in snap.failures[0].error_message
+
+
+def test_summarize_test_snapshot_caps_failures_messages_and_tail():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_TEST_FAILURE_OUTPUT))
+
+    summary = summarize_test_snapshot(snap, max_failures=1, message_chars=10, tail_chars=50)
+
+    assert summary["passed"] is False
+    assert summary["failure_kind"] == "test_failure"
+    assert summary["summary"] == "2 of 2 test(s) failed."
+    assert summary["failures"] == [
+        {
+            "test_id": "test_load",
+            "error_type": "TypeError",
+            "error_message": "load() mis",
+            "file_path": None,
+            "line_number": None,
+        }
+    ]
+    assert summary["output_tail"] == snap.raw_output_tail[-50:]
+
+
+def test_summarize_test_snapshot_of_a_passing_run_has_no_output():
+    snap = build_test_run_snapshot(
+        {"status": "success", "passed": True, "raw_output": "===== 3 passed in 1.2s =====", "timed_out": False}
+    )
+
+    assert summarize_test_snapshot(snap) == {"passed": True, "summary": "All 3 test(s) passed."}
+    assert summarize_test_snapshot(None) is None
 
 
 def test_format_test_failures_as_directives_includes_collection_summary():
@@ -1038,11 +1130,13 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
     calls = {"count": 0}
 
     class _FakeAgent:
-        def invoke(self, _inputs, _config):
+        def stream(self, inputs, _config, *, stream_mode=None):
             calls["count"] += 1
             if calls["count"] == 1:
-                return {"messages": [AIMessage(content="not json at all")]}
-            return {"structured_response": manifest}
+                yield {"messages": [AIMessage(content="not json at all")]}
+                return
+            calls["repair_prompt"] = inputs["messages"][-1].content
+            yield {"structured_response": manifest}
 
     result = _invoke_agent_with_structured_repair(
         _FakeAgent(),
@@ -1053,12 +1147,13 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
     )
     assert calls["count"] == 2
     assert result.coverage == "complete"
+    assert "could not be parsed as valid OccurrenceManifest" in calls["repair_prompt"]
 
 
 def test_invoke_agent_with_structured_repair_raises_after_failed_repair():
     class _FakeAgent:
-        def invoke(self, _inputs, _config):
-            return {"messages": [AIMessage(content="still not json")]}
+        def stream(self, _inputs, _config, *, stream_mode=None):
+            yield {"messages": [AIMessage(content="still not json")]}
 
     with pytest.raises(SubagentOutputError, match="after repair"):
         _invoke_agent_with_structured_repair(
@@ -1221,3 +1316,100 @@ def test_resumes_are_capped_and_an_aborting_review_is_respected(monkeypatch):
     board, calls = _resume_fixture(monkeypatch, [reviewer_aborted])
     result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
     assert result["outcome"]["status"] == "abort" and len(calls) == 1
+
+
+def test_derive_migration_outcome_keeps_the_failing_output_tail():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="failure", passed=False, raw_output_tail="x" * 9000),
+    )
+    assert len(derive_migration_outcome(board).test_summary) == 8000
+
+
+_DIGEST = {"summary": "searched numpy 2.0 notes", "notes": []}
+
+
+def _dangling_search_turn() -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "web_search", "args": {"query": "numpy NaN"}, "id": "call-9"}],
+    )
+
+
+def test_structured_repair_recovers_a_partial_result_after_the_recursion_limit():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    seen = []
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append((inputs, config))
+            if len(seen) == 1:
+                yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+                raise GraphRecursionError("limit")
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    config = {"recursion_limit": 16, "configurable": {"budget_tracker": "t"}}
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config=config,
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+        partial_hint="An empty notes list is acceptable.",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    repair_inputs, repair_config = seen[1]
+    assert repair_config["recursion_limit"] == 6
+    assert repair_config["configurable"] == {"budget_tracker": "t"}
+    *_, closed, prompt = repair_inputs["messages"]
+    assert isinstance(closed, ToolMessage) and closed.tool_call_id == "call-9"
+    assert "ResearchDigest" in prompt.content and "An empty notes list is acceptable." in prompt.content
+
+
+def test_structured_repair_keeps_an_answer_given_before_the_recursion_limit():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    calls = []
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST), "messages": []}
+            raise GraphRecursionError("limit")
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 1
+
+
+def test_structured_repair_fails_when_the_repair_turn_hits_the_limit_too():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+            raise GraphRecursionError("limit")
+
+    with pytest.raises(SubagentOutputError):
+        _invoke_agent_with_structured_repair(
+            _FakeAgent(),
+            initial_messages=[HumanMessage(content="task")],
+            config={},
+            schema=ResearchDigest,
+            agent_name="web-search-agent",
+        )

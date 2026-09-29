@@ -63,8 +63,9 @@ RUN_CODE_REVIEWER_DESCRIPTION = (
     "the package's API at the old and new version. On an interpreter upgrade the stdlib "
     "modules the repo imports are scanned as package `python` and only uses that no longer "
     "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
-    "blackboard and returns coverage, per-status counts and the removed members with "
-    "their files. Same result on every call; orchestrator_instructions do not change what "
+    "blackboard and returns coverage, per-status counts, the removed members with "
+    "their files, and signature_changes: the number of kept rows whose parameters changed "
+    "between the versions. Same result on every call; orchestrator_instructions do not change what "
     "is found. apply_approved_patches re-runs this scan after a successful apply."
 )
 

@@ -243,11 +243,15 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
         failed_tests=failed_n,
         collection_errors=collection_errors,
     )
+    raw_tail = _report_raw_tail(raw)
+    failures: list[TestFailure] = []
+    if not passed:
+        failures = parse_test_failures_from_raw(raw_tail) or parse_collection_failures_from_raw(raw_tail)
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
         passed=passed,
-        failures=[],
-        raw_output_tail=_report_raw_tail(raw),
+        failures=failures,
+        raw_output_tail=raw_tail,
         total_tests=total,
         passed_tests=passed_n,
         failed_tests=failed_n,
@@ -275,6 +279,36 @@ def build_test_run_summary(snapshot: TestRunSnapshot) -> str:
     if snapshot.total_tests == 0:
         return "Tests did not pass; no tests were executed (see output_tail)."
     return "Tests did not pass."
+
+
+def summarize_test_snapshot(
+    snapshot: TestRunSnapshot | None,
+    *,
+    max_failures: int = 5,
+    message_chars: int = 300,
+    tail_chars: int = 4000,
+) -> dict[str, Any] | None:
+    """Compact test run for subagent prompts: capped failures without tracebacks, output tail."""
+    if snapshot is None:
+        return None
+    if snapshot.passed:
+        return {"passed": True, "summary": build_test_run_summary(snapshot)}
+    return {
+        "passed": False,
+        "failure_kind": snapshot.failure_kind,
+        "summary": build_test_run_summary(snapshot),
+        "failures": [
+            {
+                "test_id": failure.test_id,
+                "error_type": failure.error_type,
+                "error_message": failure.error_message[:message_chars],
+                "file_path": failure.file_path,
+                "line_number": failure.line_number,
+            }
+            for failure in snapshot.failures[:max_failures]
+        ],
+        "output_tail": snapshot.raw_output_tail[-tail_chars:],
+    }
 
 
 def build_test_run_tool_response(snapshot: TestRunSnapshot) -> dict[str, Any]:
@@ -427,11 +461,6 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
         snapshot = TestRunSnapshot(status="error", passed=False, raw_output_tail=str(test_result))
     else:
         snapshot = build_test_run_snapshot(test_result)
-        if not snapshot.passed and not snapshot.failures:
-            failures = parse_test_failures_from_raw(snapshot.raw_output_tail)
-            if not failures:
-                failures = parse_collection_failures_from_raw(snapshot.raw_output_tail)
-            snapshot = snapshot.model_copy(update={"failures": failures})
     board.last_test = snapshot
     return snapshot
 
@@ -459,64 +488,54 @@ def format_test_failures_as_directives(snapshot: TestRunSnapshot) -> str:
     return "\n".join(parts) if parts else "Tests failed; inspect last_test.raw_output_tail."
 
 
+_PYTEST_SECTION_HEADER = re.compile(r"^_{3,} (.+?) _{3,}$", re.MULTILINE)
+_PYTEST_ERROR_LINE = re.compile(r"^E\s+(.+)$", re.MULTILINE)
+_MAX_PARSED_FAILURES = 20
+
+
+def _pytest_sections(block: str) -> list[tuple[str, str]]:
+    """``(title, body)`` for each ``____ title ____`` section of a pytest FAILURES/ERRORS block."""
+    parts = _PYTEST_SECTION_HEADER.split(block.split("= short test summary info =")[0])
+    return [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
+
+
+def _failure_from_section(test_id: str | None, body: str, *, default_type: str) -> TestFailure:
+    """Error type and message come from the first ``E   `` line pytest prints for the failure."""
+    error_type, error_message = default_type, body[:500]
+    match = _PYTEST_ERROR_LINE.search(body)
+    if match:
+        line = match.group(1).strip()
+        head, separator, rest = line.partition(":")
+        if separator and re.fullmatch(r"[\w.]+", head):
+            error_type, error_message = head.rsplit(".", 1)[-1], rest.strip()[:500]
+        else:
+            error_message = line[:500]
+    return TestFailure(
+        test_id=test_id,
+        error_type=error_type,
+        error_message=error_message,
+        traceback=body,
+    )
+
+
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    failures: list[TestFailure] = []
     blocks = re.split(r"\n=+ FAILURES =+\n", raw_output)
     if len(blocks) < 2:
-        return failures
-    body = blocks[-1]
-    for chunk in re.split(r"\n_{5,}\n", body):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        first_line = chunk.splitlines()[0] if chunk else ""
-        test_id = first_line.split()[0] if first_line else None
-        error_type = "AssertionError"
-        error_message = chunk[:500]
-        if "Error" in chunk or "Exception" in chunk:
-            for line in chunk.splitlines():
-                if ":" in line and ("Error" in line or "Exception" in line):
-                    error_type = line.split(":", 1)[0].strip().split()[-1]
-                    break
-        failures.append(
-            TestFailure(
-                test_id=test_id,
-                error_type=error_type,
-                error_message=error_message,
-                traceback=chunk,
-            )
-        )
-    return failures[:20]
+        return []
+    failures = [
+        _failure_from_section(title, body, default_type="AssertionError")
+        for title, body in _pytest_sections(blocks[-1])
+    ]
+    return failures[:_MAX_PARSED_FAILURES]
 
 
 def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:
+    blocks = re.split(r"\n=+ ERRORS =+\n", raw_output)
+    if len(blocks) < 2:
+        return []
     failures: list[TestFailure] = []
-    error_blocks = re.split(r"\n=+ ERRORS =+\n", raw_output)
-    if len(error_blocks) < 2:
-        return failures
-    body = error_blocks[-1].split("= short test summary info =")[0]
-    for chunk in re.split(r"\n_{5,}\n", body):
-        chunk = chunk.strip()
-        if not chunk or "ERROR collecting" not in chunk:
-            continue
-        first_line = chunk.splitlines()[0] if chunk else ""
-        test_id = None
-        match = re.search(r"ERROR collecting\s+(\S+)", first_line, flags=re.IGNORECASE)
+    for title, body in _pytest_sections(blocks[-1]):
+        match = re.search(r"ERROR collecting\s+(\S+)", title, flags=re.IGNORECASE)
         if match:
-            test_id = match.group(1)
-        error_type = "CollectionError"
-        error_message = chunk[:500]
-        for line in chunk.splitlines():
-            if ":" in line and ("Error" in line or "Exception" in line):
-                error_type = line.split(":", 1)[0].strip().split()[-1]
-                error_message = line.split(":", 1)[1].strip()[:500]
-                break
-        failures.append(
-            TestFailure(
-                test_id=test_id,
-                error_type=error_type,
-                error_message=error_message,
-                traceback=chunk,
-            )
-        )
-    return failures[:20]
+            failures.append(_failure_from_section(match.group(1), body, default_type="CollectionError"))
+    return failures[:_MAX_PARSED_FAILURES]

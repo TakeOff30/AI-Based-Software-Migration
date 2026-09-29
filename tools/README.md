@@ -6,18 +6,22 @@ Pipeline tools used by LangGraph subagents and deterministic nodes.
 
 | Tool | Purpose |
 |------|---------|
-| `web_search` | DuckDuckGo text search for migration notes |
+| `web_search` | Web text search for migration notes through the active `search_backend` (live: ddgs, engine `bing`) |
 | `fetch_changelog` | PyPI metadata + changelog URL/content |
+| `fetch_page_text` | Plain text of one web page, read through the lookup cache (used by the web-search agent's `read_page`) |
 
-### Timeouts
+The web-search agent does not call these directly: `graph/subagents/web_search.WebSearchToolContext` wraps them with per-handoff budgets (see `graph/README.md`).
 
-Blocking network calls are capped so agents do not hang indefinitely:
+### Search backend (`search_backend.py`)
+
+`LiveDDGSBackend` queries the ddgs metasearch library; `RecordedSearchBackend` puts a record/replay cache in front of any backend. `graph/web_research_cache.py` wires both from `WEB_SEARCH_CACHE_MODE`.
+
+### Settings
 
 | Env var | Default | Applies to |
 |---------|---------|------------|
-| `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` | 45 | `web_search` (DDGS runs in a thread with wall-clock limit) |
+| `LOOKUP_TIMEOUT_SECONDS` | 45 | `web_search`: hard wall-clock deadline for one search |
 | `WEB_SEARCH_MAX_CONCURRENT` | 2 | `web_search`: searches in flight at once; one shared DDGS client per backend, built once (parallel client constructions froze the interpreter) |
-| `TOOL_HTTP_TIMEOUT_SECONDS` | 15 | PyPI JSON and changelog HTTP GET |
-| `TOOL_CHANGELOG_MAX_BYTES` | 524288 | Max changelog HTML downloaded before parsing |
+| `WEB_SEARCH_DDGS_BACKEND` | `bing` | ddgs engine; `duckduckgo` posts to html.duckduckgo.com, which is unreachable from the evaluation host |
 
-On timeout, tools return `{"status": "error", "message": "..."}` via `@tool_guard` so the web-search agent can retry or continue.
+PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.

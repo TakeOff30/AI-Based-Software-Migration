@@ -12,16 +12,70 @@ import inspect
 import json
 import os
 import re
+import logging
 import time
+from dataclasses import dataclass, field
 from typing import Any, Callable, TypeVar
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
+from langgraph.errors import GraphRecursionError
 
 from utils.budget_tracker import load_llm_timeout_seconds
 from utils.llm_config import LlmSettings, load_llm_settings
+
+#: Sampling temperature for every pipeline agent; 0 keeps benchmark runs reproducible.
+AGENT_TEMPERATURE = 0.0
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AgentRun:
+    """Last ``stream_mode="values"`` snapshot of an agent run and whether it was cut short."""
+
+    state: dict[str, Any] = field(default_factory=dict)
+    recursion_limit_hit: bool = False
+
+
+def stream_agent_to_completion(
+    agent: Any,
+    inputs: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    agent_name: str,
+) -> AgentRun:
+    """Stream the agent's cumulative state so a recursion-limit stop keeps the work done so far."""
+    run = AgentRun()
+    try:
+        for state in agent.stream(inputs, config, stream_mode="values"):
+            if isinstance(state, dict):
+                run.state = state
+    except GraphRecursionError as exc:
+        run.recursion_limit_hit = True
+        logger.warning(
+            "%s hit its recursion limit; keeping %d message(s): %s",
+            agent_name,
+            len(run.state.get("messages") or []),
+            exc,
+        )
+    return run
+
+
+def close_dangling_tool_calls(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Answer the tool calls of a trailing AI turn that the stop left unexecuted.
+
+    OpenAI-compatible endpoints reject a conversation in which a tool call has no result.
+    """
+    if not messages or not isinstance(messages[-1], AIMessage):
+        return list(messages)
+    closing = [
+        ToolMessage(content="Not executed: the tool budget was exhausted.", tool_call_id=call["id"])
+        for call in messages[-1].tool_calls
+    ]
+    return [*messages, *closing]
 
 
 def tool_guard(func):
@@ -122,6 +176,8 @@ def _build_chat_openai(
     }
     if num_predict is not None:
         kwargs["max_tokens"] = num_predict
+    if settings.provider_routing is not None:
+        kwargs["extra_body"] = {"provider": settings.provider_routing}
     return ChatOpenAI(**kwargs)
 
 

@@ -30,6 +30,47 @@ def test_build_fixer_task_includes_orchestrator_instructions():
     assert payload["orchestrator_instructions"] == "Prioritize tests/test_foo.py"
 
 
+def _snapshot(raw_output: str, *, passed: bool = False):
+    from graph.utils import build_test_run_snapshot
+
+    return build_test_run_snapshot(
+        {"status": "success", "passed": passed, "raw_output": raw_output, "timed_out": False}
+    )
+
+
+def test_build_fixer_task_carries_a_compact_failing_baseline():
+    from tests.unit.test_pipeline import PYTEST_TEST_FAILURE_OUTPUT
+
+    long_output = "x" * 6000 + "\n" + PYTEST_TEST_FAILURE_OUTPUT
+    board = Blackboard(spec=minimal_migration_spec(), baseline=_snapshot(long_output))
+
+    payload = json.loads(build_fixer_task(board))
+
+    baseline = payload["baseline"]
+    assert baseline["passed"] is False
+    assert len(baseline["output_tail"]) == 4000
+    assert baseline["output_tail"].endswith(PYTEST_TEST_FAILURE_OUTPUT)
+    assert baseline["failures"][0]["test_id"] == "test_load"
+    assert all("traceback" not in failure for failure in baseline["failures"])
+    assert payload["last_test"] is None
+
+
+def test_build_fixer_task_drops_the_baseline_once_tests_ran_after_a_patch():
+    from tests.unit.test_pipeline import PYTEST_TEST_FAILURE_OUTPUT
+
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        baseline=_snapshot(PYTEST_TEST_FAILURE_OUTPUT),
+        last_test=_snapshot(PYTEST_TEST_FAILURE_OUTPUT),
+    )
+
+    payload = json.loads(build_fixer_task(board))
+
+    assert payload["baseline"] is None
+    assert payload["last_test"]["failures"][0]["test_id"] == "test_load"
+    assert "raw_output_tail" not in payload["last_test"]
+
+
 def test_format_subagent_task_message_includes_prose_and_json():
     json_payload = '{"wave_id": 1}'
     message = format_subagent_task_message(
@@ -410,6 +451,69 @@ def test_route_after_propose_retries_when_directives_and_no_outputs():
         "migrator_findings": {},
     }
     assert _route_after_propose(state) == "retry_propose"
+
+
+def test_route_after_propose_retries_when_the_baseline_failed_and_no_outputs():
+    state = {
+        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
+        "subgraph_pass": 1,
+        "max_subgraph_retries": 3,
+        "migrator_findings": {},
+    }
+    assert _route_after_propose(state) == "retry_propose"
+
+
+def test_route_after_propose_does_not_retry_on_instructions_alone():
+    state = {
+        "orchestrator_instructions": "Patch yaml.load calls",
+        "baseline": {"passed": True, "summary": "All 3 test(s) passed."},
+        "subgraph_pass": 1,
+        "max_subgraph_retries": 3,
+        "migrator_findings": {},
+    }
+    assert _route_after_propose(state) == "format_batch"
+
+
+def test_parse_fixer_task_node_keeps_instructions_and_baseline():
+    from graph.subgraphs.fixer_graph import parse_fixer_task_node
+
+    payload = {
+        "migration_spec": {"max_retries": 2},
+        "orchestrator_instructions": "  Patch yaml.load calls  ",
+        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
+        "wave_id": 1,
+    }
+
+    state = parse_fixer_task_node({"messages": [HumanMessage(content=json.dumps(payload))]}, {})
+
+    assert state["orchestrator_instructions"] == "Patch yaml.load calls"
+    assert state["baseline"] == payload["baseline"]
+
+
+def test_propose_patches_message_leads_with_instructions_and_ends_with_the_baseline(monkeypatch):
+    from graph.subgraphs import fixer_graph
+
+    received = []
+
+    class _FakeAgent:
+        def stream(self, inputs, _config, *, stream_mode=None):
+            received.append(inputs["messages"][0]["content"])
+            yield {"messages": [HumanMessage(content="task")]}
+
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda: _FakeAgent())
+    state = {
+        "migration_spec": {"target_repo_path": "/tmp/target"},
+        "orchestrator_instructions": "Patch yaml.load calls",
+        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
+    }
+
+    fixer_graph.propose_patches_node(state, {})
+
+    message = received[0]
+    assert message.startswith("Orchestrator instructions (follow these first):\nPatch yaml.load calls")
+    closing = message.index("Follow the Fixer migrator procedure")
+    assert message.index("E   TypeError: boom") < closing
+    assert message.index("Last test snapshot") < message.index("Baseline test run before any patch")
 
 
 def _compute_diff_tool_message(call_id: str, file_path: str) -> ToolMessage:

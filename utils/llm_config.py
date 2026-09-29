@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ class LlmSettings:
     base_url: str
     timeout_seconds: float
     api_key: str | None = None
+    #: OpenRouter ``provider`` routing object (e.g. pinned quantization); None lets OpenRouter route freely.
+    provider_routing: dict | None = None
 
 
 def _read_llm_toml_section() -> dict:
@@ -61,6 +64,19 @@ def _resolve_api_key(provider: LlmProvider, toml_section: dict) -> str | None:
     if provider == "vllm":
         return os.getenv("OPENAI_API_KEY", "EMPTY").strip() or "EMPTY"
     return None
+
+
+def _resolve_provider_routing(provider: LlmProvider) -> dict | None:
+    raw = os.getenv("OPENROUTER_PROVIDER", "").strip()
+    if provider != "openrouter" or not raw:
+        return None
+    try:
+        routing = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"OPENROUTER_PROVIDER is not valid JSON: {exc}") from exc
+    if not isinstance(routing, dict):
+        raise ValueError("OPENROUTER_PROVIDER must be a JSON object (OpenRouter's provider routing)")
+    return routing
 
 
 def _normalize_provider(raw: str) -> LlmProvider:
@@ -111,4 +127,5 @@ def load_llm_settings() -> LlmSettings:
         base_url=base_url,
         timeout_seconds=timeout_seconds,
         api_key=api_key,
+        provider_routing=_resolve_provider_routing(provider),
     )

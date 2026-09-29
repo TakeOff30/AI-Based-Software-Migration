@@ -229,6 +229,8 @@ def test_summarize_run_reports_duration_iterations_and_retrieval():
             "docker_recheck_passed": True,
             "duration_seconds": 100.0,
             "pipeline_iterations": 1,
+            "pipeline_input_tokens": 1000,
+            "pipeline_output_tokens": 100,
             "gold_patch": INSURAPY_GOLD,
             "agent_diff": INSURAPY_AGENT,
             "occurrences": [_occ("insurapy/mortality.py", 49)],
@@ -239,17 +241,29 @@ def test_summarize_run_reports_duration_iterations_and_retrieval():
             "error": "boom",
             "duration_seconds": 50.0,
             "pipeline_iterations": 3,
+            "pipeline_input_tokens": 3000,
+            "pipeline_output_tokens": 300,
             "gold_patch": INSURAPY_GOLD,
             "occurrences": [],
+        },
+        {
+            "repo_name": "c",
+            "docker_recheck_passed": None,
+            "error": "task exceeded its budget of 3600s and was killed",
+            "timed_out": True,
+            "duration_seconds": 3600.0,
         },
     ]
     summary = summarize_run(results)
 
-    assert summary["total"] == 2
+    assert summary["total"] == 3
     assert summary["passed"] == 1
-    assert summary["errors"] == 1
-    assert summary["mean_duration_seconds"] == 75.0
+    assert summary["errors"] == 1  # the timed-out row is not double-counted as an error
+    assert summary["mean_duration_seconds"] == 1250.0
     assert summary["mean_iterations"] == 2.0
+    assert summary["mean_input_tokens"] == 2000.0
+    assert summary["mean_output_tokens"] == 200.0
+    assert summary["timeouts"] == 1
     assert summary["retrieval"]["recall"] == 0.5
 
 

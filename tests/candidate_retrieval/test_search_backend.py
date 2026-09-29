@@ -72,6 +72,23 @@ class TestLiveDDGSBackend:
     def test_has_no_documents_to_fetch(self):
         assert LiveDDGSBackend().get_document("anything") is None
 
+    def test_searches_with_bing_by_default(self, monkeypatch):
+        """DuckDuckGo's own endpoint is unreachable from the evaluation host."""
+        monkeypatch.delenv("WEB_SEARCH_DDGS_BACKEND", raising=False)
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.text.return_value = []
+            LiveDDGSBackend().search("q", max_results=3)
+
+        ddgs_cls.return_value.text.assert_called_once_with("q", max_results=3, backend="bing")
+
+    def test_the_search_engine_is_configurable(self, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_DDGS_BACKEND", "auto")
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.text.return_value = []
+            LiveDDGSBackend().search("q", max_results=3)
+
+        assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "auto"
+
 
 class TestBackendRegistry:
     def test_default_backend_is_live(self):
@@ -235,7 +252,7 @@ class TestLiveDDGSBackendConcurrency:
                 with lock:
                     constructions.append(kwargs)
 
-            def text(self, query, max_results):
+            def text(self, query, max_results, **kwargs):
                 return [{"title": query, "href": f"https://x/{query}", "body": ""}]
 
         with patch("tools.search_backend.DDGS", FakeDDGS):
@@ -257,7 +274,7 @@ class TestLiveDDGSBackendConcurrency:
             def __init__(self, **kwargs):
                 pass
 
-            def text(self, query, max_results):
+            def text(self, query, max_results, **kwargs):
                 nonlocal in_flight, peak
                 with lock:
                     in_flight += 1

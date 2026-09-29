@@ -98,3 +98,18 @@ def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_pat
     text = ManifestPromptRenderer(root).render(manifest, error_text=None)
 
     assert f"## pkg/mod.py  ({tmp_path / root / 'pkg/mod.py'})" in text
+
+
+def test_a_signature_change_is_rendered_under_its_member():
+    changed = occ("app.py", 4, "load", "yaml.load(stream)", status="kept", package="PyYAML")
+    changed.signature_change = "`Loader` is now required"
+    manifest = OccurrenceManifest(
+        occurrences=[changed, occ("app.py", 9, "dump", "yaml.dump(data)", status="kept", package="PyYAML")],
+        search_summary="scan.", empty=False,
+    )
+
+    lines = ManifestPromptRenderer(ROOT).render(manifest, error_text=None).splitlines()
+
+    member_line = next(i for i, line in enumerate(lines) if "PyYAML.load" in line)
+    assert lines[member_line + 1] == "        signature: `Loader` is now required"
+    assert sum(line.startswith("        signature:") for line in lines) == 1

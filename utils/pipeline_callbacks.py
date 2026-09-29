@@ -10,8 +10,10 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
+from models import Blackboard
 from utils.budget_tracker import BudgetTracker, LlmCallBudgetHandler
 from utils.event_logger import _preview, write
+from utils.token_usage import TokenUsageHandler
 
 
 _GENERIC_RUN_NAMES = frozenset(
@@ -253,9 +255,12 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
 def build_pipeline_callbacks(
     *,
     budget_tracker: BudgetTracker | None = None,
+    board: Blackboard | None = None,
 ) -> list[BaseCallbackHandler]:
-    """Return callback handlers for a pipeline run (logging + optional budget)."""
+    """Return callback handlers for a pipeline run (logging + optional budget and token usage)."""
     handlers: list[BaseCallbackHandler] = [PipelineEventCallbackHandler()]
     if budget_tracker is not None:
         handlers.append(LlmCallBudgetHandler(budget_tracker))
+    if board is not None:
+        handlers.append(TokenUsageHandler(board))
     return handlers

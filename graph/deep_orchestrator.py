@@ -26,12 +26,14 @@ from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
 from utils.agent_utils import (
+    AGENT_TEMPERATURE,
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
     make_chat_model,
     tool_call_repair_human_message,
 )
 from utils.budget_tracker import (
+    TEST_SUMMARY_MAX_CHARS,
     BudgetExceeded,
     BudgetTracker,
     format_budget_log_block,
@@ -254,9 +256,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             reviewer_rounds=board.reviewer_rounds,
             fixer_iterations=board.fixer_iterations,
             llm_calls=board.llm_calls,
+            input_tokens=board.input_tokens,
+            output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:500] if last_test else None,
+            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
         )
     if (
         tests_passed
@@ -274,9 +278,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             reviewer_rounds=board.reviewer_rounds,
             fixer_iterations=board.fixer_iterations,
             llm_calls=board.llm_calls,
+            input_tokens=board.input_tokens,
+            output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:500] if last_test else None,
+            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
         )
     reason = "Orchestrator finished without passing tests and approved patch review."
     if review and review.batch_decision == "revise":
@@ -298,9 +304,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
         reviewer_rounds=board.reviewer_rounds,
         fixer_iterations=board.fixer_iterations,
         llm_calls=board.llm_calls,
+        input_tokens=board.input_tokens,
+        output_tokens=board.output_tokens,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
-        test_summary=last_test.raw_output_tail[:500] if last_test else None,
+        test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
     )
 
 
@@ -311,7 +319,7 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_model(temperature=0.1)
+    model = make_chat_model(temperature=AGENT_TEMPERATURE)
     subagents = [
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),
@@ -344,7 +352,7 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
             "outcome": outcome.model_dump(mode="json"),
         }
 
-    callbacks = build_pipeline_callbacks(budget_tracker=tracker)
+    callbacks = build_pipeline_callbacks(budget_tracker=tracker, board=board)
     agent = build_orchestrator_agent(board, tracker, callbacks=callbacks)
     user_message = build_orchestrator_initial_message(board)
     log_pipeline_section("deep_orchestrator", phase="start")

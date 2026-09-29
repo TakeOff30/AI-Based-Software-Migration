@@ -1,0 +1,21 @@
+diff --git a/agents/src/main/solve_openai.py b/agents/src/main/solve_openai.py
+index 2fa6dc7..da095a8 100644
+--- a/agents/src/main/solve_openai.py
++++ b/agents/src/main/solve_openai.py
+@@ -1,4 +1,5 @@
+ import os
++import json
+ import sys
+ import atexit
+ import tempfile
+@@ -99,6 +100,10 @@ openai_args = {
+     "temperature": 0
+ }
+ 
++# Optional OpenRouter provider routing (e.g. pinned quantization) for reproducible runs.
++if os.environ.get("OPENROUTER_PROVIDER"):
++    openai_args["extra_body"] = {"provider": json.loads(os.environ["OPENROUTER_PROVIDER"])}
++
+ llm_with_tools = ChatOpenAI(**openai_args).bind_tools(TOOLS)
+ 
+ # helpers

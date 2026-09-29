@@ -19,7 +19,15 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 - Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 
-`build_pipeline_callbacks(budget_tracker=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
+`build_pipeline_callbacks(budget_tracker=…, board=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied and `TokenUsageHandler` when a blackboard is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
+
+## LLM settings (`llm_config.py`, `agent_utils.py`)
+
+All agents are built with `AGENT_TEMPERATURE` (0.0) for reproducible runs. With `LLM_PROVIDER=openrouter`, `OPENROUTER_PROVIDER` (JSON) is passed as OpenRouter's `provider` routing object (`extra_body`), e.g. `{"quantizations": ["fp8"]}` to pin quantization; unset, OpenRouter routes freely. A value that is not a JSON object raises `ValueError`, and `evaluation/timemachine_runner.run_benchmark` loads the settings before any task, so a bad setting stops the run instead of producing one error row per task.
+
+## Token usage (`token_usage.py`)
+
+`TokenUsageHandler` adds each chat-model response's `usage_metadata` (`input_tokens`, `output_tokens`) to `Blackboard.input_tokens` / `output_tokens`, across the orchestrator and every subagent. It counts the same way as the TimeMachine-Bench single-agent harness, so the totals are comparable. `MigrationOutcome` carries the totals to the benchmark row. The increments hold a lock: the orchestrator's parallel tool calls run subagents on LangGraph tool-node threads that share the blackboard.
 
 ## Budget tracker (`budget_tracker.py`)
 
@@ -33,8 +41,8 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 
 - `load_llm_timeout_seconds()` — default httpx timeout from `[budget].llm_timeout_seconds` (used by `llm_config` / `agent_utils`; override with `LLM_TIMEOUT` or `OLLAMA_LLM_TIMEOUT`)
 
-- `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`
-- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval
+- `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`; check-then-increment under one lock, so concurrent subagents never exceed a cap
+- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval; `test_summary` keeps `TEST_SUMMARY_MAX_CHARS` (8000) of the last test output, enough for the failing traceback
 - `format_budget_log_block()` — append to `logs/run_*.log`
 - `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly)
 
@@ -49,6 +57,8 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 
 - `make_chat_model()` — builds ChatOllama or ChatOpenAI from `load_llm_settings()`; optional per-call token cap (`num_predict` / `max_tokens`)
 - `make_chat_ollama()` — deprecated alias for `make_chat_model()`
+- `stream_agent_to_completion()` — streams an agent with `stream_mode="values"` and returns an `AgentRun`: the last cumulative state and whether a `GraphRecursionError` cut it short, so the work done before the limit is kept
+- `close_dangling_tool_calls()` — answers the tool calls of a trailing AI turn with a "Not executed" `ToolMessage`; OpenAI-compatible endpoints reject a conversation with an unanswered tool call
 - `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
 - Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
 - Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default 2048; set `none`/`off` to disable)

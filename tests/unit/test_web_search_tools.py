@@ -1,0 +1,159 @@
+"""Per-handoff web-search tools: hard budgets, duplicate and dead-search stops, page reads."""
+
+import pytest
+
+from graph.subagents import web_search as ws
+from graph.subagents.web_search import WebSearchLimits, WebSearchToolContext, web_search_tools
+from tools import knowledge
+from tools.search_backend import SearchResult, active_backend, set_search_backend
+
+
+class _Backend:
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.queries: list[str] = []
+
+    def search(self, query, max_results):
+        self.queries.append(query)
+        if self.fail:
+            raise RuntimeError("engine unreachable")
+        return [SearchResult(title=query, url=f"https://x.example/{len(self.queries)}", snippet="s")]
+
+    def get_document(self, doc_id):
+        return None
+
+
+@pytest.fixture
+def backend():
+    original = active_backend()
+    fake = _Backend()
+    set_search_backend(fake)
+    yield fake
+    set_search_backend(original)
+
+
+def _ctx(**limits) -> WebSearchToolContext:
+    return WebSearchToolContext(limits=WebSearchLimits(**limits))
+
+
+def test_the_agent_gets_search_changelog_and_page_tools():
+    assert {tool.name for tool in web_search_tools(_ctx())} == {"web_search", "fetch_changelog", "read_page"}
+
+
+def test_searches_stop_at_the_budget_without_touching_the_network(backend):
+    ctx = _ctx(max_searches=2)
+
+    ctx.web_search("pandas append removed")
+    ctx.web_search("pandas concat replacement")
+    third = ctx.web_search("pandas 2.0 breaking changes")
+
+    assert third["status"] == "budget_exhausted"
+    assert "ResearchDigest" in third["message"]
+    assert len(backend.queries) == 2
+
+
+def test_a_repeated_query_is_refused_and_counts_against_the_budget(backend):
+    ctx = _ctx(max_searches=3)
+
+    ctx.web_search("Pandas  append removed")
+    repeated = ctx.web_search("pandas append REMOVED")
+
+    assert repeated["status"] == "duplicate_query"
+    assert backend.queries == ["Pandas  append removed"]
+    assert ctx.searches_used == 2
+
+
+def test_search_is_declared_unavailable_after_consecutive_errors(backend):
+    backend.fail = True
+    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
+
+    assert ctx.web_search("q1")["status"] == "error"
+    assert ctx.web_search("q2")["status"] == "error"
+    third = ctx.web_search("q3")
+
+    assert third["status"] == "search_unavailable"
+    assert len(backend.queries) == 2
+
+
+def test_a_successful_search_resets_the_error_streak(backend):
+    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
+    backend.fail = True
+    ctx.web_search("q1")
+    backend.fail = False
+    ctx.web_search("q2")
+    backend.fail = True
+    ctx.web_search("q3")
+
+    assert ctx.web_search("q4")["status"] == "error"
+
+
+def test_read_page_is_capped_and_cached_per_url(monkeypatch):
+    fetched = []
+
+    def fake_fetch(url):
+        fetched.append(url)
+        return "x" * 100
+
+    monkeypatch.setattr(ws.knowledge, "fetch_page_text", fake_fetch)
+    ctx = _ctx(max_pages=1, page_max_chars=40)
+
+    first = ctx.read_page("https://docs.example/changes")
+    again = ctx.read_page("https://docs.example/changes")
+    other = ctx.read_page("https://docs.example/other")
+
+    assert first == {"status": "success", "url": "https://docs.example/changes", "text": "x" * 40, "truncated": True}
+    assert again == first
+    assert fetched == ["https://docs.example/changes"]
+    assert other["status"] == "budget_exhausted"
+
+
+def test_read_page_reports_an_unreachable_page(monkeypatch):
+    monkeypatch.setattr(ws.knowledge, "fetch_page_text", lambda url: None)
+
+    page = _ctx().read_page("https://down.example")
+
+    assert page["status"] == "error"
+
+
+def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_page_budget(monkeypatch):
+    content = "Version 9.0\nnewer stuff\n" + "Version 3.1.1\nthe fix\n" + "y" * 500 + "Version 2.3.0\nold"
+    monkeypatch.setattr(
+        ws.knowledge,
+        "fetch_changelog",
+        lambda package_name, from_version, to_version: {
+            "status": "success",
+            "package": package_name,
+            "changelog_content": content,
+            "content_available": True,
+        },
+    )
+    ctx = _ctx(max_pages=1, page_max_chars=30)
+
+    changelog = ctx.fetch_changelog("flask", "2.3.0", "3.1.1")
+    second = ctx.fetch_changelog("werkzeug", "2.0.0", "3.0.0")
+
+    assert changelog["changelog_content"] == content[content.index("3.1.1"):][:30]
+    assert changelog["truncated"] is True
+    assert second["status"] == "budget_exhausted"
+
+
+def test_a_failing_page_read_becomes_an_error_result(monkeypatch):
+    def replay_miss(url):
+        raise LookupError("snapshot has no web_page entry")
+
+    monkeypatch.setattr(ws.knowledge, "fetch_page_text", replay_miss)
+
+    page = _ctx().read_page("https://never-recorded.example")
+
+    assert page["status"] == "error"
+    assert "no web_page entry" in page["message"]
+
+
+def test_tool_schemas_expose_only_the_model_facing_arguments():
+    schemas = {tool.name: set(tool.args) for tool in web_search_tools(_ctx())}
+
+    assert schemas == {
+        "web_search": {"query", "max_results"},
+        "read_page": {"url"},
+        "fetch_changelog": {"package_name", "from_version", "to_version"},
+    }

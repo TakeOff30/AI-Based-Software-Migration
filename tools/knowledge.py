@@ -4,7 +4,7 @@ from typing import Any, Callable, Protocol
 import os
 import httpx
 from bs4 import BeautifulSoup
-from tools.search_backend import active_backend
+from tools.search_backend import active_backend, canonical_url
 from utils.agent_utils import tool_guard
 
 
@@ -50,6 +50,7 @@ def _cached(source: str, key: str, fetcher: Callable[[], Any]) -> Any:
 
 _CHANGELOG_SOURCE = "pypi_metadata"
 _CHANGELOG_PAGE_SOURCE = "changelog_page"
+_WEB_PAGE_SOURCE = "web_page"
 
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
@@ -244,6 +245,11 @@ def _find_changelog_url(project_urls: dict) -> str | None:
         if key.lower() in lower_map:
             return lower_map[key.lower()]
     return None
+
+
+def fetch_page_text(url: str) -> str | None:
+    """Plain text of a web page, read through the lookup cache; None when unreachable."""
+    return _cached(_WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_url_content(url))
 
 
 def _fetch_url_content(url: str) -> str | None:

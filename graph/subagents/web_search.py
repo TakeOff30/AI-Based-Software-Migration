@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.tools import StructuredTool
@@ -13,6 +15,7 @@ from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt
 from tools import knowledge
+from utils.agent_utils import tool_guard
 
 _DEFAULT_NUM_PREDICT = 4096
 
@@ -31,10 +34,138 @@ def web_search_num_predict() -> int | None:
 WEB_SEARCH_AGENT_NAME = "web-search-agent"
 
 
-def web_search_tools() -> list[StructuredTool]:
+@dataclass(frozen=True)
+class WebSearchLimits:
+    """Hard per-handoff budgets; the agent is told to write its digest once one is spent."""
+
+    max_searches: int = 6
+    max_pages: int = 3
+    max_consecutive_errors: int = 2
+    page_max_chars: int = 6000
+
+    @classmethod
+    def from_env(cls) -> "WebSearchLimits":
+        return cls(
+            max_searches=int(os.getenv("WEB_SEARCH_MAX_SEARCHES", cls.max_searches)),
+            max_pages=int(os.getenv("WEB_SEARCH_MAX_PAGES", cls.max_pages)),
+            max_consecutive_errors=int(
+                os.getenv("WEB_SEARCH_MAX_CONSECUTIVE_ERRORS", cls.max_consecutive_errors)
+            ),
+            page_max_chars=int(os.getenv("WEB_SEARCH_PAGE_MAX_CHARS", cls.page_max_chars)),
+        )
+
+
+def _normalize_query(query: str) -> str:
+    return " ".join(query.lower().split())
+
+
+def _changelog_window(content: str, from_version: str, to_version: str, max_chars: int) -> tuple[str, bool]:
+    """Excerpt starting where the version range first appears (changelogs list newest first)."""
+    positions = [p for p in (content.find(to_version), content.find(from_version)) if p >= 0]
+    rest = content[min(positions):] if positions else content
+    return rest[:max_chars], len(rest) > max_chars
+
+
+@dataclass
+class WebSearchToolContext:
+    """State of one web-search handoff; its bound methods are the agent's tools.
+
+    Budgets are enforced here rather than left to the prompt: without them the agent
+    re-worded failing queries until the recursion limit discarded all its notes.
+    """
+
+    limits: WebSearchLimits = field(default_factory=WebSearchLimits.from_env)
+    searches_used: int = 0
+    pages_used: int = 0
+    consecutive_errors: int = 0
+    seen_queries: set[str] = field(default_factory=set)
+    pages: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # One AI turn may issue parallel tool calls, which ToolNode runs on threads.
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def _stop(self, status: str, reason: str) -> dict[str, Any]:
+        return {
+            "status": status,
+            "message": f"{reason} Do not call more tools: write the ResearchDigest now with the notes you have.",
+        }
+
+    def _take_page(self) -> dict[str, Any] | None:
+        with self._lock:
+            if self.pages_used >= self.limits.max_pages:
+                return self._stop("budget_exhausted", f"Page budget of {self.limits.max_pages} is used up.")
+            self.pages_used += 1
+        return None
+
+    @tool_guard
+    def web_search(self, query: str, max_results: int = 5) -> dict[str, Any]:
+        """Search the web for release notes, migration guides and API change discussions.
+
+        Combine the package name, the old API name and a migration keyword, e.g.
+        'pandas DataFrame.append removed replacement'. Never repeat or re-word a query that
+        returned nothing or an error.
+        """
+        with self._lock:
+            if self.searches_used >= self.limits.max_searches:
+                return self._stop("budget_exhausted", f"Search budget of {self.limits.max_searches} is used up.")
+            if self.consecutive_errors >= self.limits.max_consecutive_errors:
+                return self._stop("search_unavailable", "Web search is failing on this host.")
+            self.searches_used += 1
+            normalized = _normalize_query(query)
+            if normalized in self.seen_queries:
+                return {"status": "duplicate_query", "message": "This query was already run; use its results."}
+            self.seen_queries.add(normalized)
+        result = knowledge.web_search(query, max_results)
+        with self._lock:
+            self.consecutive_errors = self.consecutive_errors + 1 if result.get("status") == "error" else 0
+        return result
+
+    @tool_guard
+    def read_page(self, url: str) -> dict[str, Any]:
+        """Read the text of one page from a web_search result (release notes, migration guide).
+
+        Read only a page whose snippet shows it answers a focus API; the text is truncated.
+        """
+        with self._lock:
+            if url in self.pages:
+                return self.pages[url]
+        stopped = self._take_page()
+        if stopped:
+            return stopped
+        text = knowledge.fetch_page_text(url)
+        if text is None:
+            return {"status": "error", "message": f"Could not read {url}."}
+        page = {
+            "status": "success",
+            "url": url,
+            "text": text[: self.limits.page_max_chars],
+            "truncated": len(text) > self.limits.page_max_chars,
+        }
+        with self._lock:
+            self.pages[url] = page
+        return page
+
+    @tool_guard
+    def fetch_changelog(self, package_name: str, from_version: str, to_version: str) -> dict[str, Any]:
+        """Fetch the package's changelog from its PyPI project URLs, from the version range on.
+
+        Call it at most once per package. The excerpt starts where the versions first appear.
+        """
+        stopped = self._take_page()
+        if stopped:
+            return stopped
+        result = knowledge.fetch_changelog(package_name, from_version, to_version)
+        content = result.get("changelog_content")
+        if isinstance(content, str):
+            excerpt, truncated = _changelog_window(content, from_version, to_version, self.limits.page_max_chars)
+            result = {**result, "changelog_content": excerpt, "truncated": truncated}
+        return result
+
+
+def web_search_tools(ctx: WebSearchToolContext) -> list[StructuredTool]:
     return [
-        StructuredTool.from_function(knowledge.fetch_changelog),
-        StructuredTool.from_function(knowledge.web_search),
+        StructuredTool.from_function(ctx.fetch_changelog),
+        StructuredTool.from_function(ctx.web_search),
+        StructuredTool.from_function(ctx.read_page),
     ]
 
 
@@ -46,7 +177,7 @@ def build_web_search_subagent() -> dict[str, Any]:
             "Returns ResearchDigest with ApiMigrationNote entries."
         ),
         "system_prompt": web_search_system_prompt,
-        "tools": web_search_tools(),
+        "tools": web_search_tools(WebSearchToolContext()),
         "response_format": ResearchDigest,
     }
 

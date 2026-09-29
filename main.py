@@ -7,6 +7,7 @@ load_dotenv()
 from models import Blackboard, MigrationOutcome, MigrationSpec, OccurrenceManifest, PipelineOutcome
 
 from graph import orchestrator_workflow
+from graph.web_research_cache import configure_web_research_from_env
 from utils import build_migration_spec, configure_log_file, close_log_file, log_graph_node_update, log_write
 
 APP_NAME = os.getenv("APP_NAME", "migration-pipeline")
@@ -16,6 +17,7 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
     """Run the orchestrator once; return its outcome with the manifest it worked from."""
     log_path = configure_log_file()
     log_write(f"Log file: {log_path}")
+    log_write(f"Web search cache mode: {configure_web_research_from_env().value}")
     started = time.perf_counter()
 
     try:

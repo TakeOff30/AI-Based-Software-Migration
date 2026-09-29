@@ -63,7 +63,8 @@ class SearchBackend(Protocol):
 
 
 class LiveDDGSBackend:
-    """DuckDuckGo. Non-deterministic by nature; use only for discovery.
+    """Live web search through the ddgs metasearch library. Non-deterministic by nature;
+    record a run (`WEB_SEARCH_CACHE_MODE=record`) to make it replayable.
 
     One `DDGS` client per backend, built on first use under a lock, and at most
     `max_concurrent` searches in flight. Eight parallel `web_search` tool calls
@@ -77,6 +78,9 @@ class LiveDDGSBackend:
     #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
+    #: ddgs engine; `duckduckgo` posts to html.duckduckgo.com, unreachable from the evaluation host.
+    ENGINE_ENV = "WEB_SEARCH_DDGS_BACKEND"
+    DEFAULT_ENGINE = "bing"
 
     def __init__(
         self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
@@ -86,6 +90,7 @@ class LiveDDGSBackend:
         self._client_lock = threading.Lock()
         limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
         self._gate = threading.BoundedSemaphore(max(1, limit))
+        self._engine = os.getenv(self.ENGINE_ENV, self.DEFAULT_ENGINE)
 
     def _shared_client(self) -> Any:
         if self._client is None:
@@ -96,7 +101,7 @@ class LiveDDGSBackend:
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         with self._gate:
-            hits = list(self._shared_client().text(query, max_results=max_results))
+            hits = list(self._shared_client().text(query, max_results=max_results, backend=self._engine))
         results = []
         for hit in hits:
             url = hit.get("href", "")

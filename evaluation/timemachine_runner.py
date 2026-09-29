@@ -10,20 +10,22 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Graph modules build their LLM clients at import time from the environment, so
-# `.env` must be loaded before any of them is imported.
-load_dotenv()
-
 _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 
 from evaluation import task_loader, sbom_adapter
 from evaluation.metrics import save_metrics
 from evaluation.results_jsonl import load_completed_repo_names
 from models import MigrationSpec
-from evaluation.pipeline_subprocess import run_in_subprocess, run_pipeline_payload, task_timeout_seconds
-from evaluation.quota import daily_quota_reset_epoch
+from evaluation.pipeline_subprocess import (
+    TaskTimeout,
+    run_in_subprocess,
+    run_pipeline_payload,
+    task_timeout_seconds,
+)
+from evaluation.quota import daily_quota_reset_epoch, is_credit_exhausted
 from tools.execution import clear_test_caches
 from models import MigrationOutcome, PipelineOutcome
+from utils.llm_config import load_llm_settings
 
 TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
 WORKSPACE_DIR = Path("workspace/repos")
@@ -126,11 +128,37 @@ def _build_docker_image(task: dict, target_path: Path, variant: str) -> tuple[st
 def _run_docker_verification(image_tag: str, target_path: Path, workdir: str) -> tuple[bool, str]:
     """Run the test suite by mounting the agent-modified source into the pre-built image."""
     result = subprocess.run(
-        ["docker", "run", "--rm", "--user", _CURRENT_UID_GID,
+        ["docker", "run", "--rm",
          "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
         capture_output=True, text=True,
     )
     return result.returncode == 0, result.stdout + result.stderr
+
+
+_CHOWN_TIMEOUT_SECONDS = 300
+
+
+def _chown_clone_to_current_user(image_tag: str, target_path: Path, workdir: str) -> bool:
+    """Give the clone back to the current user after the root test container wrote into it.
+
+    Tests run as root, like the benchmark harness, because the images are built as root and
+    some test scripts write caches or virtualenvs. The task image itself performs the chown:
+    it is already local and has coreutils. Never raises; a failure is reported and returns False.
+    """
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--entrypoint", "chown",
+             "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag,
+             "-R", _CURRENT_UID_GID, workdir],
+            capture_output=True, text=True, timeout=_CHOWN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"  WARNING: chown of {target_path} timed out after {_CHOWN_TIMEOUT_SECONDS}s")
+        return False
+    if result.returncode != 0:
+        print(f"  WARNING: chown of {target_path} exited {result.returncode}: {result.stderr.strip()}")
+        return False
+    return True
 
 
 def _capture_agent_diff(target_path: Path) -> str:
@@ -147,7 +175,7 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
                           image_tag: str, workdir: str) -> MigrationSpec:
     mount_source = _host_bind_mount_path(target_path)
     test_command = (
-        f"docker run --rm --user {_CURRENT_UID_GID} "
+        f"docker run --rm "
         f"-v {mount_source}:{workdir} "
         f"{image_tag}"
     )
@@ -184,6 +212,7 @@ def _relative_occurrences(manifest, target_path: Path) -> list[dict]:
                 "line_end": occurrence.line_end,
                 "package": occurrence.package_name,
                 "api_call": occurrence.api_call,
+                "signature_change": occurrence.signature_change,
             }
         )
     return rows
@@ -215,7 +244,9 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
 
 def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    model = os.getenv("MODEL", "unknown")
+    # Validate the LLM settings once here; otherwise a bad MODEL, key or routing
+    # would surface inside every task's child process as a campaign of error rows.
+    model = load_llm_settings().model
     variant = _variant()
     workspace_dir = _workspace_dir()
     model_tag = model.replace("/", "_")
@@ -241,7 +272,12 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 continue
 
             print(f"[RUN] {repo_name}")
-            result = _run_task(task, model, variant, workspace_dir)
+            try:
+                result = _run_task(task, model, variant, workspace_dir)
+            except CreditsExhausted:
+                # No row is written, so rerunning the same command resumes at this task.
+                print(f"CREDITS EXHAUSTED at {repo_name}, stopping")
+                raise SystemExit(3)
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
             completed.add(repo_name)
@@ -256,11 +292,17 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
     print(f"\nMetrics saved to {metrics_path}")
 
 
+class CreditsExhausted(RuntimeError):
+    """The provider balance ran out; the task is not a model failure and must be rerun."""
+
+
 def _run_task(task: dict, model: str, variant: str,
               workspace_dir: Path) -> dict:
     """Run one task to a result row, waiting out a daily quota exhaustion instead of recording it."""
     while True:
         result = _attempt_task(task, model, variant, workspace_dir)
+        if is_credit_exhausted(f"{result.get('error') or ''} {result.get('abort_reason') or ''}"):
+            raise CreditsExhausted(task["repo_name"])
         reset_epoch = daily_quota_reset_epoch(result.get("error") or "")
         if reset_epoch is None:
             return result
@@ -276,6 +318,8 @@ def _apply_outcome_to_result(result: dict, outcome: MigrationOutcome | None) -> 
     result["pipeline_status"] = outcome.status
     result["abort_reason"] = outcome.abort_reason
     result["pipeline_llm_calls"] = outcome.llm_calls
+    result["pipeline_input_tokens"] = outcome.input_tokens
+    result["pipeline_output_tokens"] = outcome.output_tokens
     result["pipeline_fixer_iterations"] = outcome.fixer_iterations
     result["pipeline_reviewer_rounds"] = outcome.reviewer_rounds
     result["pipeline_wave"] = outcome.wave
@@ -296,10 +340,12 @@ def _attempt_task(task: dict, model: str, variant: str,
         "related_modules": task.get("related_modules"),
         "migration_succeeded": False,
         "infra_ok": False,
+        "timed_out": False,
         "error": None,
     }
 
     image_tag: str | None = None
+    workdir: str | None = None
     source_path: Path | None = None
     target_path: Path | None = None
     try:
@@ -315,6 +361,8 @@ def _attempt_task(task: dict, model: str, variant: str,
                 timeout_seconds=task_timeout_seconds(),
             )
         )
+        # The pipeline's root test runs left root-owned caches that clear_test_caches must remove.
+        _chown_clone_to_current_user(image_tag, target_path, workdir)
         pipeline_succeeded = outcome.succeeded
         _apply_outcome_to_result(result, outcome.outcome)
         result["duration_seconds"] = round(outcome.duration_seconds, 1)
@@ -338,12 +386,19 @@ def _attempt_task(task: dict, model: str, variant: str,
         result["infra_ok"] = True
         result["agent_diff"] = _capture_agent_diff(target_path)
         result["gold_patch"] = task.get("gold_patch", "")
+    except TaskTimeout as e:
+        # The killed child returns no outcome, so budget and token fields stay unset.
+        result["timed_out"] = True
+        result["duration_seconds"] = task_timeout_seconds()
+        result["error"] = str(e)
+        print(f"  TIMEOUT: {e}")
     except Exception as e:
         result["error"] = str(e)
         result["infra_ok"] = False
         print(f"  ERROR: {e}")
     finally:
         if image_tag:
+            _chown_clone_to_current_user(image_tag, target_path, workdir)
             subprocess.run(["docker", "rmi", "-f", image_tag], capture_output=True)
         _cleanup_task_worktrees(source_path, target_path)
     return result
@@ -351,6 +406,9 @@ def _attempt_task(task: dict, model: str, variant: str,
 
 if __name__ == "__main__":
     import argparse
+
+    # Loaded here rather than at import time so `.env` does not leak into test runs.
+    load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="Max number of tasks to run")
     parser.add_argument(

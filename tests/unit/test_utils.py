@@ -5,6 +5,7 @@
 import pytest
 
 from models import Blackboard, MigrationOutcome
+from models.testing import TestRunSnapshot
 from tests.conftest import minimal_migration_spec
 from utils.budget_tracker import (
     BudgetExceeded,
@@ -59,7 +60,10 @@ def test_begin_fixer_iteration_up_to_limit():
 
 
 def test_build_budget_abort_outcome():
-    board = Blackboard(spec=minimal_migration_spec(), llm_calls=100, fixer_iterations=2, wave=1)
+    board = Blackboard(
+        spec=minimal_migration_spec(), llm_calls=100, fixer_iterations=2, wave=1,
+        input_tokens=5000, output_tokens=700,
+    )
     outcome = build_budget_abort_outcome(
         board,
         kind="llm_calls",
@@ -69,6 +73,7 @@ def test_build_budget_abort_outcome():
     assert outcome.tests_passed is False
     assert outcome.budget_exceeded == "llm_calls"
     assert "100" in (outcome.abort_reason or "")
+    assert (outcome.input_tokens, outcome.output_tokens) == (5000, 700)
 
 
 def test_format_budget_log_block_contains_counters():
@@ -294,3 +299,78 @@ def test_make_chat_ollama_disable_streaming_env(monkeypatch):
     client = make_chat_ollama(temperature=0.1)
     assert client.disable_streaming is True
     assert ollama_disable_streaming_for_agents() is True
+
+
+def test_concurrent_llm_calls_never_exceed_the_cap():
+    from concurrent.futures import ThreadPoolExecutor
+
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=500))
+    rejected = []
+
+    def burst(_):
+        for _ in range(100):
+            try:
+                tracker.record_llm_call()
+            except BudgetExceeded:
+                rejected.append(1)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(burst, range(8)))
+
+    assert board.llm_calls == 500
+    assert len(rejected) == 800 - 500
+
+
+def test_budget_abort_outcome_keeps_the_failing_output_tail():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="failure", passed=False, raw_output_tail="x" * 9000),
+    )
+    outcome = build_budget_abort_outcome(board, kind="llm_calls", limits=BudgetLimits())
+    assert len(outcome.test_summary) == 8000
+
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.errors import GraphRecursionError
+
+from utils.agent_utils import close_dangling_tool_calls, stream_agent_to_completion
+
+
+def test_stream_agent_to_completion_keeps_the_last_snapshot_on_recursion():
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            assert stream_mode == "values"
+            yield {"messages": [HumanMessage(content="task")]}
+            yield {"messages": [HumanMessage(content="task"), AIMessage(content="thinking")]}
+            raise GraphRecursionError("limit")
+
+    run = stream_agent_to_completion(_FakeAgent(), {"messages": []}, {}, agent_name="agent")
+
+    assert run.recursion_limit_hit is True
+    assert [m.content for m in run.state["messages"]] == ["task", "thinking"]
+
+
+def test_close_dangling_tool_calls_answers_every_unanswered_call():
+    turn = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "web_search", "args": {"query": "a"}, "id": "c1"},
+            {"name": "read_page", "args": {"url": "u"}, "id": "c2"},
+        ],
+    )
+
+    closed = close_dangling_tool_calls([HumanMessage(content="task"), turn])
+
+    assert [m.tool_call_id for m in closed[2:]] == ["c1", "c2"]
+    assert all(isinstance(m, ToolMessage) for m in closed[2:])
+
+
+def test_close_dangling_tool_calls_leaves_an_answered_conversation_alone():
+    messages = [
+        HumanMessage(content="task"),
+        AIMessage(content="", tool_calls=[{"name": "web_search", "args": {}, "id": "c1"}]),
+        ToolMessage(content="{}", tool_call_id="c1"),
+    ]
+
+    assert close_dangling_tool_calls(messages) == messages

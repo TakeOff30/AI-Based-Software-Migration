@@ -1,4 +1,4 @@
-"""Recognise OpenRouter's daily free-tier quota so a campaign waits instead of failing tasks."""
+"""Recognise OpenRouter quota and credit errors so a campaign waits or stops instead of failing tasks."""
 
 from __future__ import annotations
 
@@ -17,3 +17,11 @@ def daily_quota_reset_epoch(error_text: str) -> float | None:
         return None
     value = int(match.group(1))
     return value / 1000.0 if value > 10**11 else float(value)
+
+
+_CREDIT_MARKERS = ("Error code: 402", "'code': 402", "Insufficient credits", "requires more credits")
+
+
+def is_credit_exhausted(error_text: str) -> bool:
+    """True when OpenRouter refused the request because the paid balance ran out."""
+    return any(marker in error_text for marker in _CREDIT_MARKERS)

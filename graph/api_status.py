@@ -44,6 +44,9 @@ class SurfacePaths(Protocol):
     def paths(self, package: str, version: str) -> set[str] | None:
         """Qualified names of the package's public API at `version`; None if unavailable."""
 
+    def params(self, package: str, version: str) -> dict[str, list] | None:
+        """`[name, kind, has_default]` rows per callable path at `version`; None if unavailable."""
+
 
 class EcosystemSurfacePaths:
     """Per-version surfaces, recorded on disk so a version is extracted once.
@@ -79,6 +82,16 @@ class EcosystemSurfacePaths:
             return set(surface) or None
         except Exception as exc:  # network, install or parser failure: judge nothing
             logger.warning("API surface of %s %s unavailable: %s", package, version, exc)
+            return None
+
+    def params(self, package: str, version: str) -> dict[str, list] | None:
+        """Only PyPI surfaces carry parameters; stdlib rows are kept only when removed."""
+        if package == INTERPRETER_PACKAGE or self._pypi is None:
+            return None
+        try:
+            return self._pypi.params(package, version)
+        except Exception as exc:
+            logger.warning("Parameters of %s %s unavailable: %s", package, version, exc)
             return None
 
 
@@ -211,6 +224,74 @@ def _resolves(path: str | None, member: str, surface: set[str]) -> bool:
     return leaf is not None and any(candidate.endswith(f".{leaf}") for candidate in surface)
 
 
+_VARIADIC_KINDS = frozenset({"VAR_POSITIONAL", "VAR_KEYWORD"})
+_KIND_LABELS = {
+    "POSITIONAL_ONLY": "positional-only",
+    "POSITIONAL_OR_KEYWORD": "positional-or-keyword",
+    "KEYWORD_ONLY": "keyword-only",
+}
+
+
+_MAX_PARAMETERS_NAMED = 5
+
+
+def _named(names: list[str], verb_singular: str, verb_plural: str) -> str:
+    shown = ", ".join(f"`{name}`" for name in names[:_MAX_PARAMETERS_NAMED])
+    if len(names) > _MAX_PARAMETERS_NAMED:
+        shown += f" and {len(names) - _MAX_PARAMETERS_NAMED} more"
+    return f"{shown} {verb_singular if len(names) == 1 else verb_plural}"
+
+
+def describe_parameter_change(old: list | None, new: list | None) -> str | None:
+    """What changed between two `[name, kind, has_default]` parameter lists; None if nothing.
+
+    Conservative on purpose, because each note asks the fixer for an edit: a parameter
+    missing from a new signature that takes `**kwargs` may still be accepted, so it is
+    not reported as removed. Changes of one kind are grouped and capped (pandas 2.0 made
+    50 `read_csv` parameters keyword-only at once).
+    """
+    if not old or not new:
+        return None
+    old_named = [p for p in old if p[1] not in _VARIADIC_KINDS]
+    new_named = [p for p in new if p[1] not in _VARIADIC_KINDS]
+    old_by_name = {p[0]: p for p in old_named}
+    new_by_name = {p[0]: p for p in new_named}
+    takes_kwargs = any(p[1] == "VAR_KEYWORD" for p in new)
+    renamed: list[str] = []
+    removed: list[str] = []
+    required: list[str] = []
+    kind_changes: dict[str, list[str]] = {}
+    renamed_to: set[str] = set()
+    for position, (name, kind, _) in enumerate(old_named):
+        if name in new_by_name:
+            continue
+        successor = new_named[position] if position < len(new_named) else None
+        if successor and successor[0] not in old_by_name and successor[1] == kind:
+            renamed.append(f"`{name}` renamed to `{successor[0]}`")
+            renamed_to.add(successor[0])
+        elif not takes_kwargs:
+            removed.append(name)
+    for name, kind, has_default in new_named:
+        before = old_by_name.get(name)
+        if before is None:
+            if name not in renamed_to and not has_default:
+                required.append(name)
+            continue
+        if before[1] != kind:
+            kind_changes.setdefault(_KIND_LABELS.get(kind, kind), []).append(name)
+        if before[2] and not has_default:
+            required.append(name)
+    changes = list(renamed)
+    if removed:
+        changes.append(_named(removed, "removed", "removed"))
+    changes.extend(
+        _named(names, f"is now {label}", f"are now {label}") for label, names in kind_changes.items()
+    )
+    if required:
+        changes.append(_named(required, "is now required", "are now required"))
+    return "; ".join(changes) or None
+
+
 def _is_version(text: str | None) -> bool:
     """Benchmark SBOMs carry `unknown` for unpinned source versions; nothing to fetch for that."""
     if not text:
@@ -245,6 +326,10 @@ class AnnotationResult:
     @property
     def removed(self) -> list[CodeOccurrence]:
         return [o for o in self.manifest.occurrences if o.api_status == "removed"]
+
+    @property
+    def signature_changes(self) -> int:
+        return sum(1 for o in self.manifest.occurrences if o.signature_change)
 
     def removed_members(self, target_root: str | None = None) -> list[str]:
         """`dotted.member  file:line` per removed member and file, capped for the tool reply.
@@ -308,6 +393,9 @@ class ApiStatusAnnotator:
                 if _canonical(occurrence.package_name) == canonical:
                     occurrence.api_status = self._status(occurrence, old, new)
                     counts[occurrence.api_status] += 1
+            self._mark_signature_changes(
+                [o for o in rows if _canonical(o.package_name) == canonical], package, change
+            )
             result.counts[package] = counts
             notes.append(_counts_note(label, counts))
         summary = manifest.search_summary
@@ -317,6 +405,22 @@ class ApiStatusAnnotator:
             update={"occurrences": rows, "search_summary": summary, "empty": not rows}
         )
         return result
+
+    def _mark_signature_changes(
+        self, rows: list[CodeOccurrence], package: str, change: VersionChange
+    ) -> None:
+        """Parameter changes of `kept` members; only rows with an exact API path are compared."""
+        kept = [o for o in rows if o.api_status == "kept" and o.api_path]
+        if not kept or not _is_version(change.from_version):
+            return
+        old = self._surfaces.params(package, change.from_version)
+        new = self._surfaces.params(package, change.to_version)
+        if not old or not new:
+            return
+        for occurrence in kept:
+            occurrence.signature_change = describe_parameter_change(
+                old.get(occurrence.api_path), new.get(occurrence.api_path)
+            )
 
     @staticmethod
     def _status(occurrence: CodeOccurrence, old: set[str] | None, new: set[str]) -> ApiStatus:
@@ -357,9 +461,13 @@ def annotate_blackboard_manifest(
 def status_fields(result: AnnotationResult | None, target_root: str | None = None) -> dict:
     """The status figures every `run_code_reviewer` response carries, whichever reviewer ran."""
     if result is None:
-        return {"api_status": None, "removed_members": [], "surface_unavailable_packages": []}
+        return {
+            "api_status": None, "removed_members": [], "surface_unavailable_packages": [],
+            "signature_changes": 0,
+        }
     return {
         "api_status": result.totals,
         "removed_members": result.removed_members(target_root),
         "surface_unavailable_packages": result.unavailable_packages,
+        "signature_changes": result.signature_changes,
     }

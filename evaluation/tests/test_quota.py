@@ -1,4 +1,6 @@
-from evaluation.quota import daily_quota_reset_epoch
+import pytest
+
+from evaluation.quota import daily_quota_reset_epoch, is_credit_exhausted
 
 OPENROUTER_429 = (
     "OpenAIRateLimitError: Error code: 429 - {'error': {'message': 'Rate limit exceeded: "
@@ -15,3 +17,16 @@ def test_daily_quota_error_yields_its_reset_time_in_seconds():
 def test_other_errors_are_not_quota_exhaustion():
     assert daily_quota_reset_epoch("Error code: 429 - too many requests per minute") is None
     assert daily_quota_reset_epoch("Error code: 400 - Provider returned error") is None
+
+
+@pytest.mark.parametrize("text", [
+    "Error code: 402 - {'error': {'message': 'Insufficient credits. Add more using https://openrouter.ai/settings/credits', 'code': 402}}",
+    "This request requires more credits, or fewer max_tokens. You requested up to 4096 tokens, but can only afford 120.",
+])
+def test_openrouter_credit_exhaustion_is_recognised(text):
+    assert is_credit_exhausted(text)
+
+
+def test_other_errors_are_not_credit_exhaustion():
+    assert not is_credit_exhausted("Error code: 429 - rate limited")
+    assert not is_credit_exhausted("")
