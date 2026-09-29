@@ -76,6 +76,7 @@ def _register_migration_harness() -> None:
                 "read_file",
                 "list_files",
                 "grep_pattern",
+                "grep",
                 "glob",
                 "ls",
                 "get_imports",
@@ -84,7 +85,10 @@ def _register_migration_harness() -> None:
         ),
     )
     register_harness_profile(_MIGRATION_HARNESS_KEY, profile)
-    register_harness_profile("ollama", profile)
+    # Keyed by the provider deepagents reads off the model: make_chat_model builds
+    # ChatOllama ("ollama") or ChatOpenAI for OpenRouter and vLLM ("openai").
+    for provider in ("ollama", "openai"):
+        register_harness_profile(provider, profile)
     _HARNESS_REGISTERED = True
 
 
@@ -332,7 +336,7 @@ def build_orchestrator_agent(
     subagents = [
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),
-        build_patch_reviewer_subagent(),
+        build_patch_reviewer_subagent(board.spec.target_repo_path),
     ]
     return create_deep_agent(
         model=model,

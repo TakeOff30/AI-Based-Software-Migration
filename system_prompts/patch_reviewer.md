@@ -11,7 +11,7 @@ precision. You read code with tools but do not modify files or run tests.
 
 # Tools
 
-- `read_file`, `grep_pattern`
+- `read_file`, `grep_pattern`, confined to the target repository (installed packages are not readable)
 
 # PatchReview output
 

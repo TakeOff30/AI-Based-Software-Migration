@@ -195,8 +195,8 @@ def test_apply_fixer_result_merges_proposed_batch():
     assert len(board.proposed.patches) == 1
 
 
-def test_fixer_migrator_tools_exclude_web_and_changelog():
-    names = {t.name for t in fixer_migrator_tools()}
+def test_fixer_migrator_tools_exclude_web_and_changelog(tmp_path):
+    names = {t.name for t in fixer_migrator_tools(tmp_path)}
     assert "read_file" in names
     assert "compute_diff" in names
     assert "web_search" not in names
@@ -548,7 +548,7 @@ def test_propose_patches_message_leads_with_instructions_and_ends_with_the_basel
             received.append(inputs["messages"][0]["content"])
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
     state = {
         "migration_spec": {"target_repo_path": "/tmp/target"},
         "orchestrator_instructions": "Patch yaml.load calls",

@@ -324,7 +324,7 @@ def invoke_patch_reviewer(
             temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
-        tools=patch_reviewer_tools(),
+        tools=patch_reviewer_tools(board.spec.target_repo_path),
         system_prompt=patch_reviewer_system_prompt,
         response_format=PatchReview,
         name=PATCH_REVIEWER_AGENT_NAME,

@@ -22,7 +22,8 @@ errors before unrelated modules.
 # OccurrenceManifest
 
 Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Each line is one member used in that file:
+absolute path for `read_file` and `compute_diff`. Both tools only reach the target repository:
+installed packages live in the test container and cannot be read. Each line is one member used in that file:
 
 `<status>  <package>.<member>  <lines used>  <one example use>`
 

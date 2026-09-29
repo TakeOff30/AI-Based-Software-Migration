@@ -16,7 +16,7 @@ from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, OccurrenceManifest, PatchReview
 from models.patching import PatchReviewItem
 from system_prompts import patch_reviewer_system_prompt
-from tools import filesystem
+from tools.repo_scope import RepoScopedFileTools
 from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT
 
 logger = logging.getLogger(__name__)
@@ -33,14 +33,11 @@ def patch_reviewer_num_predict() -> int | None:
     return int(raw)
 
 
-def patch_reviewer_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(filesystem.grep_pattern),
-    ]
+def patch_reviewer_tools(repo_root: Path | str) -> list[StructuredTool]:
+    return RepoScopedFileTools(repo_root).tools("read_file", "grep_pattern")
 
 
-def build_patch_reviewer_subagent() -> dict[str, Any]:
+def build_patch_reviewer_subagent(repo_root: Path | str) -> dict[str, Any]:
     return {
         "name": PATCH_REVIEWER_AGENT_NAME,
         "description": (
@@ -48,7 +45,7 @@ def build_patch_reviewer_subagent() -> dict[str, Any]:
             "precision. Returns PatchReview with approve/revise/abort batch_decision."
         ),
         "system_prompt": patch_reviewer_system_prompt,
-        "tools": patch_reviewer_tools(),
+        "tools": patch_reviewer_tools(repo_root),
         "response_format": PatchReview,
     }
 

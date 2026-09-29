@@ -23,7 +23,7 @@ from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subgraphs.fixer_state import FixerGraphState
 from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
-from tools import diff_tools, filesystem
+from tools.repo_scope import RepoScopedFileTools
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
     DEFAULT_SUBAGENT_NUM_PREDICT,
@@ -62,12 +62,9 @@ def _merge_invoke_config(
     return merged
 
 
-def fixer_migrator_tools() -> list[StructuredTool]:
-    """Fixer migrator: local file context and partial edits via compute_diff."""
-    return [
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(diff_tools.compute_diff),
-    ]
+def fixer_migrator_tools(repo_root: Path | str) -> list[StructuredTool]:
+    """Fixer migrator: file context and partial edits via compute_diff, inside the target repo."""
+    return RepoScopedFileTools(repo_root).tools("read_file", "compute_diff")
 
 
 def _extract_task_payload(message_text: str) -> dict[str, Any]:
@@ -122,13 +119,13 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
     }
 
 
-def _build_fixer_migrator_agent():
+def _build_fixer_migrator_agent(repo_root: Path | str):
     return create_agent(
         model=make_chat_model(
             temperature=AGENT_TEMPERATURE,
             num_predict=fixer_num_predict(),
         ),
-        tools=fixer_migrator_tools(),
+        tools=fixer_migrator_tools(repo_root),
         system_prompt=fixer_migrator_system_prompt,
         name="fixer_migrator_agent",
     )
@@ -208,7 +205,7 @@ def propose_patches_node(
         "compute_diff outputs."
     )
 
-    agent = _build_fixer_migrator_agent()
+    agent = _build_fixer_migrator_agent(state["migration_spec"]["target_repo_path"])
     invoke_config = _merge_invoke_config(
         config,
         recursion_limit=_migrator_recursion_limit(),
