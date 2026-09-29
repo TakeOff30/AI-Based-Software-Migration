@@ -29,3 +29,7 @@ PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"statu
 ## Execution (`execution.py`)
 
 `run_tests` runs the test command as given, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail.
+
+## Diffs (`diff_tools.py`)
+
+`compute_diff` works on the LF text `read_file` returns and builds diffs with `unified_diff_text`, which adds the `\ No newline at end of file` marker `patch` needs. `apply_diff` applies them with `patch`: the backup and the restore after a failure are byte-exact, a file that uses CRLF gets CRLF hunk lines, and no `.rej`/`.orig` files are left behind.

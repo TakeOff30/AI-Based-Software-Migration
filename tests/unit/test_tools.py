@@ -597,3 +597,38 @@ def test_run_tests_condenses_the_warnings_summary_so_failures_survive_truncation
     assert "1x /work/app.py:3: DeprecationWarning: pkg_resources is deprecated as an API" in raw
     assert "1 failed, 18 passed" in raw
     assert len(raw.splitlines()) < 40
+
+
+_CRLF_SOURCE = b"import yaml\r\n\r\ndef load(path):\r\n    return yaml.load(open(path, 'r'))\r\n"
+
+
+def test_a_crlf_file_is_patched_in_place_keeping_its_line_endings(tmp_path):
+    """microparts/configuration-python: patch rejected the LF diff, and the rollback rewrote the file as LF."""
+    target = tmp_path / "target" / "config.py"
+    target.parent.mkdir()
+    target.write_bytes(_CRLF_SOURCE)
+
+    edit = compute_diff(
+        str(target),
+        old_string="yaml.load(open(path, 'r'))",
+        new_string="yaml.load(open(path, 'r'), Loader=yaml.Loader)",
+    )
+    result = apply_diff(str(target), edit["unified_diff"], str(tmp_path / "source"))
+
+    assert result["status"] == "success", result
+    assert target.read_bytes() == _CRLF_SOURCE.replace(
+        b"yaml.load(open(path, 'r'))", b"yaml.load(open(path, 'r'), Loader=yaml.Loader)"
+    )
+
+
+def test_a_failed_patch_leaves_the_file_byte_for_byte_unchanged(tmp_path):
+    target = tmp_path / "target" / "config.py"
+    target.parent.mkdir()
+    target.write_bytes(_CRLF_SOURCE)
+    stale = "--- a/config.py\n+++ b/config.py\n@@ -1,2 +1,2 @@\n-import json\n+import ujson\n \n"
+
+    result = apply_diff(str(target), stale, str(tmp_path / "source"))
+
+    assert result["status"] == "error"
+    assert target.read_bytes() == _CRLF_SOURCE
+    assert sorted(p.name for p in target.parent.iterdir()) == ["config.py"]

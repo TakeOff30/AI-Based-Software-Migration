@@ -162,6 +162,22 @@ def compute_diff(
     }
 
 
+def _with_crlf_body(unified_diff: str) -> str:
+    """The diff with CRLF on its hunk lines, for a file that uses CRLF.
+
+    Edits are made on the LF view `read_file` returns, so their diff is LF; `patch`
+    rejects it against a CRLF file ("different line endings").
+    """
+    out: list[str] = []
+    in_hunks = False
+    for line in unified_diff.splitlines(keepends=True):
+        in_hunks = in_hunks or line.startswith("@@")
+        if in_hunks and not line.startswith(("@@", "\\")) and line.endswith("\n") and not line.endswith("\r\n"):
+            line = line[:-1] + "\r\n"
+        out.append(line)
+    return "".join(out)
+
+
 def _normalize_diff_headers(unified_diff: str, basename: str) -> str:
     """Rewrite diff paths to ``a/{basename}`` / ``b/{basename}`` for ``patch -p0``."""
     lines = unified_diff.splitlines(keepends=True)
@@ -217,16 +233,20 @@ def apply_diff(
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
 
-    backup = path.read_text(encoding="utf-8")
+    # Bytes, not text: a text round trip turns CRLF into LF and rewrites every line.
+    backup = path.read_bytes()
     normalized_diff = _normalize_diff_headers(unified_diff, path.name)
+    if b"\r\n" in backup:
+        normalized_diff = _with_crlf_body(normalized_diff)
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False, newline="") as tmp:
         tmp.write(normalized_diff)
         tmp_path = tmp.name
 
     try:
         result = subprocess.run(
-            ["patch", "--forward", "-p0", str(path), tmp_path],
+            # No .rej or .orig files: a failed hunk must not leave debris in the target repo.
+            ["patch", "--forward", "--no-backup-if-mismatch", "--reject-file=-", "-p0", str(path), tmp_path],
             capture_output=True,
             text=True,
         )
@@ -234,7 +254,7 @@ def apply_diff(
         Path(tmp_path).unlink(missing_ok=True)
 
     if result.returncode != 0:
-        path.write_text(backup, encoding="utf-8")
+        path.write_bytes(backup)
         detail = result.stderr.strip() or result.stdout.strip()
         return {
             "status": "error",
