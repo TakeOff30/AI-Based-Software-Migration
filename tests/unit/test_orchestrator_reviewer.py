@@ -231,3 +231,28 @@ def test_the_builder_wires_the_rescan(monkeypatch):
         "read_blackboard_status", "run_code_reviewer", "run_web_search",
         "run_fixer", "run_patch_reviewer",
     }
+
+
+@pytest.mark.parametrize(
+    ("tool", "delegate"),
+    [("run_fixer", "invoke_fixer"), ("run_web_search", "invoke_web_search"), ("run_patch_reviewer", "invoke_patch_reviewer")],
+)
+def test_a_budget_stop_inside_a_subagent_ends_the_run_instead_of_becoming_a_tool_error(monkeypatch, tool, delegate):
+    from utils.budget_tracker import BudgetExceeded, BudgetLimits
+
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(wave_id=1, patches=[
+            ProposedPatch(file_path="app.py", unified_diff="d", occurrence_ids=[], rationale="r")
+        ]),
+    )
+    tracker = BudgetTracker(board, BudgetLimits())
+    ctx = ot.OrchestratorToolContext(board=board, tracker=tracker)
+
+    def exceeded(*args, **kwargs):
+        raise BudgetExceeded("llm_calls", limits=tracker.limits, board=board)
+
+    monkeypatch.setattr(ot, delegate, exceeded)
+
+    with pytest.raises(BudgetExceeded):
+        getattr(ctx, tool)()

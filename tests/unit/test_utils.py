@@ -374,3 +374,20 @@ def test_close_dangling_tool_calls_leaves_an_answered_conversation_alone():
     ]
 
     assert close_dangling_tool_calls(messages) == messages
+
+
+def test_the_llm_call_cap_stops_the_model_call_that_would_exceed_it():
+    """LangChain swallows callback exceptions unless the handler opts in; the cap was not hard."""
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from utils.budget_tracker import LlmCallBudgetHandler
+
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=1))
+    model = FakeListChatModel(responses=["a", "b"])
+    config = {"callbacks": [LlmCallBudgetHandler(tracker)]}
+
+    model.invoke("first", config)
+    with pytest.raises(BudgetExceeded):
+        model.invoke("second", config)
+    assert board.llm_calls == 1

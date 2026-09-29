@@ -120,6 +120,8 @@ class OrchestratorToolContext:
                 orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
+        except BudgetExceeded:
+            raise
         except Exception as exc:
             return subagent_error_from_exception("web-search-agent", exc)
 
@@ -137,6 +139,8 @@ class OrchestratorToolContext:
                 orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
+        except BudgetExceeded:
+            raise
         except Exception as exc:
             return subagent_error_from_exception(
                 "fixer-agent",
@@ -179,6 +183,8 @@ class OrchestratorToolContext:
                 orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
+        except BudgetExceeded:
+            raise
         except SubagentPreconditionError as exc:
             return subagent_error_from_exception("patch-reviewer-agent", exc)
         except Exception as exc:

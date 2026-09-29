@@ -121,6 +121,10 @@ class BudgetTracker:
 class LlmCallBudgetHandler(BaseCallbackHandler):
     """Increment the blackboard LLM counter on each chat-model start."""
 
+    #: LangChain logs and swallows callback exceptions unless the handler opts in; without
+    #: this a subagent went on calling the model past the cap until its recursion limit.
+    raise_error = True
+
     def __init__(self, tracker: BudgetTracker) -> None:
         self.tracker = tracker
 

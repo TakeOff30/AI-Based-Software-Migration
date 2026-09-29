@@ -162,19 +162,18 @@ def _infer_collection_errors(raw_output: str) -> int:
     return len(re.findall(r"ERROR collecting", tail, flags=re.IGNORECASE))
 
 
+_RE_PYTEST_COUNT = re.compile(r"(\d+)\s+(passed|failed)\b", re.IGNORECASE)
+
+
 def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
     if not raw_output.strip():
         return (0, 0, 0)
     tail = raw_output[-16000:]
-    pytest_matches = re.findall(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", tail, flags=re.IGNORECASE)
-    if pytest_matches:
-        p_s, f_s = pytest_matches[-1]
-        passed_n, failed_n = int(p_s), int(f_s or 0)
-        return (passed_n + failed_n, passed_n, failed_n)
-    failed_only = re.search(r"(\d+)\s+failed(?:,\s*(\d+)\s+passed)?", tail, flags=re.IGNORECASE)
-    if failed_only:
-        failed_n = int(failed_only.group(1))
-        passed_n = int(failed_only.group(2) or 0)
+    # pytest's final line lists counts in any order: "30 failed, 414 passed, 12 errors in 23.7s".
+    summary = next((line for line in reversed(tail.splitlines()) if _RE_PYTEST_COUNT.search(line)), None)
+    if summary is not None:
+        counts = {kind.lower(): int(n) for n, kind in _RE_PYTEST_COUNT.findall(summary)}
+        passed_n, failed_n = counts.get("passed", 0), counts.get("failed", 0)
         return (passed_n + failed_n, passed_n, failed_n)
     m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
     if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
@@ -246,7 +245,8 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
     raw_tail = _report_raw_tail(raw)
     failures: list[TestFailure] = []
     if not passed:
-        failures = parse_test_failures_from_raw(raw_tail) or parse_collection_failures_from_raw(raw_tail)
+        # From the whole output: a long short-summary list pushes the FAILURES section out of the tail.
+        failures = parse_test_failures_from_raw(raw) or parse_collection_failures_from_raw(raw)
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
         passed=passed,
@@ -499,9 +499,15 @@ def _pytest_sections(block: str) -> list[tuple[str, str]]:
     return [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
 
 
+_PYTEST_LOCATION_LINE = re.compile(r"^(\S+\.py):(\d+):", re.MULTILINE)
+
+
 def _failure_from_section(test_id: str | None, body: str, *, default_type: str) -> TestFailure:
-    """Error type and message come from the first ``E   `` line pytest prints for the failure."""
+    """Error type and message come from the first ``E   `` line pytest prints for the failure;
+    the location from the last ``path.py:line:`` line, the frame that raised."""
     error_type, error_message = default_type, body[:500]
+    locations = _PYTEST_LOCATION_LINE.findall(body)
+    file_path, line_number = (locations[-1][0], int(locations[-1][1])) if locations else (None, None)
     match = _PYTEST_ERROR_LINE.search(body)
     if match:
         line = match.group(1).strip()
@@ -515,11 +521,13 @@ def _failure_from_section(test_id: str | None, body: str, *, default_type: str) 
         error_type=error_type,
         error_message=error_message,
         traceback=body,
+        file_path=file_path,
+        line_number=line_number,
     )
 
 
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    blocks = re.split(r"\n=+ FAILURES =+\n", raw_output)
+    blocks = re.split(r"(?:^|\n)=+ FAILURES =+\n", raw_output)
     if len(blocks) < 2:
         return []
     failures = [
@@ -530,7 +538,7 @@ def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
 
 
 def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    blocks = re.split(r"\n=+ ERRORS =+\n", raw_output)
+    blocks = re.split(r"(?:^|\n)=+ ERRORS =+\n", raw_output)
     if len(blocks) < 2:
         return []
     failures: list[TestFailure] = []

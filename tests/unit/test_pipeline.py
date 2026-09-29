@@ -291,6 +291,7 @@ def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failu
 from graph.utils import (
     apply_approved_batch_and_run_tests,
     build_test_run_snapshot,
+    build_test_run_summary,
     build_test_run_tool_response,
     format_test_failures_as_directives,
     parse_collection_failures_from_raw,
@@ -450,8 +451,8 @@ def test_summarize_test_snapshot_caps_failures_messages_and_tail():
             "test_id": "test_load",
             "error_type": "TypeError",
             "error_message": "load() mis",
-            "file_path": None,
-            "line_number": None,
+            "file_path": "tests/test_a.py",
+            "line_number": 5,
         }
     ]
     assert summary["output_tail"] == snap.raw_output_tail[-50:]
@@ -464,6 +465,66 @@ def test_summarize_test_snapshot_of_a_passing_run_has_no_output():
 
     assert summarize_test_snapshot(snap) == {"passed": True, "summary": "All 3 test(s) passed."}
     assert summarize_test_snapshot(None) is None
+
+
+def _pyswarms_like_output(summary_lines: int = 200) -> str:
+    """A failing run whose FAILURES section sits above more short-summary lines than the kept tail."""
+    section = (
+        "=================================== FAILURES ===================================\n"
+        "_______________________ TestRandom.test_compute_gbest ________________________\n"
+        "\n"
+        "    def test_compute_gbest(self, swarm):\n"
+        ">       best_pos, best_cost = topology.compute_gbest(swarm, k=2)\n"
+        "\n"
+        "tests/backend/topology/test_random.py:25: \n"
+        "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n"
+        "\n"
+        "    def compute_gbest(self, swarm, k):\n"
+        ">       self.neighbor_idx = np.array(\n"
+        "            [adj_matrix[i].nonzero()[0] for i in range(swarm.n_particles)]\n"
+        "        )\n"
+        "E       ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions.\n"
+        "\n"
+        "pyswarms/backend/topology/random.py:70: ValueError\n"
+    )
+    summary = "\n".join(
+        f"ERROR tests/optimizers/test_general_optimizer.py::TestGeneralOptimizer::test_train_history[{i}]"
+        for i in range(summary_lines)
+    )
+    return (
+        section
+        + "=========================== short test summary info ============================\n"
+        + summary
+        + "\n===== 30 failed, 414 passed, 12 skipped, 75 warnings, 12 errors in 23.74s ======\n"
+    )
+
+
+def test_test_counts_read_every_count_of_the_pytest_summary_line():
+    snap = build_test_run_snapshot(_failed_run(_pyswarms_like_output()))
+
+    assert (snap.total_tests, snap.passed_tests, snap.failed_tests) == (444, 414, 30)
+    assert build_test_run_summary(snap) == "30 of 444 test(s) failed."
+
+
+def test_failures_are_parsed_from_the_whole_output_not_only_the_kept_tail():
+    snap = build_test_run_snapshot(_failed_run(_pyswarms_like_output()))
+
+    [failure] = snap.failures
+    assert failure.error_type == "ValueError"
+    assert "inhomogeneous shape" in failure.error_message
+    assert "FAILURES" not in snap.raw_output_tail
+
+
+def test_a_failure_points_at_the_source_line_that_raised():
+    [failure] = parse_test_failures_from_raw(_pyswarms_like_output())
+
+    assert (failure.file_path, failure.line_number) == ("pyswarms/backend/topology/random.py", 70)
+
+
+def test_a_failure_raised_in_the_test_itself_points_at_the_test():
+    [failure] = parse_test_failures_from_raw(PYTEST_TEST_FAILURE_OUTPUT)[1:]
+
+    assert (failure.file_path, failure.line_number) == ("tests/test_a.py", 9)
 
 
 def test_format_test_failures_as_directives_includes_collection_summary():

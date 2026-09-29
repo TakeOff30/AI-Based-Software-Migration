@@ -44,7 +44,7 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 - `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`; check-then-increment under one lock, so concurrent subagents never exceed a cap
 - `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval; `test_summary` keeps `TEST_SUMMARY_MAX_CHARS` (8000) of the last test output, enough for the failing traceback
 - `format_budget_log_block()` — append to `logs/run_*.log`
-- `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly)
+- `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly); `raise_error = True`, so the model call that would exceed the cap raises `BudgetExceeded` instead of LangChain logging and swallowing it
 
 When fixer iterations are exhausted with patch review still at `revise`, `graph/utils.run_budget_exhaustion_fallback` applies the latest batch and runs tests once before aborting.
 
