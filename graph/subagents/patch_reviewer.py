@@ -15,6 +15,7 @@ from models import Blackboard, OccurrenceManifest, PatchReview
 from models.patching import PatchReviewItem
 from system_prompts import patch_reviewer_system_prompt
 from tools import filesystem
+from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ _DEFAULT_FAST_PATH_MAX_DIFF_LINES = 20
 
 def patch_reviewer_num_predict() -> int | None:
     """Max generated tokens for patch-reviewer LLM calls (``PATCH_REVIEWER_NUM_PREDICT``)."""
-    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", "").strip()
+    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

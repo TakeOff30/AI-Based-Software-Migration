@@ -26,6 +26,7 @@ from system_prompts import fixer_migrator_system_prompt
 from tools import diff_tools, filesystem
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
+    DEFAULT_SUBAGENT_NUM_PREDICT,
     extract_first_json_object,
     invoke_with_provider_retry,
     make_chat_model,
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 def fixer_num_predict() -> int | None:
     """Max generated tokens for fixer migrator LLM calls (``FIXER_NUM_PREDICT``)."""
-    raw = os.getenv("FIXER_NUM_PREDICT", "").strip()
+    raw = os.getenv("FIXER_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

@@ -15,20 +15,12 @@ from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt
 from tools import knowledge
-from utils.agent_utils import tool_guard
-
-
-_DEFAULT_NUM_PREDICT = 32768
+from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT, tool_guard
 
 
 def web_search_num_predict() -> int | None:
-    """Max generated tokens for web-search-agent LLM calls (``WEB_SEARCH_NUM_PREDICT``).
-
-    The only capped agent: summarising raw web text, it is the one that loops (a
-    131,072-token turn of 549 s, 3,917 of them reasoning; earlier a 31k one). The cap
-    sits well above its legitimate turns (under 12k) and reasoning counts against it.
-    """
-    raw = os.getenv("WEB_SEARCH_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    """Max generated tokens for web-search-agent LLM calls (``WEB_SEARCH_NUM_PREDICT``)."""
+    raw = os.getenv("WEB_SEARCH_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)

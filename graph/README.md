@@ -35,14 +35,14 @@ Set `LLM_PROVIDER` (`ollama` | `vllm` | `openrouter`) and `MODEL` in `.env`, or 
 
 ## LLM limits
 
-Built-in controls (no custom invoke wrappers). Generation is uncapped by default for the fixer and patch reviewer, like the single-agent baseline, and capped at 32768 for web search, the one agent seen looping (a 131,072-token turn): DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
+Built-in controls (no custom invoke wrappers). Subagent generation is capped at `utils.agent_utils.DEFAULT_SUBAGENT_NUM_PREDICT` (32768), well above every legitimate turn (peak 19.3k): uncapped, the web-search agent and the patch reviewer each looped for 131,072 tokens in one turn. A tighter cap is wrong for reasoning models: DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
 
 | Control | Env var | Default |
 |---------|---------|---------|
 | Request timeout | `LLM_TIMEOUT` / `OLLAMA_LLM_TIMEOUT` | 180s |
 | Non-streaming agents (Ollama) | `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false |
-| Fixer generation cap | `FIXER_NUM_PREDICT` | none |
-| Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | none |
+| Fixer generation cap | `FIXER_NUM_PREDICT` | 32768 |
+| Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | 32768 |
 | Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 32768 |
 | Web-search ReAct steps | `WEB_SEARCH_RECURSION_LIMIT` | 16 |
 | Web searches per handoff | `WEB_SEARCH_MAX_SEARCHES` | 6 |

@@ -61,8 +61,7 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 - `close_dangling_tool_calls()` — answers the tool calls of a trailing AI turn with a "Not executed" `ToolMessage`; OpenAI-compatible endpoints reject a conversation with an unanswered tool call
 - `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
 - Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
-- Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default: none)
-- Fixer token cap — `FIXER_NUM_PREDICT` (default: none)
+- Subagent token caps — `FIXER_NUM_PREDICT`, `PATCH_REVIEWER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`, default `DEFAULT_SUBAGENT_NUM_PREDICT` (32768; `none`/`off` disables); reasoning counts against the cap
 - Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream
 
 Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are written by `evaluation/timemachine_runner.py`; metrics formulas are unchanged.
