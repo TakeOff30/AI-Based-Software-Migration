@@ -25,3 +25,7 @@ The web-search agent does not call these directly: `graph/subagents/web_search.W
 | `WEB_SEARCH_DDGS_BACKEND` | `bing` | ddgs engine; `duckduckgo` posts to html.duckduckgo.com, which is unreachable from the evaluation host |
 
 PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.
+
+## Execution (`execution.py`)
+
+`run_tests` runs the test command as given, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail.

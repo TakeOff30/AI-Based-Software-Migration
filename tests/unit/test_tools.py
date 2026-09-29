@@ -558,3 +558,42 @@ def test_the_batch_builder_and_compute_diff_share_one_diff_format():
     from tools.diff_tools import unified_diff_text
 
     assert migrator_findings.unified_diff_text is unified_diff_text
+
+
+def _pytest_output_with_warnings(warnings: int) -> str:
+    warning_lines = "".join(
+        f"tests/test_swingtime.py::TestViews::test_{i}\n"
+        f"  /site-packages/django/db/models/fields/__init__.py:1671: RuntimeWarning: DateTimeField received a naive datetime ({i})\n"
+        "    warnings.warn(\n\n"
+        for i in range(warnings)
+    )
+    return (
+        "=================================== FAILURES ===================================\n"
+        "__________________________ TestTable.test_slot_table_1 __________________________\n"
+        ">       table = create_timeslot_table(dt)\n"
+        "E       TypeError: can't compare offset-naive and offset-aware datetimes\n\n"
+        "swingtime/utils.py:212: TypeError\n"
+        "=============================== warnings summary ===============================\n"
+        + warning_lines
+        + "tests/test_x.py::test_y\n"
+        "  /work/app.py:3: DeprecationWarning: pkg_resources is deprecated as an API\n"
+        "    import pkg_resources\n\n"
+        "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n"
+        "=========================== short test summary info ============================\n"
+        "FAILED tests/test_swingtime.py::TestTable::test_slot_table_1 - TypeError: can...\n"
+        "================= 1 failed, 18 passed, 3001 warnings in 0.78s ==================\n"
+    )
+
+
+def test_run_tests_condenses_the_warnings_summary_so_failures_survive_truncation(tmp_path):
+    """django-swingtime printed 9654 warnings; the 2500-line tail held no failure section."""
+    (tmp_path / "out.txt").write_text(_pytest_output_with_warnings(3000), encoding="utf-8")
+
+    result = run_tests("cat out.txt", str(tmp_path), truncate_tail_lines=2500)
+
+    raw = result["raw_output"]
+    assert "E       TypeError: can't compare offset-naive and offset-aware datetimes" in raw
+    assert "3000x /site-packages/django/db/models/fields/__init__.py:1671: RuntimeWarning" in raw
+    assert "1x /work/app.py:3: DeprecationWarning: pkg_resources is deprecated as an API" in raw
+    assert "1 failed, 18 passed" in raw
+    assert len(raw.splitlines()) < 40
