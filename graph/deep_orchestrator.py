@@ -27,6 +27,7 @@ from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
+    DEFAULT_SUBAGENT_NUM_PREDICT,
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
     make_chat_model,
@@ -160,6 +161,14 @@ def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
         "failures": failures,
         "output_tail": tail[:800] if tail else None,
     }
+
+def orchestrator_num_predict() -> int | None:
+    """Max generated tokens for orchestrator LLM calls (``ORCHESTRATOR_NUM_PREDICT``)."""
+    raw = os.getenv("ORCHESTRATOR_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
+    if not raw or raw.lower() in ("none", "off"):
+        return None
+    return int(raw)
+
 
 def _max_resumes() -> int:
     """How often a run that stopped with work pending is nudged to continue."""
@@ -319,7 +328,7 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_model(temperature=AGENT_TEMPERATURE)
+    model = make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=orchestrator_num_predict())
     subagents = [
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),

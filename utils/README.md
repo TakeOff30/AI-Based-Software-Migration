@@ -15,7 +15,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 
 `PipelineEventCallbackHandler` mirrors LangChain callback events into the run log:
 
-- LLM start/end/error
+- LLM start/end/error; `LLM END` also shows why the reply ended and what it carried (`finish=length content_chars=0 tool_calls=0 invalid_tool_calls=1`), from `finish_reason` (OpenAI-compatible) or `done_reason` (Ollama)
 - Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 
@@ -61,7 +61,7 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 - `close_dangling_tool_calls()` — answers the tool calls of a trailing AI turn with a "Not executed" `ToolMessage`; OpenAI-compatible endpoints reject a conversation with an unanswered tool call
 - `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
 - Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
-- Subagent token caps — `FIXER_NUM_PREDICT`, `PATCH_REVIEWER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`, default `DEFAULT_SUBAGENT_NUM_PREDICT` (32768; `none`/`off` disables); reasoning counts against the cap
+- Agent token caps — `ORCHESTRATOR_NUM_PREDICT`, `FIXER_NUM_PREDICT`, `PATCH_REVIEWER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`, default `DEFAULT_SUBAGENT_NUM_PREDICT` (32768; `none`/`off` disables); reasoning counts against the cap
 - Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream
 
 Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are written by `evaluation/timemachine_runner.py`; metrics formulas are unchanged.

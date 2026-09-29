@@ -35,12 +35,13 @@ Set `LLM_PROVIDER` (`ollama` | `vllm` | `openrouter`) and `MODEL` in `.env`, or 
 
 ## LLM limits
 
-Built-in controls (no custom invoke wrappers). Subagent generation is capped at `utils.agent_utils.DEFAULT_SUBAGENT_NUM_PREDICT` (32768), well above every legitimate turn (peak 19.3k): uncapped, the web-search agent and the patch reviewer each looped for 131,072 tokens in one turn. A tighter cap is wrong for reasoning models: DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
+Built-in controls (no custom invoke wrappers). Orchestrator and subagent generation is capped at `utils.agent_utils.DEFAULT_SUBAGENT_NUM_PREDICT` (32768), well above every legitimate turn (peak 24.8k): uncapped, the web-search agent, the patch reviewer and the orchestrator each looped for 131,072 tokens in one turn and returned an empty message (the `LLM END` log line now shows `finish`, `content_chars`, `tool_calls` and `invalid_tool_calls`). A tighter cap is wrong for reasoning models: DeepSeek V4.1 Flash counts reasoning tokens against the cap, and at 2048 the patch reviewer spent every token reasoning and never produced its `PatchReview` (two of the seven re-run failures).
 
 | Control | Env var | Default |
 |---------|---------|---------|
 | Request timeout | `LLM_TIMEOUT` / `OLLAMA_LLM_TIMEOUT` | 180s |
 | Non-streaming agents (Ollama) | `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false |
+| Orchestrator generation cap | `ORCHESTRATOR_NUM_PREDICT` | 32768 |
 | Fixer generation cap | `FIXER_NUM_PREDICT` | 32768 |
 | Reviewer generation cap | `PATCH_REVIEWER_NUM_PREDICT` | 32768 |
 | Web-search generation cap | `WEB_SEARCH_NUM_PREDICT` | 32768 |
@@ -54,7 +55,7 @@ Built-in controls (no custom invoke wrappers). Subagent generation is capped at 
 | Reviewer ReAct steps | `PATCH_REVIEWER_RECURSION_LIMIT` | 16 |
 | Orchestrator tool-call repair retries | `ORCHESTRATOR_TOOL_CALL_REPAIR_ATTEMPTS` | 2 |
 
-Patch reviewer fast path skips the LLM when batches are small, manifest-scoped, and minimally changed. On reviewer failure, `run_patch_reviewer` sets `revise` directives and blocks repeat calls on the same wave until `run_fixer()` produces a new batch.
+Patch reviewer fast path skips the LLM when batches are small, manifest-scoped, and minimally changed. Otherwise `build_patch_reviewer_task` sends the spec, knowledge and proposed batch as JSON followed by the manifest in the fixer's compact form (`manifest_prompt.ManifestPromptRenderer`); the raw manifest rows made the reviewer's first prompt grow to 157k tokens on a 394-row manifest. On reviewer failure, `run_patch_reviewer` sets `revise` directives and blocks repeat calls on the same wave until `run_fixer()` produces a new batch.
 
 **Orchestrator instructions:** pass `orchestrator_instructions` on every `run_*` handoff so the subagent receives the orchestrator's latest observations alongside the auto-built JSON payload. Structured subagents (`code-reviewer`, `web-search`, `patch-reviewer`) get one repair re-prompt when output fails schema validation. Loop control relies on `max_llm_calls` and `max_fixer_iterations` budgets only. The agent loop ends on any assistant message without a tool call, and free endpoints sometimes return an empty one; when that happens with work still pending on the blackboard (`deep_orchestrator.pending_work`: unreviewed batch, approved batch not applied, applied but untested, failing tests, no patch yet) and budget left, the run is resumed with its history plus a message naming the pending step, at most `ORCHESTRATOR_MAX_RESUMES` times. A patch reviewer `abort` is a verdict and is never resumed.
 

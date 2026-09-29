@@ -29,9 +29,9 @@ from utils.llm_config import LlmSettings, load_llm_settings
 #: Sampling temperature for every pipeline agent; 0 keeps benchmark runs reproducible.
 AGENT_TEMPERATURE = 0.0
 
-#: Generated-token cap per subagent turn (fixer, patch reviewer, web search). Reasoning
-#: counts against it. Uncapped, web search and the reviewer looped for 131,072 tokens in
-#: one turn (about 9 minutes); legitimate turns peaked at 19.3k, so the cap only stops loops.
+#: Generated-token cap per agent turn (orchestrator, fixer, patch reviewer, web search).
+#: Reasoning counts against it. Uncapped, every agent looped for 131,072 tokens in one turn
+#: at least once (7-9 minutes); legitimate turns peaked at 24.8k, so the cap only stops loops.
 DEFAULT_SUBAGENT_NUM_PREDICT = 32768
 
 logger = logging.getLogger(__name__)

@@ -299,6 +299,54 @@ def test_build_patch_reviewer_task_requires_proposed():
         build_patch_reviewer_task(board)
 
 
+def test_build_patch_reviewer_task_renders_the_compact_manifest():
+    """Raw rows cost ~300 tokens each (snippet, context, indent); the reviewer gets the fixer's view."""
+    manifest = OccurrenceManifest(
+        occurrences=[
+            CodeOccurrence(
+                file_path="app/models.py",
+                line_start=line,
+                line_end=line,
+                snippet="relation('User')",
+                package_name="sqlalchemy",
+                api_call="orm.relation",
+                context_before="class Issue(Base):\n    id = Column(Integer)",
+                context_after="    title = Column(String)",
+                api_status="removed",
+            )
+            for line in range(1, 201)
+        ],
+        search_summary="found",
+        empty=False,
+        coverage="complete",
+        uncovered_packages=[],
+    )
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        manifest=manifest,
+        proposed=ProposedPatchBatch(
+            wave_id=1,
+            patches=[
+                ProposedPatch(
+                    file_path="app/models.py",
+                    unified_diff="--- a\n+++ b\n",
+                    occurrence_ids=["app/models.py:1"],
+                    rationale="relation -> relationship",
+                )
+            ],
+        ),
+    )
+
+    task = build_patch_reviewer_task(board)
+
+    payload = json.loads(task[: task.index("\nOccurrenceManifest: ")])
+    assert "occurrence_manifest" not in payload
+    assert payload["proposed"]["patches"][0]["file_path"] == "app/models.py"
+    assert "OccurrenceManifest: 200 uses of 1 members in 1 files." in task
+    assert "context_before" not in task and "class Issue(Base)" not in task
+    assert len(task) < 3000
+
+
 def _manifest_for_paths(*paths: str) -> OccurrenceManifest:
     return OccurrenceManifest(
         occurrences=[
@@ -578,10 +626,11 @@ import pytest
         ("FIXER_NUM_PREDICT", "graph.subgraphs.fixer_graph:fixer_num_predict"),
         ("PATCH_REVIEWER_NUM_PREDICT", "graph.subagents.patch_reviewer:patch_reviewer_num_predict"),
         ("WEB_SEARCH_NUM_PREDICT", "graph.subagents.web_search:web_search_num_predict"),
+        ("ORCHESTRATOR_NUM_PREDICT", "graph.deep_orchestrator:orchestrator_num_predict"),
     ],
 )
 def test_subagent_output_is_capped_well_above_its_legitimate_turns(monkeypatch, env, reader):
-    """Uncapped, web search and the patch reviewer looped for 131,072 tokens; real turns peaked at 19.3k."""
+    """Uncapped, every agent looped for 131,072 tokens at least once; real turns peaked at 24.8k."""
     import importlib
 
     module, name = reader.split(":")

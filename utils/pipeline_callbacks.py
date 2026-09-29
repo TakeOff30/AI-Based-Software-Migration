@@ -89,6 +89,21 @@ def _format_tool_args(inputs: dict[str, Any] | None, input_str: str) -> str:
     return input_str
 
 
+def _reply_shape(response: LLMResult) -> str:
+    """Why a reply ended and what it carried: a reply cut at the token cap can come back empty."""
+    generations = [g for batch in response.generations for g in batch]
+    message = getattr(generations[0], "message", None) if generations else None
+    if message is None:
+        return "finish=<none>"
+    metadata = message.response_metadata or {}
+    finish = metadata.get("finish_reason") or metadata.get("done_reason") or "<none>"
+    return (
+        f"finish={finish} content_chars={len(message.text)} "
+        f"tool_calls={len(getattr(message, 'tool_calls', []))} "
+        f"invalid_tool_calls={len(getattr(message, 'invalid_tool_calls', []))}"
+    )
+
+
 class PipelineEventCallbackHandler(BaseCallbackHandler):
     """Write LLM, tool, and handoff events to the pipeline log sink."""
 
@@ -174,7 +189,7 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         self._log(
             run_name,
             "LLM END",
-            f"elapsed={elapsed:.2f}s tokens={token_preview}",
+            f"elapsed={elapsed:.2f}s tokens={token_preview} {_reply_shape(response)}",
         )
 
     def on_tool_start(
