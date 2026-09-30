@@ -2,7 +2,7 @@
 
 ## Event logger (`event_logger.py`)
 
-Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). Used by `main.run_pipeline` and graph nodes.
+Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS_ffffff.log` (mirrored to stdout); the microseconds keep pipelines that start in the same second (parallel benchmark runs) in separate files, and the file is opened exclusively. Used by `main.run_pipeline` and graph nodes.
 
 - `configure_log_file()` / `close_log_file()` — lifecycle
 - `log_pipeline_section()` — `BEGIN` / `COMPLETE` markers for LangGraph phases

@@ -55,3 +55,19 @@ def test_llm_end_takes_token_counts_from_the_reply_when_the_client_reports_none(
 
     assert '"input_tokens": 9737' in line and '"output_tokens": 346' in line
     assert "tokens=<none>" not in line
+
+
+def test_pipelines_started_in_the_same_second_get_their_own_log(tmp_path):
+    """Two benchmark runs in parallel opened the same run_<second>.log and overwrote each other."""
+    from utils import event_logger
+
+    first = event_logger.configure_log_file(str(tmp_path))
+    event_logger.write("first pipeline")
+    event_logger.close_log_file()
+    second = event_logger.configure_log_file(str(tmp_path))
+    event_logger.write("second pipeline")
+    event_logger.close_log_file()
+
+    assert first != second
+    assert first.read_text() == "first pipeline\n" and second.read_text() == "second pipeline\n"
+    assert sorted(p.name for p in tmp_path.glob("run_*.log")) == [first.name, second.name]
