@@ -19,6 +19,7 @@ from typing import Any, Callable, TypeVar
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from langgraph.errors import GraphRecursionError
@@ -130,10 +131,12 @@ def make_chat_model(
     temperature: float,
     num_predict: int | None = None,
 ) -> BaseChatModel:
-    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, or openrouter)."""
+    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, openrouter, or gemini)."""
     settings = load_llm_settings()
     if settings.provider == "ollama":
         return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
+    if settings.provider == "gemini":
+        return _build_chat_gemini(settings, temperature=temperature, num_predict=num_predict)
     return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
 
 
@@ -184,6 +187,23 @@ def _build_chat_openai(
     if settings.provider_routing is not None:
         kwargs["extra_body"] = {"provider": settings.provider_routing}
     return ChatOpenAI(**kwargs)
+
+
+def _build_chat_gemini(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> ChatGoogleGenerativeAI:
+    # Gemini 3 rejects a turn whose earlier tool calls come back without their thought
+    # signatures; its OpenAI-compatible endpoint drops them, the native client keeps them.
+    return ChatGoogleGenerativeAI(
+        model=settings.model,
+        temperature=temperature,
+        google_api_key=settings.api_key,
+        max_output_tokens=num_predict,
+        timeout=settings.timeout_seconds,
+    )
 
 
 def llm_timeout_seconds() -> float:

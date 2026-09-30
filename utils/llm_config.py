@@ -13,12 +13,13 @@ from utils.budget_tracker import load_llm_timeout_seconds
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 
-LlmProvider = Literal["ollama", "vllm", "openrouter"]
+LlmProvider = Literal["ollama", "vllm", "openrouter", "gemini"]
 
 _DEFAULT_BASE_URLS: dict[LlmProvider, str] = {
     "ollama": "http://localhost:11434",
     "vllm": "http://localhost:8000/v1",
     "openrouter": "https://openrouter.ai/api/v1",
+    "gemini": "https://generativelanguage.googleapis.com",
 }
 
 
@@ -55,6 +56,8 @@ def _resolve_timeout(toml_section: dict) -> float:
 
 
 def _resolve_api_key(provider: LlmProvider, toml_section: dict) -> str | None:
+    if provider == "gemini":
+        return os.getenv("GEMINI_API_KEY", "").strip() or None
     key_env = os.getenv("OPENROUTER_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
     if key_env:
         return key_env
@@ -81,10 +84,10 @@ def _resolve_provider_routing(provider: LlmProvider) -> dict | None:
 
 def _normalize_provider(raw: str) -> LlmProvider:
     value = raw.strip().lower()
-    if value in ("ollama", "vllm", "openrouter"):
+    if value in ("ollama", "vllm", "openrouter", "gemini"):
         return value  # type: ignore[return-value]
     raise ValueError(
-        f"Invalid LLM_PROVIDER {raw!r}; expected one of: ollama, vllm, openrouter"
+        f"Invalid LLM_PROVIDER {raw!r}; expected one of: ollama, vllm, openrouter, gemini"
     )
 
 
@@ -120,6 +123,8 @@ def load_llm_settings() -> LlmSettings:
         raise ValueError(
             "OPENROUTER_API_KEY or OPENAI_API_KEY is required when LLM_PROVIDER=openrouter"
         )
+    if provider == "gemini" and not api_key:
+        raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
 
     return LlmSettings(
         provider=provider,

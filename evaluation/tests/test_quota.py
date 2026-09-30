@@ -30,3 +30,13 @@ def test_openrouter_credit_exhaustion_is_recognised(text):
 def test_other_errors_are_not_credit_exhaustion():
     assert not is_credit_exhausted("Error code: 429 - rate limited")
     assert not is_credit_exhausted("")
+
+
+def test_an_exhausted_gemini_quota_stops_the_run():
+    """The native client has already retried the 429 six times when this reaches the runner."""
+    text = (
+        "GoogleRateLimitError: Error calling model 'gemini-3.1-pro-preview' (RESOURCE_EXHAUSTED): "
+        "429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, "
+        "please check your plan and billing details.', 'status': 'RESOURCE_EXHAUSTED'}}"
+    )
+    assert is_credit_exhausted(text)

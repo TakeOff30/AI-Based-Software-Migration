@@ -1,4 +1,4 @@
-"""Recognise OpenRouter quota and credit errors so a campaign waits or stops instead of failing tasks."""
+"""Recognise OpenRouter and Gemini quota and credit errors so a campaign waits or stops instead of failing tasks."""
 
 from __future__ import annotations
 
@@ -19,9 +19,15 @@ def daily_quota_reset_epoch(error_text: str) -> float | None:
     return value / 1000.0 if value > 10**11 else float(value)
 
 
-_CREDIT_MARKERS = ("Error code: 402", "'code': 402", "Insufficient credits", "requires more credits")
+_CREDIT_MARKERS = (
+    "Error code: 402",
+    "'code': 402",
+    "Insufficient credits",
+    "requires more credits",
+    "exceeded your current quota",  # Gemini API, after the native client's own retries
+)
 
 
 def is_credit_exhausted(error_text: str) -> bool:
-    """True when OpenRouter refused the request because the paid balance ran out."""
+    """True when OpenRouter's paid balance or the Gemini API quota ran out."""
     return any(marker in error_text for marker in _CREDIT_MARKERS)

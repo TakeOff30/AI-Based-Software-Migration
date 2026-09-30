@@ -48,3 +48,37 @@ def test_openrouter_routing_must_be_a_json_object(openrouter_env, monkeypatch):
 
     with pytest.raises(ValueError, match="OPENROUTER_PROVIDER"):
         load_llm_settings()
+
+
+@pytest.fixture
+def gemini_env(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("MODEL", "gemini-3.8-flash")
+    monkeypatch.setenv("GEMINI_API_KEY", "gm-test")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
+def test_gemini_is_served_by_the_native_client(gemini_env, monkeypatch):
+    """Gemini 3 rejects the next turn unless each tool call's thought signature is sent back;
+    the OpenAI-compatible endpoint drops it, the native client keeps it."""
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    monkeypatch.setenv("LLM_TIMEOUT", "900")
+
+    model = make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=32768)
+
+    assert isinstance(model, ChatGoogleGenerativeAI)
+    assert model.model == "gemini-3.8-flash"
+    assert model.temperature == AGENT_TEMPERATURE
+    assert model.max_output_tokens == 32768
+    assert model.timeout == 900.0
+    assert model.google_api_key.get_secret_value() == "gm-test"
+
+
+def test_gemini_needs_its_own_key(gemini_env, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        load_llm_settings()

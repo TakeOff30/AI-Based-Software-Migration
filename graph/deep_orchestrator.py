@@ -86,8 +86,9 @@ def _register_migration_harness() -> None:
     )
     register_harness_profile(_MIGRATION_HARNESS_KEY, profile)
     # Keyed by the provider deepagents reads off the model: make_chat_model builds
-    # ChatOllama ("ollama") or ChatOpenAI for OpenRouter and vLLM ("openai").
-    for provider in ("ollama", "openai"):
+    # ChatOllama ("ollama"), ChatOpenAI for OpenRouter and vLLM ("openai") or
+    # ChatGoogleGenerativeAI for Gemini ("google_genai").
+    for provider in ("ollama", "openai", "google_genai"):
         register_harness_profile(provider, profile)
     _HARNESS_REGISTERED = True
 

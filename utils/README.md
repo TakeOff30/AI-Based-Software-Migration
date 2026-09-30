@@ -51,7 +51,7 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 ## LLM config (`llm_config.py`)
 
 - `load_llm_settings()` — `pipeline.toml` `[llm]` then env (`LLM_PROVIDER`, `MODEL`, `OPENAI_API_BASE`, `OPENROUTER_API_KEY` / `OPENAI_API_KEY`)
-- Providers: `ollama` (ChatOllama), `vllm` / `openrouter` (ChatOpenAI, OpenAI-compatible API)
+- Providers: `ollama` (ChatOllama), `vllm` / `openrouter` (ChatOpenAI, OpenAI-compatible API), `gemini` (`ChatGoogleGenerativeAI`, key `GEMINI_API_KEY`; the native client sends Gemini 3's thought signatures back with earlier tool calls, which the OpenAI-compatible endpoint drops, and the next turn would be rejected; `num_predict` maps to `max_output_tokens`)
 
 ## Agent utils (`agent_utils.py`)
 

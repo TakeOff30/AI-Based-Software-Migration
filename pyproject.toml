@@ -21,6 +21,7 @@ dependencies = [
     "griffe>=1.5",
     "bm25s>=0.2",
     "langchain-openai>=1.6.2",
+    "langchain-google-genai==4.2.2",
 ]
 
 [build-system]

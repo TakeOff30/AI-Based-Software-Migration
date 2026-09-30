@@ -24,7 +24,7 @@ class _ProviderFakeChatModel(GenericFakeChatModel):
         return self
 
 
-@pytest.mark.parametrize("provider", ["openai", "ollama"])
+@pytest.mark.parametrize("provider", ["openai", "ollama", "google_genai"])
 def test_orchestrator_model_is_bound_only_to_the_pipeline_tools(monkeypatch, provider):
     """OpenRouter models report provider `openai`; deepagents' file, shell and task tools stayed exposed."""
     model = _ProviderFakeChatModel(provider=provider, messages=iter([AIMessage(content="done")]), bound=[])
