@@ -40,3 +40,18 @@ def test_llm_end_reads_ollamas_done_reason_and_counts_text_and_tool_calls(monkey
     line = _llm_end_line(monkeypatch, message)
 
     assert "finish=stop content_chars=3 tool_calls=1 invalid_tool_calls=0" in line
+
+
+def test_llm_end_takes_token_counts_from_the_reply_when_the_client_reports_none(monkeypatch):
+    """The Gemini client leaves `llm_output` empty; its counts are on the message."""
+    message = AIMessage(
+        content="",
+        tool_calls=[{"name": "run_fixer", "args": {}, "id": "c1"}],
+        usage_metadata={"input_tokens": 9737, "output_tokens": 346, "total_tokens": 10083},
+        response_metadata={"finish_reason": "STOP"},
+    )
+
+    line = _llm_end_line(monkeypatch, message)
+
+    assert '"input_tokens": 9737' in line and '"output_tokens": 346' in line
+    assert "tokens=<none>" not in line

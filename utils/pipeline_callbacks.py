@@ -185,6 +185,11 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         tokens = None
         if response.llm_output and isinstance(response.llm_output, dict):
             tokens = response.llm_output.get("token_usage") or response.llm_output.get("usage")
+        if not tokens:
+            # Clients that leave `llm_output` empty (the Gemini client) report usage on the message.
+            generations = [g for batch in response.generations for g in batch]
+            message = getattr(generations[0], "message", None) if generations else None
+            tokens = getattr(message, "usage_metadata", None)
         token_preview = _preview(tokens) if tokens else "<none>"
         self._log(
             run_name,
