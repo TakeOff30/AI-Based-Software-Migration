@@ -114,3 +114,27 @@ def test_every_successful_edit_is_kept_however_many_calls_follow(repo):
 
     [patch] = build_proposed_patch_batch(findings, wave_id=1).patches
     assert "+from collections.abc import Mapping" in patch.unified_diff
+
+
+def test_a_full_file_diff_of_an_excerpt_becomes_an_edit_at_the_right_line(repo):
+    """qwen passed an excerpt as original_content; the diff's hunk claimed line 1 and failed to apply."""
+    copy = FixerWorkingCopy(repo)
+    excerpt = "def check(value):\n    return isinstance(value, collections.Mapping)\n"
+
+    result = copy.compute_diff(
+        "pkg/request_objects.py",
+        original_content=excerpt,
+        modified_content=excerpt.replace("collections.Mapping", "collections.abc.Mapping"),
+    )
+
+    assert result["status"] == "success" and result["old_string"] == excerpt
+    [patch] = build_proposed_patch_batch(_findings(result), wave_id=1).patches
+    assert "@@ -3,4 +3,4 @@" in patch.unified_diff or "@@ -2,5 +2,5 @@" in patch.unified_diff
+
+
+def test_a_full_file_diff_of_text_not_in_the_file_is_refused(repo):
+    result = FixerWorkingCopy(repo).compute_diff(
+        "pkg/request_objects.py", original_content="nothing like this\n", modified_content="x\n"
+    )
+
+    assert result["status"] == "error" and result["reason"] == "original_content_not_found"

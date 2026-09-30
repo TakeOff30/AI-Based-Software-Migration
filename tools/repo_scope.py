@@ -181,8 +181,15 @@ class FixerWorkingCopy(RepoScopedFileTools):
         resolved = self.resolve(file_path)
         if resolved is None:
             return self._outside(file_path)
-        if original_content or modified_content or not (old_string and new_string) or old_string == new_string:
-            return diff_tools.compute_diff(str(resolved), old_string, new_string, original_content, modified_content)
+        # The full-file form diffs whatever text it is given, so an excerpt produced a hunk at
+        # line 1 that could not apply; on the working copy it is an ordinary edit of that text.
+        full_form = bool(original_content or modified_content)
+        if full_form:
+            if old_string or new_string:
+                return diff_tools.compute_diff(str(resolved), old_string, new_string, original_content, modified_content)
+            old_string, new_string = original_content, modified_content
+        if not (old_string and new_string) or old_string == new_string:
+            return diff_tools.compute_diff(str(resolved), old_string, new_string)
         if not resolved.is_file():
             return {"status": "error", "reason": "file_not_found", "message": f"File not found: {file_path}"}
         with self._lock:
@@ -203,4 +210,10 @@ class FixerWorkingCopy(RepoScopedFileTools):
             )
             if merged is not None:
                 self._edited[resolved] = merged
+        if full_form and result.get("reason") == "old_string_not_found":
+            result = {
+                **result,
+                "reason": "original_content_not_found",
+                "message": "original_content must be the whole file or an exact excerpt of it; prefer old_string/new_string.",
+            }
         return result
