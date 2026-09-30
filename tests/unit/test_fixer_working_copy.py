@@ -92,3 +92,25 @@ def test_the_fixer_gets_the_working_copy_tools(repo, monkeypatch):
     assert set(tools) == {"list_files", "read_file", "compute_diff"}
     assert "working copy" in tools["compute_diff"].description
     assert "7 reads" in tools["read_file"].description
+
+
+def test_every_successful_edit_is_kept_however_many_calls_follow(repo):
+    """qwen made 5 edits then 45 refused ones in one pass; only the last 24 outputs were kept,
+    so the wave was built from refusals alone and came back as edits_unmatched_on_disk."""
+    from langchain_core.messages import AIMessage, ToolMessage
+    import json as json_module
+
+    from graph.migrator_findings import collect_migrator_findings
+
+    copy = FixerWorkingCopy(repo)
+    outputs = [copy.compute_diff("pkg/request_objects.py", "import collections\n", "from collections.abc import Mapping\n")]
+    outputs += [copy.compute_diff("pkg/request_objects.py", "import collections\n", "import abc\n") for _ in range(45)]
+    messages = []
+    for i, output in enumerate(outputs):
+        messages.append(AIMessage(content="", tool_calls=[{"name": "compute_diff", "args": {}, "id": f"c{i}"}]))
+        messages.append(ToolMessage(content=json_module.dumps(output), name="compute_diff", tool_call_id=f"c{i}"))
+
+    findings = collect_migrator_findings(messages)
+
+    [patch] = build_proposed_patch_batch(findings, wave_id=1).patches
+    assert "+from collections.abc import Mapping" in patch.unified_diff
