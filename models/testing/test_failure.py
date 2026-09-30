@@ -20,6 +20,9 @@ class TestFailure(BaseModel):
         matches = re.findall(pattern, self.traceback)
         for path_str, line_str in reversed(matches):
             name = Path(path_str).name
+            # The interpreter's and installed packages' frames are never where the fix goes.
+            if "/site-packages/" in path_str or "/lib/python" in path_str:
+                continue
             if not (name.startswith("test_") or name.endswith("_test.py")):
                 self.file_path = path_str
                 self.line_number = int(line_str)

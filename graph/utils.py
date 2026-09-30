@@ -165,10 +165,31 @@ def _infer_collection_errors(raw_output: str) -> int:
 _RE_PYTEST_COUNT = re.compile(r"(\d+)\s+(passed|failed)\b", re.IGNORECASE)
 
 
+_RE_UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
+_RE_UNITTEST_FAILED = re.compile(r"^FAILED \(([^)]*)\)$", re.MULTILINE)
+_RE_UNITTEST_COUNT = re.compile(r"(failures|errors|unexpected successes)=(\d+)")
+
+
+def _infer_unittest_counts(tail: str) -> tuple[int, int, int] | None:
+    """unittest ends with ``Ran N tests in Xs`` then ``OK`` or ``FAILED (failures=a, errors=b, ...)``."""
+    ran = list(_RE_UNITTEST_RAN.finditer(tail))
+    if not ran:
+        return None
+    total = int(ran[-1].group(1))
+    result = _RE_UNITTEST_FAILED.search(tail, ran[-1].end())
+    if result is None:
+        return None
+    failed = sum(int(n) for _, n in _RE_UNITTEST_COUNT.findall(result.group(1)))
+    return (total, total - failed, failed)
+
+
 def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
     if not raw_output.strip():
         return (0, 0, 0)
     tail = raw_output[-16000:]
+    unittest_counts = _infer_unittest_counts(tail)
+    if unittest_counts is not None:
+        return unittest_counts
     # pytest's final line lists counts in any order: "30 failed, 414 passed, 12 errors in 23.7s".
     summary = next((line for line in reversed(tail.splitlines()) if _RE_PYTEST_COUNT.search(line)), None)
     if summary is not None:
@@ -246,7 +267,11 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
     failures: list[TestFailure] = []
     if not passed:
         # From the whole output: a long short-summary list pushes the FAILURES section out of the tail.
-        failures = parse_test_failures_from_raw(raw) or parse_collection_failures_from_raw(raw)
+        failures = (
+            parse_test_failures_from_raw(raw)
+            or parse_collection_failures_from_raw(raw)
+            or parse_unittest_failures_from_raw(raw)
+        )
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
         passed=passed,
@@ -541,6 +566,44 @@ def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
         for title, body in _pytest_sections(region)
         if not title.startswith("ERROR collecting")
     ]
+    return failures[:_MAX_PARSED_FAILURES]
+
+
+_UNITTEST_SECTION = re.compile(
+    r"^={20,}\n(?:FAIL|ERROR): \S+ \(([^)\n]+)\)\n-{20,}\n(.*?)(?=^={20,}\n|^-{20,}\nRan \d+ tests?)",
+    re.MULTILINE | re.DOTALL,
+)
+_UNITTEST_ERROR_LINE = re.compile(r"^([A-Za-z_][\w.]*): (.*)$", re.MULTILINE)
+_TRACEBACK_FRAME = re.compile(r'^\s*File "([^"]+)", line (\d+)', re.MULTILINE)
+
+
+def parse_unittest_failures_from_raw(raw_output: str) -> list[TestFailure]:
+    """``FAIL:`` / ``ERROR:`` sections of unittest output.
+
+    The error is the traceback's last ``Type: message`` line (an import error is wrapped in
+    unittest's "Failed to import test module" first); the location is the last frame outside
+    the interpreter and installed packages, as the container prints it (e.g. ``/work/...``).
+    """
+    failures = []
+    for test_id, body in _UNITTEST_SECTION.findall(raw_output):
+        errors = _UNITTEST_ERROR_LINE.findall(body)
+        error_type, error_message = errors[-1] if errors else ("Error", body.strip()[:500])
+        frames = [
+            (path, int(line))
+            for path, line in _TRACEBACK_FRAME.findall(body)
+            if "/site-packages/" not in path and "/lib/python" not in path
+        ]
+        file_path, line_number = frames[-1] if frames else (None, None)
+        failures.append(
+            TestFailure(
+                test_id=test_id.strip(),
+                error_type=error_type.rsplit(".", 1)[-1],
+                error_message=error_message.strip()[:500],
+                traceback=body.strip(),
+                file_path=file_path,
+                line_number=line_number,
+            )
+        )
     return failures[:_MAX_PARSED_FAILURES]
 
 

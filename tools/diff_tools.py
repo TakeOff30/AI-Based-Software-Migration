@@ -112,39 +112,8 @@ def compute_diff(
                 "message": f"File not found: {file_path}",
             }
 
-        baseline = path.read_text(encoding="utf-8")
-        occurrences = baseline.count(old_string)
-        if occurrences == 0:
-            if new_string in baseline:
-                return {
-                    "status": "error",
-                    "reason": "already_applied",
-                    "message": "old_string is absent and new_string is already present.",
-                    "file_path": file_path,
-                }
-            return {
-                "status": "error",
-                "reason": "old_string_not_found",
-                "message": "old_string was not found. Re-read the file and match exactly.",
-                "file_path": file_path,
-            }
-        if occurrences > 1:
-            return {
-                "status": "error",
-                "reason": "ambiguous_old_string",
-                "message": f"old_string appears {occurrences} times; include more context.",
-                "file_path": file_path,
-            }
-
-        merged = baseline.replace(old_string, new_string, 1)
-        diff = _build_unified_diff(baseline, merged, file_path)
-        return {
-            "status": "success",
-            "file_path": file_path,
-            "old_string": old_string,
-            "new_string": new_string,
-            **diff,
-        }
+        result, _ = replace_once(path.read_text(encoding="utf-8"), old_string, new_string, file_path)
+        return result
 
     if not original_content and not modified_content:
         return {
@@ -160,6 +129,49 @@ def compute_diff(
         "file_path": file_path,
         **diff,
     }
+
+
+def replace_once(
+    baseline: str,
+    old_string: str,
+    new_string: str,
+    file_path: str,
+    *,
+    not_found_hint: str = "Re-read the file and match exactly.",
+) -> tuple[dict, str | None]:
+    """The ``compute_diff`` answer for one replacement in ``baseline``, and the edited text."""
+    occurrences = baseline.count(old_string)
+    if occurrences == 0:
+        if new_string in baseline:
+            return {
+                "status": "error",
+                "reason": "already_applied",
+                "message": "old_string is absent and new_string is already present.",
+                "file_path": file_path,
+            }, None
+        return {
+            "status": "error",
+            "reason": "old_string_not_found",
+            "message": f"old_string was not found. {not_found_hint}",
+            "file_path": file_path,
+        }, None
+    if occurrences > 1:
+        return {
+            "status": "error",
+            "reason": "ambiguous_old_string",
+            "message": f"old_string appears {occurrences} times; include more context.",
+            "file_path": file_path,
+        }, None
+
+    merged = baseline.replace(old_string, new_string, 1)
+    diff = _build_unified_diff(baseline, merged, file_path)
+    return {
+        "status": "success",
+        "file_path": file_path,
+        "old_string": old_string,
+        "new_string": new_string,
+        **diff,
+    }, merged
 
 
 def _with_crlf_body(unified_diff: str) -> str:

@@ -22,7 +22,7 @@ errors before unrelated modules.
 # OccurrenceManifest
 
 Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Both tools only reach the target repository:
+absolute path for `read_file` and `compute_diff`. Your tools only reach the target repository:
 installed packages live in the test container and cannot be read. Each line is one member used in that file:
 
 `<status>  <package>.<member>  <lines used>  <one example use>`
@@ -53,9 +53,18 @@ the example is one of them.
    When the manifest has no `removed` rows, the failing test names the breaking call site: read
    that file and patch it. Proposing no edit is acceptable only when you quote the inspected lines
    and explain why they already work on the new version.
-2. `read_file` each target file once (full file or the relevant section).
+2. `read_file` each target file once (full file or the relevant section). Use `list_files` to see
+   which files a directory holds instead of guessing paths.
 3. Call `compute_diff` with `file_path`, `old_string`, and `new_string` for each change.
 4. Stop when all required edits are proposed.
+
+# Tools
+
+- `list_files(directory)`: one directory level of the target repository.
+- `read_file(file_path, start_line, end_line)`: at most a fixed number of reads per pass (the tool
+  description names it). When it answers `budget_exhausted`, stop reading and propose your edits.
+- `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
+  edit applies to the file as your earlier edits left it, and `read_file` shows that version.
 
 Edits written only in your final message (prose or JSON) are ignored. You must emit every
 change through `compute_diff` tool calls.
@@ -69,7 +78,8 @@ change through `compute_diff` tool calls.
 
 # compute_diff
 
-- `old_string` must match the file on disk exactly (enough context to be unique).
+- `old_string` must match the file exactly as your earlier edits left it (enough context to be
+  unique). To change a block you already edited, match its edited text.
 - If the tool returns `already_applied`, move on — do not retry the same edit.
 - Do not call `web_search` or `fetch_changelog`.
 

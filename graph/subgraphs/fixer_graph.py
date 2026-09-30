@@ -23,7 +23,7 @@ from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subgraphs.fixer_state import FixerGraphState
 from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
-from tools.repo_scope import RepoScopedFileTools
+from tools.repo_scope import FixerWorkingCopy
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
     DEFAULT_SUBAGENT_NUM_PREDICT,
@@ -63,8 +63,8 @@ def _merge_invoke_config(
 
 
 def fixer_migrator_tools(repo_root: Path | str) -> list[StructuredTool]:
-    """Fixer migrator: file context and partial edits via compute_diff, inside the target repo."""
-    return RepoScopedFileTools(repo_root).tools("read_file", "compute_diff")
+    """Fixer migrator, one pass: listing, budgeted reads and working-copy edits in the target repo."""
+    return FixerWorkingCopy(repo_root).tools("list_files", "read_file", "compute_diff")
 
 
 def _extract_task_payload(message_text: str) -> dict[str, Any]:

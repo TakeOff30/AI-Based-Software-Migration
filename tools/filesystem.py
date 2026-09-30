@@ -95,7 +95,13 @@ def read_file(
             "message": f"{file_path} is a binary file and cannot be read as text.",
         }
 
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return {**read_text_lines(text, start_line, end_line), "file_path": str(path)}
+
+
+def read_text_lines(text: str, start_line: int | None = None, end_line: int | None = None) -> dict:
+    """The ``read_file`` answer for ``text``: a 1-based inclusive line range, capped at whole lines."""
+    lines = text.splitlines(keepends=True)
     total_lines = len(lines)
 
     start = (start_line - 1) if start_line else 0
@@ -116,7 +122,6 @@ def read_file(
         "content": content,
         "total_lines": total_lines,
         "returned_lines": f"{start + 1}-{kept}",
-        "file_path": str(path),
         "truncated": truncated,
     }
     if truncated:
