@@ -271,6 +271,7 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
             parse_test_failures_from_raw(raw)
             or parse_collection_failures_from_raw(raw)
             or parse_unittest_failures_from_raw(raw)
+            or parse_uncaught_traceback_from_raw(raw)
         )
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
@@ -585,27 +586,38 @@ def parse_unittest_failures_from_raw(raw_output: str) -> list[TestFailure]:
     unittest's "Failed to import test module" first); the location is the last frame outside
     the interpreter and installed packages, as the container prints it (e.g. ``/work/...``).
     """
-    failures = []
-    for test_id, body in _UNITTEST_SECTION.findall(raw_output):
-        errors = _UNITTEST_ERROR_LINE.findall(body)
-        error_type, error_message = errors[-1] if errors else ("Error", body.strip()[:500])
-        frames = [
-            (path, int(line))
-            for path, line in _TRACEBACK_FRAME.findall(body)
-            if "/site-packages/" not in path and "/lib/python" not in path
-        ]
-        file_path, line_number = frames[-1] if frames else (None, None)
-        failures.append(
-            TestFailure(
-                test_id=test_id.strip(),
-                error_type=error_type.rsplit(".", 1)[-1],
-                error_message=error_message.strip()[:500],
-                traceback=body.strip(),
-                file_path=file_path,
-                line_number=line_number,
-            )
-        )
+    failures = [_traceback_failure(test_id.strip(), body) for test_id, body in _UNITTEST_SECTION.findall(raw_output)]
     return failures[:_MAX_PARSED_FAILURES]
+
+
+def _traceback_failure(test_id: str | None, body: str) -> TestFailure:
+    """The traceback's last ``Type: message`` line, and its last frame outside the interpreter
+    and installed packages, as the container prints it (e.g. ``/work/...``)."""
+    errors = _UNITTEST_ERROR_LINE.findall(body)
+    error_type, error_message = errors[-1] if errors else ("Error", body.strip()[:500])
+    frames = [
+        (path, int(line))
+        for path, line in _TRACEBACK_FRAME.findall(body)
+        if "/site-packages/" not in path and "/lib/python" not in path
+    ]
+    file_path, line_number = frames[-1] if frames else (None, None)
+    return TestFailure(
+        test_id=test_id,
+        error_type=error_type.rsplit(".", 1)[-1],
+        error_message=error_message.strip()[:500],
+        traceback=body.strip(),
+        file_path=file_path,
+        line_number=line_number,
+    )
+
+
+def parse_uncaught_traceback_from_raw(raw_output: str) -> list[TestFailure]:
+    """A run that died before any test report, e.g. unittest's loader raising on an import
+    (LedgerHQ/marshmallow_dataclass): the last traceback is the failure."""
+    start = raw_output.rfind("Traceback (most recent call last):")
+    if start < 0:
+        return []
+    return [_traceback_failure(None, raw_output[start:])]
 
 
 def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:

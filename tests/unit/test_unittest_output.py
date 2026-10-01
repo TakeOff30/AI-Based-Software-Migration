@@ -111,3 +111,27 @@ def test_a_test_with_a_docstring_is_parsed_too():
     assert failure.test_id.endswith("TestBlockschaltbildBasics.test_add_block")
     assert failure.error_type == "AttributeError" and "has no attribute 'int'" in failure.error_message
     assert (failure.file_path, failure.line_number) == ("/work/blockschaltbilder/bsb.py", 306)
+
+
+LOADER_CRASH = """\
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "/usr/local/lib/python3.12/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/tests/test_city_building_examples.py", line 23, in <module>
+    CitySchema = marshmallow_dataclass.class_schema(City)()
+  File "/work/marshmallow_dataclass/__init__.py", line 376, in field_for_schema
+    return field(**metadata)
+           ^^^^^^^^^^^^^^^^^
+TypeError: Field.__init__() got an unexpected keyword argument 'default'
+"""
+
+
+def test_a_suite_that_crashes_while_loading_reports_the_crash():
+    """LedgerHQ/marshmallow_dataclass: the import error ends unittest before any summary is printed."""
+    [failure] = _snapshot(LOADER_CRASH).failures
+
+    assert failure.error_type == "TypeError"
+    assert failure.error_message == "Field.__init__() got an unexpected keyword argument 'default'"
+    assert (failure.file_path, failure.line_number) == ("/work/marshmallow_dataclass/__init__.py", 376)
