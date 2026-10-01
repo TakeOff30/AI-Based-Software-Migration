@@ -135,3 +135,23 @@ def test_a_suite_that_crashes_while_loading_reports_the_crash():
     assert failure.error_type == "TypeError"
     assert failure.error_message == "Field.__init__() got an unexpected keyword argument 'default'"
     assert (failure.file_path, failure.line_number) == ("/work/marshmallow_dataclass/__init__.py", 376)
+
+
+CONFTEST_IMPORT_ERROR = """\
+ImportError while loading conftest '/work/tests/conftest.py'.
+tests/conftest.py:3: in <module>
+    from retrial.retrial.retry import RetryHandler
+retrial/retrial/retry.py:61: in RetryHandler
+    @asyncio.coroutine
+     ^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'asyncio' has no attribute 'coroutine'. Did you mean: 'coroutines'?
+"""
+
+
+def test_a_conftest_that_fails_to_import_reports_its_error():
+    """nerandell/async_retrial: pytest stops before any test report, in its own frame format."""
+    [failure] = _snapshot(CONFTEST_IMPORT_ERROR).failures
+
+    assert failure.error_type == "AttributeError"
+    assert failure.error_message.startswith("module 'asyncio' has no attribute 'coroutine'")
+    assert (failure.file_path, failure.line_number) == ("retrial/retrial/retry.py", 61)

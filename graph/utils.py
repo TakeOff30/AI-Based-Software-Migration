@@ -612,12 +612,17 @@ def _traceback_failure(test_id: str | None, body: str) -> TestFailure:
 
 
 def parse_uncaught_traceback_from_raw(raw_output: str) -> list[TestFailure]:
-    """A run that died before any test report, e.g. unittest's loader raising on an import
-    (LedgerHQ/marshmallow_dataclass): the last traceback is the failure."""
+    """A run that died before any test report: unittest's loader raising on an import
+    (LedgerHQ/marshmallow_dataclass), or pytest failing to import a conftest
+    (nerandell/async_retrial). The last traceback is the failure."""
     start = raw_output.rfind("Traceback (most recent call last):")
-    if start < 0:
-        return []
-    return [_traceback_failure(None, raw_output[start:])]
+    if start >= 0:
+        return [_traceback_failure(None, raw_output[start:])]
+    # pytest prints a conftest import error in its own format: `path.py:N: in` frames, `E   ` lines.
+    conftest = raw_output.rfind("ImportError while loading conftest")
+    if conftest >= 0:
+        return [_failure_from_section(None, raw_output[conftest:], default_type="ImportError")]
+    return []
 
 
 def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:
