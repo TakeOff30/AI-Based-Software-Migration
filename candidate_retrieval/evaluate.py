@@ -368,7 +368,19 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--snapshot-id", default=f"eval-{datetime.now(timezone.utc).date().isoformat()}")
     parser.add_argument("--mode", choices=[m.value for m in SnapshotMode], default=SnapshotMode.RECORD.value)
     parser.add_argument("--results-dir", type=Path, default=Path("./evaluation/results"))
+    parser.add_argument(
+        "--resume", type=Path, default=None, help="A previous JSONL: keep its finished migrations, run the rest."
+    )
     return parser.parse_args()
+
+
+def finished_rows(path: Path) -> list[dict]:
+    """Rows of migrations that completed every configuration; a half-run one is redone."""
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    configs: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        configs[row["migration"]].add(row["config"])
+    return [row for row in rows if configs[row["migration"]] == set(CONFIGS)]
 
 
 def main() -> int:
@@ -392,16 +404,22 @@ def main() -> int:
     started = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     args.results_dir.mkdir(parents=True, exist_ok=True)
     args.repos_dir.mkdir(parents=True, exist_ok=True)
-    results_path = args.results_dir / f"candidate_retrieval_{started}.jsonl"
+    results_path = args.resume or args.results_dir / f"candidate_retrieval_{started}.jsonl"
     migrations = load_migrations(args.data_dir / "pymigbench" / "data" / "migration", ecosystem)
 
-    rows: list[dict] = []
+    rows: list[dict] = finished_rows(args.resume) if args.resume else []
+    done = {row["migration"] for row in rows}
     skipped: list[dict] = []
     evaluated = 0
     with results_path.open("w", encoding="utf-8") as results:
+        for row in rows:
+            results.write(json.dumps(row, sort_keys=True) + "\n")
         for pair in by_pair(migrations, args.seed):
             if evaluated == args.n:
                 break
+            if any(migration.id in done for migration in pair):
+                evaluated += 1
+                continue
             for migration in pair:
                 try:
                     repo = checkout_parent(migration, args.repos_dir)

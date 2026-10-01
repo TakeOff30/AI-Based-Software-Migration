@@ -309,7 +309,10 @@ run, and skips a record whose repository or commit is gone. Each run writes one 
 drop reasons, rank, candidates per provider, top pick against the source on each
 security column, time, store lookups) and a markdown summary beside it. `safer` means
 better on at least one security column and worse on none; a missing Scorecard is not
-compared. It needs CodeQL, so run it in the image:
+compared. `--resume <jsonl>` keeps the migrations a stopped run finished and runs the
+rest. In `record` mode a lookup that fails is not stored, so a later configuration can
+succeed where an earlier one failed; a second pass with `--mode replay` gives every
+configuration the same data. It needs CodeQL, so run it in the image:
 
 ```bash
 docker run --rm --platform linux/amd64 --entrypoint uv \
