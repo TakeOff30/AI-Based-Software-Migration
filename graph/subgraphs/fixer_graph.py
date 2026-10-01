@@ -167,6 +167,20 @@ def _render_manifest(state: FixerGraphState) -> str:
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
 
 
+def _retry_note(state: FixerGraphState) -> str:
+    """Feedback for a retry pass. At temperature 0 an unchanged message replays the pass that
+    just failed: qwen's fixer repeated the same 27,735-token turn without an edit three times."""
+    pass_n = int(state.get("subgraph_pass", 1))
+    if pass_n <= 1:
+        return ""
+    return (
+        f"Retry (pass {pass_n} of {int(state.get('max_subgraph_retries', pass_n))}): the previous pass on this "
+        "wave ended without a successful compute_diff. Do not repeat it: the inputs below already name "
+        "the failing code, so read only what you still need and propose the edits with compute_diff now, "
+        "keeping your reasoning short.\n\n"
+    )
+
+
 def propose_patches_node(
     state: FixerGraphState,
     config: RunnableConfig,
@@ -185,6 +199,7 @@ def propose_patches_node(
     )
 
     user_message = (
+        f"{_retry_note(state)}"
         f"{instructions_text}"
         "Migration Specification:\n"
         f"{spec_json}\n\n"

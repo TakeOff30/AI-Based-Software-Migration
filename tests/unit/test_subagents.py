@@ -642,3 +642,32 @@ def test_subagent_output_is_capped_well_above_its_legitimate_turns(monkeypatch, 
     assert read() is None
     monkeypatch.setenv(env, "8192")
     assert read() == 8192
+
+
+def test_a_retry_pass_tells_the_fixer_its_previous_pass_made_no_edit(monkeypatch):
+    """At temperature 0 an identical retry replays the same pass: qwen's fixer repeated a
+    27,735-token turn without an edit three times, 24 minutes each."""
+    from graph.subgraphs import fixer_graph
+
+    received = []
+
+    class _FakeAgent:
+        def stream(self, inputs, _config, *, stream_mode=None):
+            received.append(inputs["messages"][0]["content"])
+            yield {"messages": [HumanMessage(content="task")]}
+
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    state = {
+        "migration_spec": {"target_repo_path": "/tmp/target"},
+        "orchestrator_instructions": "Patch yaml.load calls",
+        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
+    }
+
+    fixer_graph.propose_patches_node({**state, "subgraph_pass": 1}, {})
+    fixer_graph.propose_patches_node({**state, "subgraph_pass": 2, "max_subgraph_retries": 3}, {})
+
+    first, retry = received
+    assert "previous pass" not in first.lower()
+    assert retry.startswith("Retry (pass 2 of 3):")
+    assert "without a successful compute_diff" in retry
+    assert retry[retry.index("\n\n") + 2:] == first
