@@ -570,7 +570,8 @@ def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
 
 
 _UNITTEST_SECTION = re.compile(
-    r"^={20,}\n(?:FAIL|ERROR): \S+ \(([^)\n]+)\)\n-{20,}\n(.*?)(?=^={20,}\n|^-{20,}\nRan \d+ tests?)",
+    # A test with a docstring has its first line between the header and the dashes.
+    r"^={20,}\n(?:FAIL|ERROR): \S+ \(([^)\n]+)\)\n(?:[^\n]*\n)??-{20,}\n(.*?)(?=^={20,}\n|^-{20,}\nRan \d+ tests?)",
     re.MULTILINE | re.DOTALL,
 )
 _UNITTEST_ERROR_LINE = re.compile(r"^([A-Za-z_][\w.]*): (.*)$", re.MULTILINE)

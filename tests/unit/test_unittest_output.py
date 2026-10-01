@@ -81,3 +81,33 @@ def test_a_green_unittest_run_keeps_its_counts():
 
     assert (snapshot.total_tests, snapshot.passed_tests, snapshot.failed_tests) == (10, 10, 0)
     assert snapshot.failures == []
+
+
+DOCSTRING_ERROR = """\
+======================================================================
+ERROR: test_add_block (blockschaltbilder.tests.bsb_test.TestBlockschaltbildBasics.test_add_block)
+Test block addition.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/blockschaltbilder/tests/bsb_test.py", line 12, in test_add_block
+    bsb = Blockschaltbild()
+  File "/work/blockschaltbilder/bsb.py", line 306, in __init__
+    self._adj_mat = np.zeros((0, 0), dtype=np.int)
+  File "/usr/local/lib/python3.12/site-packages/numpy/__init__.py", line 778, in __getattr__
+    raise AttributeError(__former_attrs__[attr], name=None)
+AttributeError: module 'numpy' has no attribute 'int'.
+
+----------------------------------------------------------------------
+Ran 28 tests in 0.004s
+
+FAILED (errors=21)
+"""
+
+
+def test_a_test_with_a_docstring_is_parsed_too():
+    """unittest prints the docstring's first line under the header (mp4096/blockschaltbilder)."""
+    [failure] = _snapshot(DOCSTRING_ERROR).failures
+
+    assert failure.test_id.endswith("TestBlockschaltbildBasics.test_add_block")
+    assert failure.error_type == "AttributeError" and "has no attribute 'int'" in failure.error_message
+    assert (failure.file_path, failure.line_number) == ("/work/blockschaltbilder/bsb.py", 306)
