@@ -34,6 +34,7 @@ from candidate_retrieval.services import (
     ExploitabilityService,
     LibrariesIoService,
     MavenApiSurface,
+    MavenJarClassLister,
     OSVService,
     PyPIApiSurface,
     RegistryService,
@@ -212,16 +213,20 @@ def build_pipeline(
 
 def main() -> int:
     args = _parse_args()
-    ecosystem = for_name(args.ecosystem, import_map=load_import_map(args.data_dir))
-    ref = ecosystem.ref(args.library_name, args.library_version)
-
-    corpus_id, known_evidence_ids = (
-        _install_search_backend(args) if args.llm_discovery else (None, None)
-    )
     store = SnapshotStore(
         root=Path(args.snapshot_dir) / "store",
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
+    )
+    ecosystem = for_name(
+        args.ecosystem,
+        import_map=load_import_map(args.data_dir),
+        class_lister=MavenJarClassLister(store),
+    )
+    ref = ecosystem.ref(args.library_name, args.library_version)
+
+    corpus_id, known_evidence_ids = (
+        _install_search_backend(args) if args.llm_discovery else (None, None)
     )
     ranking_config = load_ranking_config()
     recorder = ManifestRecorder(

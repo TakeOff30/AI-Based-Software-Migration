@@ -2,8 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from candidate_retrieval.ecosystems import PyPIEcosystem
+from candidate_retrieval.ecosystems import MavenEcosystem, PackageRef, PyPIEcosystem
 from candidate_retrieval.services.api_surface import (
+    MavenJarClassLister,
     ApiObject,
     PyPIApiSurface,
     coverage,
@@ -195,3 +196,49 @@ class TestPyPIApiSurface:
 
         provider = self.provider(tmp_path, "fakelib")
         assert provider.surface(PyPIEcosystem().ref("nonexistent-xyz", "9.9.9")) == {}
+
+
+def _jar(*entries: str) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, b"")
+    return buffer.getvalue()
+
+
+class TestMavenJarClassLister:
+    HTTPCLIENT = PackageRef("maven", "org.apache.httpcomponents:httpclient", "4.5.13")
+
+    def test_code_prefixes_come_from_the_jar_and_replay_without_a_download(self, tmp_path, monkeypatch):
+        downloads = []
+
+        def download(coordinates, version):
+            downloads.append((coordinates, version))
+            return _jar(
+                "META-INF/MANIFEST.MF",
+                "org/apache/http/HttpEntity.class",
+                "org/apache/http/client/HttpClient.class",
+                "org/apache/http/impl/client/HttpClients.class",
+            )
+
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_jar", download)
+        record = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+        replay = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.REPLAY)
+
+        recorded = MavenEcosystem(class_lister=MavenJarClassLister(record)).code_prefixes(self.HTTPCLIENT)
+        replayed = MavenEcosystem(class_lister=MavenJarClassLister(replay)).code_prefixes(self.HTTPCLIENT)
+
+        assert recorded == replayed == ["org.apache.http"]
+        assert downloads == [("org.apache.httpcomponents:httpclient", "4.5.13")]
+
+    def test_a_missing_jar_fails_instead_of_recording_no_classes(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_jar", lambda *a: None)
+        store = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+
+        with pytest.raises(LookupError):
+            MavenJarClassLister(store).class_entries(self.HTTPCLIENT)
+
+        assert store.content_hashes() == {}

@@ -9,6 +9,7 @@ target path that is not here is rejected, whatever the model said.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import shutil
@@ -26,6 +27,7 @@ from candidate_retrieval.snapshot import SnapshotStore
 logger = logging.getLogger(__name__)
 
 SOURCE = "api_surface"
+JAR_CLASSES_SOURCE = "jar_classes"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
 
 
@@ -197,6 +199,24 @@ class MavenApiSurface:
                     and not name.startswith("META-INF/")
                 ]
             return _javap_surface(jar_path, class_names, self._timeout)
+
+
+class MavenJarClassLister:
+    """The class entries of an artifact's jar, from which `MavenEcosystem` derives code prefixes."""
+
+    def __init__(self, store: SnapshotStore):
+        self._store = store
+
+    def class_entries(self, ref: PackageRef) -> list[str]:
+        def fetch() -> list[str]:
+            jar_bytes = _download_jar(ref.name, ref.version)
+            if jar_bytes is None:
+                # Raised, not recorded: an empty list would replay as "no packages".
+                raise LookupError(f"no jar for {ref} on Maven Central")
+            with zipfile.ZipFile(io.BytesIO(jar_bytes)) as archive:
+                return sorted(name for name in archive.namelist() if name.endswith(".class"))
+
+        return self._store.fetch(JAR_CLASSES_SOURCE, f"maven/{ref.name}@{ref.version}", fetch)
 
 
 def _download_jar(coordinates: str, version: str | None) -> bytes | None:

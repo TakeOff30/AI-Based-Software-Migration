@@ -1,6 +1,7 @@
 from candidate_retrieval.services.api_surface import (
     ApiObject,
     MavenApiSurface,
+    MavenJarClassLister,
     PyPIApiSurface,
 )
 from candidate_retrieval.services.deps_dev import DepsDevService
@@ -16,6 +17,7 @@ __all__ = [
     "ExploitabilityService",
     "LibrariesIoService",
     "MavenApiSurface",
+    "MavenJarClassLister",
     "OSVService",
     "PyPIApiSurface",
     "RegistryService",
