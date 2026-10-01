@@ -232,7 +232,8 @@ docker build -f candidate_retrieval/Dockerfile -t candidate-retrieval .
 ```
 
 The image carries the CodeQL CLI, both query packs and a JDK (the Java extractor
-needs one). Run against a mounted repo:
+needs one). CodeQL ships no Linux arm64 build, so on Apple Silicon add
+`--platform linux/amd64` to both `docker build` and `docker run`. Run against a mounted repo:
 
 ```bash
 docker run --rm \
@@ -284,6 +285,39 @@ SALM also ships a mined distribution→import map (~9.3k entries), loaded
 automatically from `data/priors/salmc/`. Without it only the packages listed in
 `utils.code_retrieval.IMPORT_NAME_OVERRIDES` have overrides, and every other divergence makes the CodeQL query match nothing and
 report zero usage *with no error*.
+
+## Evaluation
+
+`evaluate.py` runs the default pipeline on PyMigBench migrations. Each record gives a
+source library S, the target G the developers chose, the repository and the migration
+commit. For each one:
+
+```
+check out the parent of the migration commit       # the project before it migrated
+version of S = its `==` pin in requirements*.txt, setup.py, setup.cfg or pyproject.toml,
+               else the highest final release uploaded before the commit date
+used members = CodeQL rows; PyMigBench's source_apis when CodeQL finds none
+run three times:
+    A  full prior
+    B  prior.holdout({(pypi, S, G)})               # G is cold-start
+    C  like B, with min_coverage 0                 # separates discovery losses from gate losses
+```
+
+It tries one migration per library pair, pairs in a seeded order, until `--n` (30) have
+run, and skips a record whose repository or commit is gone. Each run writes one row to
+`evaluation/results/candidate_retrieval_<timestamp>.jsonl` (gold target generated? kept?
+drop reasons, rank, candidates per provider, top pick against the source on each
+security column, time, store lookups) and a markdown summary beside it. `safer` means
+better on at least one security column and worse on none; a missing Scorecard is not
+compared. It needs CodeQL, so run it in the image:
+
+```bash
+docker run --rm --platform linux/amd64 --entrypoint uv \
+  -e LIBRARIES_IO_API_KEY \
+  -v "$(pwd)/data:/app/data" -v "$(pwd)/snapshots:/app/snapshots" \
+  -v "$(pwd)/workspace:/app/workspace" -v "$(pwd)/evaluation/results:/app/evaluation/results" \
+  candidate-retrieval run python -m candidate_retrieval.evaluate --n 30
+```
 
 ## Not implemented yet
 

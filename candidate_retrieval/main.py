@@ -128,8 +128,8 @@ def _load_prior(args: argparse.Namespace) -> FusedPairIndex:
     return prior
 
 
-def _load_import_map(args: argparse.Namespace) -> dict[str, str]:
-    path = Path(args.data_dir) / "salmc" / SALM_IMPORT_MAP
+def load_import_map(data_dir: Path) -> dict[str, str]:
+    path = Path(data_dir) / "salmc" / SALM_IMPORT_MAP
     return load_package_to_import(path) if path.exists() else {}
 
 
@@ -212,7 +212,7 @@ def build_pipeline(
 
 def main() -> int:
     args = _parse_args()
-    ecosystem = for_name(args.ecosystem, import_map=_load_import_map(args))
+    ecosystem = for_name(args.ecosystem, import_map=load_import_map(args.data_dir))
     ref = ecosystem.ref(args.library_name, args.library_version)
 
     corpus_id, known_evidence_ids = (
