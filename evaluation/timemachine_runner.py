@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -125,13 +126,27 @@ def _build_docker_image(task: dict, target_path: Path, variant: str) -> tuple[st
     return image_tag, workdir
 
 
+#: Same per-run limit as the single-agent baseline's test container.
+VERIFICATION_TIMEOUT_SECONDS = 600
+
+
 def _run_docker_verification(image_tag: str, target_path: Path, workdir: str) -> tuple[bool, str]:
-    """Run the test suite by mounting the agent-modified source into the pre-built image."""
-    result = subprocess.run(
-        ["docker", "run", "--rm",
-         "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
-        capture_output=True, text=True,
-    )
+    """Run the test suite by mounting the agent-modified source into the pre-built image.
+
+    A suite that hangs fails after ``VERIFICATION_TIMEOUT_SECONDS``; the container is removed by
+    name, since stopping the docker client leaves it running (one hung for 12 hours).
+    """
+    name = f"verify-{uuid.uuid4().hex[:12]}"
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--name", name,
+             "-v", f"{_host_bind_mount_path(target_path)}:{workdir}", image_tag],
+            capture_output=True, text=True, timeout=VERIFICATION_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True)
+        partial = exc.output.decode() if isinstance(exc.output, bytes) else (exc.output or "")
+        return False, f"{partial}\nVerification timed out after {VERIFICATION_TIMEOUT_SECONDS}s."
     return result.returncode == 0, result.stdout + result.stderr
 
 

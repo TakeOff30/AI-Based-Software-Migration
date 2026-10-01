@@ -262,3 +262,25 @@ def test_occurrence_rows_keep_the_signature_change(tmp_path: Path):
 
     assert serialised["file"] == "app.py"
     assert serialised["signature_change"] == "`Loader` is now required"
+
+
+def test_a_hung_verification_fails_after_its_limit_and_its_container_is_removed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """andela-sjames/timed-lru-cache's suite hung the re-check for 43 minutes; the run waited with it."""
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[:2] == ["docker", "run"]:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"], output="....", stderr="")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.delenv("HOST_PROJECT_ROOT", raising=False)
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    passed, output = runner._run_docker_verification("img", tmp_path, "/work")
+
+    run_argv, run_kwargs = calls[0]
+    name = run_argv[run_argv.index("--name") + 1]
+    assert run_kwargs["timeout"] == runner.VERIFICATION_TIMEOUT_SECONDS
+    assert passed is False and "timed out" in output
+    assert ["docker", "rm", "-f", name] in [argv for argv, _ in calls[1:]]
