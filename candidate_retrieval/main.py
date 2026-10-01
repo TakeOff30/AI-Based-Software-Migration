@@ -1,7 +1,9 @@
 import argparse
+import hashlib
 import json
 import logging
 import os
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -14,7 +16,7 @@ from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
 from candidate_retrieval.datasets import FusedPairIndex, load_package_to_import
 from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
 from candidate_retrieval.datasets.import_map import SALM_IMPORT_MAP
-from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, for_name
+from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, PackageRef, for_name
 from candidate_retrieval.pipeline import CandidateProvider, CandidateRetrievalPipeline
 from candidate_retrieval.providers import (
     LibrariesIoProvider,
@@ -134,14 +136,60 @@ def load_import_map(data_dir: Path) -> dict[str, str]:
     return load_package_to_import(path) if path.exists() else {}
 
 
-def _codeql_rows(args: argparse.Namespace, ecosystem: Ecosystem, ref) -> list[dict[str, str]]:
+def _clean_head(repo: Path | str) -> str | None:
+    """The commit `repo` is checked out at, or None when its tree differs from that commit."""
+
+    def git(*args: str) -> str:
+        # The repo is often mounted into a container whose user does not own it.
+        return subprocess.run(
+            ["git", "-c", f"safe.directory={Path(repo).resolve()}", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    try:
+        head, changes = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        logger.warning("No git commit for %s (%s)", repo, exc)
+        return None
+    return None if changes else head
+
+
+def recorded_codeql_rows(
+    analyzer: CodeQLAnalyzer,
+    ecosystem: Ecosystem,
+    ref: PackageRef,
+    repo: Path | str,
+    store: SnapshotStore,
+) -> list[dict[str, str]]:
+    """CodeQL usage rows, kept in the snapshot store per commit and query.
+
+    Java extraction downloads dependency jars from Maven Central, so the rows depend on
+    the network like any registry lookup. A repo with uncommitted changes is analysed
+    fresh and not recorded, because no commit names what was analysed.
+    """
+    prefixes = ecosystem.code_prefixes(ref)
+    logger.info("CodeQL analysis repo=%s prefixes=%s", repo, prefixes)
+
+    def analyse() -> list[dict[str, str]]:
+        return analyzer.analyse(repo, prefixes, label=ref.name)
+
+    commit = _clean_head(repo)
+    if commit is None:
+        logger.info("CodeQL rows for %s are not recorded: no clean commit", repo)
+        return analyse()
+    query = hashlib.sha256(ecosystem.codeql_query(prefixes).encode("utf-8")).hexdigest()[:16]
+    return store.fetch("codeql", f"{ecosystem.name}/{commit}/{query}", analyse)
+
+
+def _codeql_rows(
+    args: argparse.Namespace, ecosystem: Ecosystem, ref: PackageRef, store: SnapshotStore
+) -> list[dict[str, str]]:
     if args.skip_codeql:
         logger.info("Skipping CodeQL analysis")
         return []
-
-    prefixes = ecosystem.code_prefixes(ref)
-    logger.info("CodeQL analysis repo=%s prefixes=%s", args.target_repo, prefixes)
-    return CodeQLAnalyzer(ecosystem).analyse(args.target_repo, prefixes, label=ref.name)
+    return recorded_codeql_rows(CodeQLAnalyzer(ecosystem), ecosystem, ref, args.target_repo, store)
 
 
 def _corpus_dir(args: argparse.Namespace) -> Path:
@@ -237,7 +285,7 @@ def main() -> int:
         ranking_weights=ranking_config.weight_values(),
     )
 
-    codeql_rows = _codeql_rows(args, ecosystem, ref)
+    codeql_rows = _codeql_rows(args, ecosystem, ref, store)
     logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
 
     llm = (

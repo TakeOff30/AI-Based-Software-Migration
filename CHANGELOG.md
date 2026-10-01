@@ -110,6 +110,8 @@
 
 ### Fixed
 
+- **Candidate retrieval replays offline.** `codeql pack install` contacted the registry on every query even with the packs cached, so a `--network none` replay failed; it now runs only when `codeql resolve library-path` cannot resolve the pack. CodeQL usage rows are recorded in the snapshot store per commit and query (`main.recorded_codeql_rows`), because the Java extractor downloads dependency jars and found 0 rows offline against 71 online. Maven runs also failed outright: `MavenEcosystem` was built without a `JarClassLister`, and `services.api_surface.MavenJarClassLister` now provides one.
+
 - **`candidate_retrieval.main` could not be imported.** It (and `build_corpus.py`) imported `utils.log_redaction.install_secret_redaction`, which was never committed. `utils/log_redaction.py` now masks `api_key=...` in every log record, since httpx logs request URLs at INFO and Libraries.io takes its key as a query parameter.
 
 - **Verification ran in pytest last-failed mode.** `Shokr/orderingSystem` configures `--lf`; the `.pytest_cache` written by the validator's runs stayed in the mounted repo, so the final Docker verification re-ran only the 6 previously failing tests ("skipped 5 files") and reported a pass without executing the other 9. `tools/execution.clear_test_caches` now removes every `.pytest_cache` under the repo before each in-loop run and before the final verification, matching upstream's fresh-container semantics. Audit of all result files: this was the only affected task, in both variants.

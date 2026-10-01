@@ -106,6 +106,12 @@ and their drop reasons included; `run()` returns the top `k` and the evidence th
 | `record` | calls through once, keeps every answer | DuckDuckGo + every hit written to the corpus |
 | `replay` | serves recorded answers only, fails on a miss | BM25 over the frozen corpus |
 
+CodeQL rows are recorded too, under the repo's commit and a hash of the query. Java
+extraction (`--build-mode=none`) downloads the project's dependency jars from Maven
+Central to resolve types; offline it found 0 usage rows where online it found 71, so a
+Maven replay must not re-run it. A repo with uncommitted changes is analysed fresh and
+not recorded.
+
 The corpus below is only read with `--llm-discovery`. It holds web pages, not
 migration records, so recovering a library that has no recorded migration history is
 still the agent's own work.

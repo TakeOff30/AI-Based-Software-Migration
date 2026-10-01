@@ -35,7 +35,12 @@ from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
 from candidate_retrieval.datasets import FusedPairIndex
 from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef, for_name
-from candidate_retrieval.main import DEFAULT_SNAPSHOT_DIR, build_pipeline, load_import_map
+from candidate_retrieval.main import (
+    DEFAULT_SNAPSHOT_DIR,
+    build_pipeline,
+    load_import_map,
+    recorded_codeql_rows,
+)
 from candidate_retrieval.models import CandidateFeatures, LibraryCandidate
 from candidate_retrieval.pipeline import PipelineTrace
 from candidate_retrieval.ranking import FeatureCollector
@@ -273,12 +278,17 @@ def checkout_parent(migration: Migration, repos_dir: Path) -> Path:
 
 
 def usage_members(
-    analyzer: CodeQLAnalyzer, ecosystem: Ecosystem, ref: PackageRef, repo: Path, source_apis: tuple[str, ...]
+    analyzer: CodeQLAnalyzer,
+    ecosystem: Ecosystem,
+    ref: PackageRef,
+    repo: Path,
+    source_apis: tuple[str, ...],
+    store: SnapshotStore,
 ) -> tuple[list[str], dict]:
     """CodeQL's used members; PyMigBench's `source_apis` when CodeQL finds none."""
     expected = sorted({api.rsplit(".", 1)[-1] for api in source_apis})
     try:
-        rows = analyzer.analyse(repo, ecosystem.code_prefixes(ref), label=ref.name)
+        rows = recorded_codeql_rows(analyzer, ecosystem, ref, repo, store)
         status = "ok" if rows else "empty"
     except (subprocess.CalledProcessError, ValueError, OSError) as exc:
         logger.error("CodeQL failed on %s: %s", repo, exc)
@@ -431,7 +441,9 @@ def main() -> int:
                     if version is None:
                         raise LookupError(f"no release of {migration.source} before {commit_date}")
                     ref = PackageRef(ecosystem.name, migration.source, version)
-                    members, codeql = usage_members(analyzer, ecosystem, ref, repo, migration.source_apis)
+                    members, codeql = usage_members(
+                        analyzer, ecosystem, ref, repo, migration.source_apis, store
+                    )
                     source_features = source_metrics.features_for(ref)
                     held_out = prior.holdout({(ecosystem.name, migration.source, migration.target)})
 
