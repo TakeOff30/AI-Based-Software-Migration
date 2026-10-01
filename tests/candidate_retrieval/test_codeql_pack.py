@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -12,6 +12,31 @@ def no_pack_install():
     """`codeql pack install` needs the CLI; the pack layout is what we assert on."""
     with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
         yield run
+
+
+def _commands(run) -> list[list[str]]:
+    return [call.args[0][:3] for call in run.call_args_list]
+
+
+class TestPackInstall:
+    """`codeql pack install` contacts the registry even when every pack is cached."""
+
+    def test_installed_dependencies_are_not_installed_again(self, tmp_path: Path):
+        with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
+            run.return_value = MagicMock(returncode=0)
+            CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path).prepare_query_pack(["yaml"], label="pyyaml")
+
+        assert _commands(run) == [["codeql", "resolve", "library-path"]]
+
+    def test_missing_dependencies_are_installed(self, tmp_path: Path):
+        with patch("candidate_retrieval.codeql_analysis.subprocess.run") as run:
+            run.return_value = MagicMock(returncode=1)
+            CodeQLAnalyzer(PyPIEcosystem(), output_dir=tmp_path).prepare_query_pack(["yaml"], label="pyyaml")
+
+        assert _commands(run) == [
+            ["codeql", "resolve", "library-path"],
+            ["codeql", "pack", "install"],
+        ]
 
 
 class TestPrepareQueryPack:
