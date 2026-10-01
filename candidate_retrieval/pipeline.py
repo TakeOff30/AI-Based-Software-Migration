@@ -1,38 +1,41 @@
-"""Assembles candidates from every source, then hands them to the gate and ranker.
+"""Assembles candidates from every provider, then hands them to the gate and ranker.
 
-Candidate generation is deliberately split in two. Safer versions of the same
-library are a computation over OSV ranges. Substitutes come from web discovery,
-which is where the cold-start claim lives. Neither stage ranks: ordering is a
-deterministic function of security metrics applied afterwards.
+Each provider turns one data source into candidates plus the evidence they cite.
+No provider ranks: ordering is a deterministic function of security metrics
+applied afterwards.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Protocol
+from dataclasses import dataclass, replace
+from typing import Iterable, Protocol
 
-from candidate_retrieval.ecosystems import Ecosystem, PackageRef
-from candidate_retrieval.models import (
-    LibrariesIoHit,
-    LibraryCandidate,
-    LibraryCandidateList,
-    RelationLabel,
-    SearchQueries,
-    WebCandidate,
-)
+from candidate_retrieval.ecosystems import PackageRef
+from candidate_retrieval.models import Evidence, LibraryCandidate, LibraryCandidateList
 from candidate_retrieval.ranking.features import FeatureCollector
-from candidate_retrieval.run import discover_web_candidates
-from candidate_retrieval.services.osv import OSVService
 
 logger = logging.getLogger(__name__)
+
+
+class CandidateProvider(Protocol):
+    """One source of candidates. Returns them with the `Evidence` their ids point to."""
+
+    def candidates(self, source: PackageRef) -> LibraryCandidateList: ...
+
+
+class LatestRelease(Protocol):
+    def latest_version(self, name: str) -> str | None: ...
 
 
 class CandidateGate(Protocol):
     """Decides which candidates are plausible substitutes, before any ranking."""
 
-    def apply(
+    def evaluate(
         self, source: PackageRef, candidates: list[LibraryCandidate]
-    ) -> list[LibraryCandidate]: ...
+    ) -> list[LibraryCandidate]:
+        """Every candidate, each carrying its `GateResult`."""
+        ...
 
 
 class CandidateRanker(Protocol):
@@ -41,89 +44,104 @@ class CandidateRanker(Protocol):
     def rank(self, candidates: list[LibraryCandidate]) -> list[LibraryCandidate]: ...
 
 
+def merge_by_key(found: Iterable[LibraryCandidateList]) -> LibraryCandidateList:
+    """One candidate per (name, version), citing everything that named it.
+
+    The first provider to name a candidate sets its kind and relation label.
+    """
+    merged: dict[tuple[str, str | None], LibraryCandidate] = {}
+    evidence: dict[str, Evidence] = {}
+    for candidate_list in found:
+        for item in candidate_list.evidence:
+            evidence.setdefault(item.id, item)
+        for candidate in candidate_list.candidates:
+            existing = merged.get(candidate.key)
+            if existing is None:
+                merged[candidate.key] = candidate
+                continue
+            merged[candidate.key] = existing.model_copy(
+                update={
+                    "sources": list(dict.fromkeys(existing.sources + candidate.sources)),
+                    "evidence_ids": list(
+                        dict.fromkeys(existing.evidence_ids + candidate.evidence_ids)
+                    ),
+                }
+            )
+    return LibraryCandidateList(candidates=list(merged.values()), evidence=list(evidence.values()))
+
+
+@dataclass
+class PipelineTrace:
+    """Every stage's output for one source, for evaluation and debugging."""
+
+    generated: LibraryCandidateList
+    #: Every generated candidate with its gate result, kept or dropped.
+    evaluated: list[LibraryCandidate]
+    ranked: list[LibraryCandidate]
+
+
 class CandidateRetrievalPipeline:
     def __init__(
         self,
-        ecosystem: Ecosystem,
         *,
-        osv: OSVService,
+        providers: list[CandidateProvider],
+        releases: LatestRelease,
         gate: CandidateGate,
         features: FeatureCollector,
         ranker: CandidateRanker,
     ):
-        self._ecosystem = ecosystem
-        self._osv = osv
+        self._providers = list(providers)
+        self._releases = releases
         self._gate = gate
         self._features = features
         self._ranker = ranker
 
-    def version_candidates(self, source: PackageRef) -> list[LibraryCandidate]:
-        """Clean releases of the same library, straight from advisory ranges."""
-        return [
-            LibraryCandidate(
-                ref=PackageRef(self._ecosystem.name, source.name, version),
-                kind="version",
-                sources=["osv"],
-                relation_label=RelationLabel.VERSION_UPGRADE,
-            )
-            for version in self._osv.fixed_versions_after(source)
-        ]
+    def _pin(self, candidate: LibraryCandidate) -> LibraryCandidate:
+        """Pin an unversioned candidate to its latest release, so its metrics can be measured.
 
-    def substitution_candidates(
-        self,
-        source: PackageRef,
-        web_candidates: list[WebCandidate],
-    ) -> list[LibraryCandidate]:
-        candidates = []
-        for found in web_candidates:
-            if found.name == source.name:
-                continue
-            candidates.append(
-                LibraryCandidate(
-                    ref=PackageRef(self._ecosystem.name, found.name, found.version),
-                    kind="substitution",
-                    sources=["web"],
-                    relation_label=found.relation_label,
-                    evidence_ids=list(found.evidence_ids),
-                )
-            )
-        return candidates
+        Without a version no advisory, dependency or Scorecard lookup applies, and an
+        unmeasured candidate would score as perfectly safe.
+        """
+        if candidate.ref.version is not None:
+            return candidate
+        try:
+            latest = self._releases.latest_version(candidate.ref.name)
+        except Exception as exc:
+            logger.warning("No latest release for %s (%s); left unpinned", candidate.ref.name, exc)
+            return candidate
+        if latest is None:
+            return candidate
+        return candidate.model_copy(update={"ref": replace(candidate.ref, version=latest)})
 
-    def run(
-        self,
-        source: PackageRef,
-        *,
-        search_queries: SearchQueries,
-        libraries_io_hits: list[LibrariesIoHit],
-        capabilities: list[str] | None = None,
-        codeql_rows: list[dict[str, str]] | None = None,
-        top_k: int = 10,
-        known_evidence_ids: set[str] | None = None,
-        callbacks: list | None = None,
-    ) -> LibraryCandidateList:
-        web_candidates = discover_web_candidates(
-            self._ecosystem,
-            source.name,
-            source.version or "",
-            search_queries,
-            libraries_io_hits,
-            capabilities=capabilities,
-            codeql_rows=codeql_rows,
-            top_k=top_k,
-            known_evidence_ids=known_evidence_ids,
-            callbacks=callbacks,
+    def _generate(self, source: PackageRef) -> LibraryCandidateList:
+        # Pinned per provider, before the merge, so a name one provider gives bare and
+        # another gives at its latest version ends up as one candidate.
+        return merge_by_key(
+            found.model_copy(update={"candidates": [self._pin(c) for c in found.candidates]})
+            for found in (provider.candidates(source) for provider in self._providers)
         )
 
-        candidates = self.version_candidates(source) + self.substitution_candidates(
-            source, web_candidates
-        )
+    def trace(self, source: PackageRef) -> PipelineTrace:
+        generated = self._generate(source)
         logger.info(
-            "Generated %d candidates before gating for %s", len(candidates), source.name
+            "Generated %d candidates before gating for %s", len(generated.candidates), source.name
         )
 
-        gated = self._gate.apply(source, candidates)
+        evaluated = self._gate.evaluate(source, generated.candidates)
+        kept = [candidate for candidate in evaluated if candidate.gate.passed]
+        logger.info("Gate kept %d of %d candidates", len(kept), len(evaluated))
         # Metrics are collected only for survivors: the gate answers "is this a
         # substitute at all", which no security number can decide.
-        measured = self._features.annotate(source, gated)
-        ranked = self._ranker.rank(measured)
-        return LibraryCandidateList(candidates=ranked[:top_k])
+        measured = self._features.annotate(source, kept)
+        return PipelineTrace(
+            generated=generated, evaluated=evaluated, ranked=self._ranker.rank(measured)
+        )
+
+    def run(self, source: PackageRef, *, top_k: int = 10) -> LibraryCandidateList:
+        trace = self.trace(source)
+        top = trace.ranked[:top_k]
+        cited = {evidence_id for candidate in top for evidence_id in candidate.evidence_ids}
+        return LibraryCandidateList(
+            candidates=top,
+            evidence=[item for item in trace.generated.evidence if item.id in cited],
+        )

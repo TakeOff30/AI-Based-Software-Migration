@@ -15,28 +15,31 @@ from candidate_retrieval.datasets import FusedPairIndex, load_package_to_import
 from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
 from candidate_retrieval.datasets.import_map import SALM_IMPORT_MAP
 from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, for_name
-from candidate_retrieval.graph.keyword_extractor import extract_keywords
-from candidate_retrieval.pipeline import CandidateRetrievalPipeline
+from candidate_retrieval.pipeline import CandidateProvider, CandidateRetrievalPipeline
+from candidate_retrieval.providers import (
+    LibrariesIoProvider,
+    LlmWebProvider,
+    OsvVersionProvider,
+    PriorProvider,
+)
 from candidate_retrieval.ranking import (
     AnalogicalGate,
-    EmptyPrior,
     FeatureCollector,
+    RankingConfig,
     SecurityScorer,
 )
 from candidate_retrieval.ranking.config import load_ranking_config
 from candidate_retrieval.services import (
     DepsDevService,
     ExploitabilityService,
+    LibrariesIoService,
     MavenApiSurface,
     OSVService,
     PyPIApiSurface,
     RegistryService,
-    search_libraries,
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
-from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
 from utils.log_redaction import install_secret_redaction
-from tools.search_backend import set_search_backend
 
 logging.basicConfig(
     level=logging.INFO,
@@ -101,19 +104,24 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Ignore the co-migration prior; every pair looks cold-start.",
     )
+    parser.add_argument(
+        "--llm-discovery",
+        action="store_true",
+        help="Also run LLM web discovery (off by default; see the README for why).",
+    )
     return parser.parse_args()
 
 
-def _load_prior(args: argparse.Namespace):
-    """The prior is a gate feature and a tie-break, never a requirement.
+def _load_prior(args: argparse.Namespace) -> FusedPairIndex:
+    """The prior is a candidate source and a tie-break, never a requirement.
 
-    Its absence is a supported configuration, not an error: a pair with no recorded
-    migration history is exactly the cold-start case web discovery exists to cover.
+    Its absence is a supported configuration, not an error: an empty index proposes
+    nothing and gives every pair zero support, which is the cold-start case.
     """
     path = Path(args.data_dir) / PRIOR_FILENAME
     if args.no_prior or not path.exists():
         logger.info("Running without a co-migration prior (%s)", path)
-        return EmptyPrior()
+        return FusedPairIndex()
 
     prior = FusedPairIndex.load(path)
     logger.info("Loaded co-migration prior: %s", prior.stats())
@@ -148,6 +156,9 @@ def _install_search_backend(args: argparse.Namespace) -> tuple[str | None, set[s
     if args.mode != SnapshotMode.REPLAY.value:
         return None, None
 
+    from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
+    from tools.search_backend import set_search_backend
+
     corpus = FrozenCorpus.open(_corpus_dir(args))
     set_search_backend(CorpusSearchBackend(corpus))
     logger.info("Replaying against corpus %s (%d documents)", corpus.corpus_id, corpus.size)
@@ -160,12 +171,53 @@ def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
     return PyPIApiSurface(ecosystem, store)
 
 
+def build_pipeline(
+    ecosystem: Ecosystem,
+    store: SnapshotStore,
+    *,
+    prior: FusedPairIndex,
+    source_members: list[str],
+    config: RankingConfig,
+    extra_providers: list[CandidateProvider] | None = None,
+) -> CandidateRetrievalPipeline:
+    """The deterministic pipeline; `extra_providers` is where the LLM provider plugs in."""
+    osv = OSVService(ecosystem, store)
+    deps_dev = DepsDevService(ecosystem, store)
+    registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
+    return CandidateRetrievalPipeline(
+        providers=[
+            OsvVersionProvider(ecosystem, osv),
+            PriorProvider(ecosystem, prior),
+            LibrariesIoProvider(ecosystem, LibrariesIoService(ecosystem, store)),
+            *(extra_providers or []),
+        ],
+        releases=registry,
+        gate=AnalogicalGate(
+            ecosystem,
+            api_surface=_api_surface(ecosystem, store),
+            source_members=source_members,
+            prior=prior,
+            health=registry,
+            config=config,
+        ),
+        features=FeatureCollector(
+            ecosystem,
+            osv=osv,
+            deps_dev=deps_dev,
+            exploitability=ExploitabilityService(store),
+        ),
+        ranker=SecurityScorer(config),
+    )
+
+
 def main() -> int:
     args = _parse_args()
     ecosystem = for_name(args.ecosystem, import_map=_load_import_map(args))
     ref = ecosystem.ref(args.library_name, args.library_version)
 
-    corpus_id, known_evidence_ids = _install_search_backend(args)
+    corpus_id, known_evidence_ids = (
+        _install_search_backend(args) if args.llm_discovery else (None, None)
+    )
     store = SnapshotStore(
         root=Path(args.snapshot_dir) / "store",
         snapshot_id=args.snapshot_id,
@@ -175,7 +227,7 @@ def main() -> int:
     recorder = ManifestRecorder(
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
-        model=os.getenv("MODEL", "unknown"),
+        model=os.getenv("MODEL", "unknown") if args.llm_discovery else None,
         corpus_id=corpus_id,
         ranking_weights=ranking_config.weight_values(),
     )
@@ -183,48 +235,28 @@ def main() -> int:
     codeql_rows = _codeql_rows(args, ecosystem, ref)
     logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
 
-    semantic, search_queries = extract_keywords(
-        codeql_rows, ref.name, args.library_version, k_queries=6
-    )
-    libraries_io_hits = search_libraries(
-        semantic.keywords, platform=ecosystem.libraries_io_platform
-    )
-
-    osv = OSVService(ecosystem, store)
-    deps_dev = DepsDevService(ecosystem, store)
-    registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
-
-    pipeline = CandidateRetrievalPipeline(
-        ecosystem,
-        osv=osv,
-        gate=AnalogicalGate(
+    llm = (
+        LlmWebProvider(
             ecosystem,
-            api_surface=_api_surface(ecosystem, store),
-            source_members=[row["memberName"] for row in codeql_rows if row.get("memberName")],
-            prior=_load_prior(args),
-            health=registry,
-            config=ranking_config,
-        ),
-        features=FeatureCollector(
-            ecosystem,
-            osv=osv,
-            deps_dev=deps_dev,
-            exploitability=ExploitabilityService(store),
-        ),
-        ranker=SecurityScorer(ranking_config),
-    )
-
-    try:
-        candidates = pipeline.run(
-            ref,
-            search_queries=search_queries,
-            libraries_io_hits=libraries_io_hits,
-            capabilities=semantic.capabilities,
             codeql_rows=codeql_rows,
             top_k=args.top_k,
             known_evidence_ids=known_evidence_ids,
             callbacks=[recorder.callback_handler(stage="candidate_retrieval")],
         )
+        if args.llm_discovery
+        else None
+    )
+    pipeline = build_pipeline(
+        ecosystem,
+        store,
+        prior=_load_prior(args),
+        source_members=[row["memberName"] for row in codeql_rows if row.get("memberName")],
+        config=ranking_config,
+        extra_providers=[llm] if llm else None,
+    )
+
+    try:
+        candidates = pipeline.run(ref, top_k=args.top_k)
     except Exception as exc:
         recorder.record_error(f"{type(exc).__name__}: {exc}")
         recorder.set_store_hashes(store.content_hashes())
@@ -234,22 +266,18 @@ def main() -> int:
     recorder.set_store_hashes(store.content_hashes())
     manifest_path = recorder.write(args.manifest or _default_manifest_path(args))
 
-    print(
-        json.dumps(
-            {
-                "ecosystem": ecosystem.name,
-                "source": {"name": ref.name, "version": args.library_version},
-                "snapshot_id": args.snapshot_id,
-                "corpus_id": corpus_id,
-                "manifest": str(manifest_path),
-                "codeql_rows": len(codeql_rows),
-                "keywords": semantic.model_dump(),
-                "candidates": candidates.model_dump(),
-            },
-            indent=2,
-            default=str,
-        )
-    )
+    output = {
+        "ecosystem": ecosystem.name,
+        "source": {"name": ref.name, "version": args.library_version},
+        "snapshot_id": args.snapshot_id,
+        "corpus_id": corpus_id,
+        "manifest": str(manifest_path),
+        "codeql_rows": len(codeql_rows),
+        "candidates": candidates.model_dump(),
+    }
+    if llm and llm.semantic:
+        output["keywords"] = llm.semantic.model_dump()
+    print(json.dumps(output, indent=2, default=str))
     logger.info("Pipeline complete: %d candidates", len(candidates.candidates))
     return 0
 

@@ -39,7 +39,8 @@ class ToolCallRecord(BaseModel):
 class RunManifest(BaseModel):
     snapshot_id: str
     mode: SnapshotMode
-    model: str
+    #: None when the run used no LLM, which is the default.
+    model: str | None = None
     started_at: datetime
     finished_at: datetime
     corpus_id: str | None = None
@@ -62,7 +63,7 @@ class ManifestRecorder:
         *,
         snapshot_id: str,
         mode: SnapshotMode,
-        model: str,
+        model: str | None = None,
         corpus_id: str | None = None,
         ranking_weights: dict[str, float] | None = None,
     ):

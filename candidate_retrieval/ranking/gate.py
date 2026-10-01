@@ -71,10 +71,16 @@ class AnalogicalGate:
         self._config = config or load_ranking_config()
         self._propose_mapping = propose_mapping
 
+    def evaluate(
+        self, source: PackageRef, candidates: list[LibraryCandidate]
+    ) -> list[LibraryCandidate]:
+        """Every candidate with its `GateResult`, the dropped ones included."""
+        return [self._evaluate(source, candidate) for candidate in candidates]
+
     def apply(
         self, source: PackageRef, candidates: list[LibraryCandidate]
     ) -> list[LibraryCandidate]:
-        evaluated = [self._evaluate(source, candidate) for candidate in candidates]
+        evaluated = self.evaluate(source, candidates)
         kept = [candidate for candidate in evaluated if candidate.gate.passed]
         logger.info("Gate kept %d of %d candidates", len(kept), len(evaluated))
         return kept

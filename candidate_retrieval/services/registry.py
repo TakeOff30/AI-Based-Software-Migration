@@ -7,10 +7,12 @@ A yanked PyPI release or a relocated Maven artifact is a free, deterministic
 from __future__ import annotations
 
 import logging
+from xml.etree import ElementTree
 
 import httpx
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
+from candidate_retrieval.services.api_surface import MAVEN_CENTRAL
 from candidate_retrieval.snapshot import SnapshotStore
 
 logger = logging.getLogger(__name__)
@@ -21,7 +23,7 @@ SOURCE = "registry"
 
 
 class RegistryService:
-    """Yank and typosquat checks for both ecosystems."""
+    """Yank and typosquat checks, and the latest release, for both ecosystems."""
 
     def __init__(
         self,
@@ -54,6 +56,54 @@ class RegistryService:
 
         payload = self._store.fetch(SOURCE, key, fetch)
         return bool((payload.get("info") or {}).get("yanked"))
+
+    def latest_version(self, name: str) -> str | None:
+        """The newest stable release, or None when the registry does not know the package."""
+        if self._ecosystem.name == "maven":
+            stable = [v for v in self._maven_versions(name) if not self._ecosystem.is_prerelease(v)]
+            return max(stable, key=self._ecosystem.version_key, default=None)
+        return self._pypi_project(name).get("latest")
+
+    def release_dates(self, name: str) -> dict[str, str]:
+        """PyPI only: each release's first upload time, ISO 8601."""
+        return self._pypi_project(name).get("released", {})
+
+    def _pypi_project(self, name: str) -> dict:
+        def fetch() -> dict:
+            with httpx.Client(timeout=self._timeout) as client:
+                response = client.get(f"{PYPI_URL}/{name}/json", follow_redirects=True)
+                if response.status_code == 404:
+                    return {}
+                response.raise_for_status()
+                payload = response.json()
+            return {
+                "latest": payload["info"]["version"],
+                "released": {
+                    version: min(file["upload_time_iso_8601"] for file in files)
+                    for version, files in payload["releases"].items()
+                    if files
+                },
+            }
+
+        return self._store.fetch(SOURCE, f"pypi/{name}/project", fetch)
+
+    def _maven_versions(self, name: str) -> list[str]:
+        group, artifact = self._ecosystem.canonical(name).split(":")
+
+        def fetch() -> list[str]:
+            url = f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/maven-metadata.xml"
+            with httpx.Client(timeout=self._timeout) as client:
+                response = client.get(url, follow_redirects=True)
+                if response.status_code == 404:
+                    return []
+                response.raise_for_status()
+            return [
+                node.text.strip()
+                for node in ElementTree.fromstring(response.text).iter("version")
+                if node.text and node.text.strip()
+            ]
+
+        return self._store.fetch(SOURCE, f"maven/{name}/versions", fetch)
 
     def is_typosquat(self, source: PackageRef, ref: PackageRef) -> bool:
         """A near-miss of the source name that is not the source itself."""

@@ -3,11 +3,15 @@ import os
 
 import httpx
 
+from candidate_retrieval.ecosystems import Ecosystem
 from candidate_retrieval.models import LibrariesIoHit
+from candidate_retrieval.snapshot import SnapshotStore
 
 logger = logging.getLogger(__name__)
 
-SEARCH_URL = "https://libraries.io/api/search"
+API_URL = "https://libraries.io/api"
+SEARCH_URL = f"{API_URL}/search"
+SOURCE = "libraries_io"
 _PLATFORM_PARAM = {"pypi": "PyPI", "npm": "NPM", "maven": "Maven", "rubygems": "RubyGems"}
 
 
@@ -118,3 +122,56 @@ def search_libraries(
 
     logger.info("Libraries.io search complete: %d unique hits", len(merged))
     return merged
+
+
+class LibrariesIoService:
+    """A project's own keywords, and the projects sharing each one, via the snapshot store."""
+
+    def __init__(
+        self,
+        ecosystem: Ecosystem,
+        store: SnapshotStore,
+        *,
+        api_key: str | None = None,
+        per_page: int = 10,
+        timeout: float = 15.0,
+    ):
+        self._ecosystem = ecosystem
+        self._store = store
+        self._api_key = os.getenv("LIBRARIES_IO_API_KEY", "") if api_key is None else api_key
+        self._per_page = per_page
+        self._timeout = timeout
+
+    @property
+    def _platform(self) -> str:
+        return self._ecosystem.libraries_io_platform
+
+    def keywords(self, name: str) -> list[str]:
+        def fetch() -> list[str]:
+            params = {"api_key": self._api_key} if self._api_key else {}
+            # Names are case-insensitive there: `pyyaml` redirects to `PyYAML`.
+            with httpx.Client(timeout=self._timeout, follow_redirects=True) as client:
+                response = client.get(f"{API_URL}/{self._platform}/{name}", params=params)
+                if response.status_code == 404:
+                    return []
+                response.raise_for_status()
+                return [str(keyword) for keyword in response.json().get("keywords") or []]
+
+        return self._store.fetch(SOURCE, f"project/{self._platform}/{name}", fetch)
+
+    def search(self, keyword: str) -> list[LibrariesIoHit]:
+        def fetch() -> list[dict]:
+            if not self._api_key:
+                raise RuntimeError("Libraries.io search needs LIBRARIES_IO_API_KEY")
+            with httpx.Client(timeout=self._timeout) as client:
+                hits = _fetch_keyword(
+                    client,
+                    keyword,
+                    platform=self._platform,
+                    per_page=self._per_page,
+                    api_key=self._api_key,
+                )
+            return [hit.model_dump() for hit in hits]
+
+        key = f"search/{self._platform}/{keyword}?per_page={self._per_page}"
+        return [LibrariesIoHit(**hit) for hit in self._store.fetch(SOURCE, key, fetch)]

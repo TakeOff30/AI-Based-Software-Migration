@@ -2,10 +2,9 @@
 
 Migrations that people actually performed are strong evidence that two libraries
 substitute for each other — the signal every mining-based recommender is built on
-(Teyton et al. 2012; He et al. 2021). It is used here only as a *gate feature and a
-tie-break*, never as a candidate source: a pair with no recorded history is exactly
-the cold-start case the web-search agents exist to cover, and it must not be
-penalised for being absent here.
+(Teyton et al. 2012; He et al. 2021). It proposes candidates (`providers.PriorProvider`)
+and breaks ranking ties, but is never a requirement: a pair with no recorded history is
+the cold-start case, and it must not be penalised for being absent here.
 
 Support is directional. `requests -> httpx` being common says nothing about the
 reverse, and SALM's directionality analysis found migrations are largely one-way.
