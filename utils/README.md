@@ -15,7 +15,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS_ffffff.log` (mirrored to st
 
 `PipelineEventCallbackHandler` mirrors LangChain callback events into the run log:
 
-- LLM start/end/error; `LLM END` also shows why the reply ended and what it carried (`finish=length content_chars=0 tool_calls=0 invalid_tool_calls=1`), from `finish_reason` (OpenAI-compatible) or `done_reason` (Ollama)
+- LLM start/end/error; `LLM END` also shows why the reply ended and what it carried (`finish=length content_chars=0 tool_calls=0 invalid_tool_calls=1`), from `finish_reason` (OpenAI-compatible) or `done_reason` (Ollama), and the names of the tools the reply called (`called=[read_file, compute_diff]`; a call to a tool the agent lacks is answered by the tool node without a `TOOL CALL` line)
 - Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 

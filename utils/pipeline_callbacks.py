@@ -97,11 +97,15 @@ def _reply_shape(response: LLMResult) -> str:
         return "finish=<none>"
     metadata = message.response_metadata or {}
     finish = metadata.get("finish_reason") or metadata.get("done_reason") or "<none>"
-    return (
+    tool_calls = getattr(message, "tool_calls", [])
+    shape = (
         f"finish={finish} content_chars={len(message.text)} "
-        f"tool_calls={len(getattr(message, 'tool_calls', []))} "
+        f"tool_calls={len(tool_calls)} "
         f"invalid_tool_calls={len(getattr(message, 'invalid_tool_calls', []))}"
     )
+    if tool_calls:
+        shape += f" called=[{', '.join(call['name'] for call in tool_calls)}]"
+    return shape
 
 
 class PipelineEventCallbackHandler(BaseCallbackHandler):
