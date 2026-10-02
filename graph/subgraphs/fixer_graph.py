@@ -29,7 +29,9 @@ from utils.agent_utils import (
     DEFAULT_SUBAGENT_NUM_PREDICT,
     extract_first_json_object,
     invoke_with_provider_retry,
+    is_recoverable_llm_tool_call_error,
     make_chat_model,
+    sanitize_llm_error_for_repair,
     stream_agent_to_completion,
 )
 from utils.budget_tracker import BudgetTracker
@@ -167,6 +169,36 @@ def _render_manifest(state: FixerGraphState) -> str:
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
 
 
+_TOOL_CALL_REPAIR_ATTEMPTS = 2
+
+
+def _invoke_migrator_with_tool_call_repair(
+    agent: Any, user_message: str, invoke_config: dict[str, Any]
+) -> list[BaseMessage]:
+    """Run the migrator; when the provider cannot parse a tool call, run it again with the error.
+
+    gpt-oss put prose before a tool call's JSON and Ollama rejected the turn; without a retry the
+    whole fixer handoff failed. An unchanged retry would replay the same turn at temperature 0,
+    so the retry message names the error.
+    """
+    message, repairs = user_message, 0
+    while True:
+        try:
+            return invoke_with_provider_retry(
+                lambda: _invoke_migrator_collecting_messages(agent, message, invoke_config)
+            )
+        except Exception as exc:
+            repairs += 1
+            if repairs > _TOOL_CALL_REPAIR_ATTEMPTS or not is_recoverable_llm_tool_call_error(exc):
+                raise
+            logger.warning("fixer tool call could not be parsed; retrying (%d): %s", repairs, exc)
+            message = (
+                f"{user_message}\n\nYour previous attempt's tool call could not be parsed by the provider:\n"
+                f"{sanitize_llm_error_for_repair(exc)}\nEmit each tool call with its arguments as valid "
+                "JSON only, with no text before or after them."
+            )
+
+
 def _retry_note(state: FixerGraphState) -> str:
     """Feedback for a retry pass. At temperature 0 an unchanged message replays the pass that
     just failed: qwen's fixer repeated the same 27,735-token turn without an edit three times."""
@@ -225,9 +257,7 @@ def propose_patches_node(
         config,
         recursion_limit=_migrator_recursion_limit(),
     )
-    messages = invoke_with_provider_retry(
-        lambda: _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
-    )
+    messages = _invoke_migrator_with_tool_call_repair(agent, user_message, invoke_config)
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
     ignored = _ignored_failure_signal(state)
     if ignored and not findings.get("essential_tool_outputs"):

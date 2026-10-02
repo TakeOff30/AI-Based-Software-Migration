@@ -671,3 +671,32 @@ def test_a_retry_pass_tells_the_fixer_its_previous_pass_made_no_edit(monkeypatch
     assert retry.startswith("Retry (pass 2 of 3):")
     assert "without a successful compute_diff" in retry
     assert retry[retry.index("\n\n") + 2:] == first
+
+
+def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkeypatch):
+    """gpt-oss put prose before a tool call's JSON; Ollama rejected it and the whole fixer handoff
+    failed as subagent_failure, costing the wave."""
+    from graph.subgraphs import fixer_graph
+
+    received = []
+
+    class _FakeAgent:
+        def stream(self, inputs, _config, *, stream_mode=None):
+            received.append(inputs["messages"][0]["content"])
+            if len(received) == 1:
+                raise RuntimeError(
+                    "error parsing tool call: raw='We don't have find tool.{\"file_path\": \"a.py\"}', "
+                    "err=invalid character 'W' looking for beginning of value (status code: -1)"
+                )
+            yield {"messages": [HumanMessage(content="task")]}
+
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "invoke_with_provider_retry", lambda call: call())
+    state = {"migration_spec": {"target_repo_path": "/tmp/target"}, "subgraph_pass": 1}
+
+    result = fixer_graph.propose_patches_node(state, {})
+
+    first, retry = received
+    assert "migrator_findings" in result
+    assert retry.startswith(first)
+    assert "could not be parsed" in retry and "invalid character 'W'" in retry
