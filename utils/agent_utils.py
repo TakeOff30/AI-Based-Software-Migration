@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
+from langchain.agents.structured_output import StructuredOutputError
 from langgraph.errors import GraphRecursionError
 
 from utils.budget_tracker import load_llm_timeout_seconds
@@ -44,6 +45,8 @@ class AgentRun:
 
     state: dict[str, Any] = field(default_factory=dict)
     recursion_limit_hit: bool = False
+    #: Raised by provider-native structured output when the final reply does not parse.
+    structured_output_error: StructuredOutputError | None = None
 
 
 def stream_agent_to_completion(
@@ -53,7 +56,8 @@ def stream_agent_to_completion(
     *,
     agent_name: str,
 ) -> AgentRun:
-    """Stream the agent's cumulative state so a recursion-limit stop keeps the work done so far."""
+    """Stream the agent's cumulative state so a recursion-limit stop or an unparseable final
+    reply keeps the work done so far."""
     run = AgentRun()
     try:
         for state in agent.stream(inputs, config, stream_mode="values"):
@@ -63,6 +67,14 @@ def stream_agent_to_completion(
         run.recursion_limit_hit = True
         logger.warning(
             "%s hit its recursion limit; keeping %d message(s): %s",
+            agent_name,
+            len(run.state.get("messages") or []),
+            exc,
+        )
+    except StructuredOutputError as exc:
+        run.structured_output_error = exc
+        logger.warning(
+            "%s gave a final reply that does not parse; keeping %d message(s): %s",
             agent_name,
             len(run.state.get("messages") or []),
             exc,

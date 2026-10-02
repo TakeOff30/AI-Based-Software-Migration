@@ -1501,3 +1501,51 @@ def test_structured_repair_fails_when_the_repair_turn_hits_the_limit_too():
             schema=ResearchDigest,
             agent_name="web-search-agent",
         )
+
+
+def test_structured_repair_reprompts_after_a_native_structured_output_parse_error():
+    """With provider-native structured output (ChatOllama) a bad reply raises inside the run;
+    gpt-oss's web-search handoff was lost after 10 searches instead of getting the repair turn."""
+    from langchain.agents.structured_output import StructuredOutputValidationError
+
+    from models import ResearchDigest
+
+    seen = []
+    research = [HumanMessage(content="task"), AIMessage(content="", tool_calls=[
+        {"name": "web_search", "args": {"query": "numpy NaN"}, "id": "call-1"}]),
+        ToolMessage(content="{}", tool_call_id="call-1")]
+    bad_reply = AIMessage(content='{"notes": [{"api": "np.NaN"}]}')
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append(inputs)
+            if len(seen) == 1:
+                yield {"messages": research}
+                raise StructuredOutputValidationError(
+                    "ResearchDigest", ValueError("notes.0.package_name Field required"), bad_reply)
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    *kept, failed, prompt = seen[1]["messages"]
+    assert kept == research and failed is bad_reply
+    assert "could not be parsed as valid ResearchDigest" in prompt.content
+    assert "package_name Field required" in prompt.content
+
+
+def test_budget_spent_message_does_not_name_an_output_tool():
+    """Under provider-native structured output there is no schema-named tool to call;
+    gpt-oss called a non-existent `ResearchDigest` tool when told to."""
+    from graph.orchestrator_delegate import _budget_spent_message
+    from models import ResearchDigest
+
+    text = _budget_spent_message(ResearchDigest, None).content
+
+    assert "output tool" not in text and "ResearchDigest" in text

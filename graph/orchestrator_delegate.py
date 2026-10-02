@@ -134,12 +134,14 @@ _STRUCTURED_REPAIR_RECURSION_LIMIT = 6
 
 
 def _budget_spent_message(schema: type[BaseModel], partial_hint: str | None) -> HumanMessage:
-    # ToolStrategy binds tool_choice="any": the answer is a call to the schema-named tool.
+    # Worded for both structured-output strategies: under ToolStrategy the answer is a call to
+    # the schema-named tool, under provider-native output it is a plain JSON reply (no such tool).
     hint = f" {partial_hint}" if partial_hint else ""
     return HumanMessage(
         content=(
-            f"Your tool budget is spent. Call the `{schema.__name__}` output tool now with what "
-            f"you have found so far; do not call any other tool. Empty lists are acceptable.{hint}"
+            f"Your tool budget is spent. Give your final {schema.__name__} answer now with what "
+            f"you have found so far; do not call any research or file tool. Empty lists are "
+            f"acceptable.{hint}"
         )
     )
 
@@ -168,6 +170,12 @@ def _invoke_agent_with_structured_repair(
         return parsed
 
     prior_messages = close_dangling_tool_calls(list(run.state.get("messages") or initial_messages))
+    failed_reply = run.structured_output_error
+    if failed_reply is not None:
+        # The unparseable reply is not in the snapshot; show it to the model with the error.
+        if not failed_reply.ai_message.tool_calls:
+            prior_messages.append(failed_reply.ai_message)
+        error = str(getattr(failed_reply, "source", failed_reply))
     if run.recursion_limit_hit:
         repair = _budget_spent_message(schema, partial_hint)
         repair_config = {**config, "recursion_limit": _STRUCTURED_REPAIR_RECURSION_LIMIT}
@@ -186,7 +194,10 @@ def _invoke_agent_with_structured_repair(
     if parsed2 is not None:
         return parsed2
 
-    last_error = "recursion limit hit again" if repair_run.recursion_limit_hit else error2 or error
+    if repair_run.recursion_limit_hit:
+        last_error = "recursion limit hit again"
+    else:
+        last_error = str(repair_run.structured_output_error or error2 or error)
     raise SubagentOutputError(
         agent_name,
         f"{agent_name} returned unparseable structured output after repair. "
