@@ -676,3 +676,14 @@ def test_a_failed_patch_leaves_the_file_byte_for_byte_unchanged(tmp_path):
     assert result["status"] == "error"
     assert target.read_bytes() == _CRLF_SOURCE
     assert sorted(p.name for p in target.parent.iterdir()) == ["config.py"]
+
+
+def test_compute_diff_deletes_text_with_an_empty_new_string(tmp_path):
+    from tools.diff_tools import compute_diff
+
+    path = tmp_path / "app.py"
+    path.write_text("import github3.null\nimport github3\n")
+
+    result = compute_diff(str(path), "import github3.null\n", "")
+
+    assert result["status"] == "success" and "-import github3.null" in result["unified_diff"]

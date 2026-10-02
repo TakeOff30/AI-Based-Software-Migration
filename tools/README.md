@@ -42,4 +42,4 @@ PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"statu
 
 ## Diffs (`diff_tools.py`)
 
-`compute_diff` works on the LF text `read_file` returns and builds diffs with `unified_diff_text`, which adds the `\ No newline at end of file` marker `patch` needs. `apply_diff` applies them with `patch`: the backup and the restore after a failure are byte-exact, a file that uses CRLF gets CRLF hunk lines, and no `.rej`/`.orig` files are left behind.
+`compute_diff` replaces `old_string` with `new_string` (an empty `new_string` deletes it; `old_string` is required). It works on the LF text `read_file` returns and builds diffs with `unified_diff_text`, which adds the `\ No newline at end of file` marker `patch` needs. `apply_diff` applies them with `patch`: the backup and the restore after a failure are byte-exact, a file that uses CRLF gets CRLF hunk lines, and no `.rej`/`.orig` files are left behind.

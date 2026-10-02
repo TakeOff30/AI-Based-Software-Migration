@@ -275,7 +275,8 @@ def _collect_partial_edits(
         old_string = content.get("old_string")
         new_string = content.get("new_string")
         file_path = str(content.get("file_path") or "")
-        if not file_path or not old_string or not new_string:
+        # An empty new_string is a deletion.
+        if not file_path or not old_string or not isinstance(new_string, str):
             continue
 
         path_key = _normalize_path_key(file_path)
@@ -301,7 +302,7 @@ def _merge_partial_edits_on_disk(
     merged = baseline
     for _, old_string, new_string in edits:
         if old_string not in merged:
-            if new_string in merged:
+            if new_string and new_string in merged:
                 continue
             return None, None
         if merged.count(old_string) > 1:

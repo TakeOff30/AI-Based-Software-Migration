@@ -65,6 +65,7 @@ the example is one of them.
   description names it). When it answers `budget_exhausted`, stop reading and propose your edits.
 - `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
   edit applies to the file as your earlier edits left it, and `read_file` shows that version.
+  An empty `new_string` deletes `old_string`.
 
 Edits written only in your final message (prose or JSON) are ignored. You must emit every
 change through `compute_diff` tool calls.

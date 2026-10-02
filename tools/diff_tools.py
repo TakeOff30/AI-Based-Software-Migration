@@ -77,6 +77,7 @@ def compute_diff(
     Returns ``reason`` on error: ``file_not_found``, ``old_string_not_found``,
     ``already_applied``, ``ambiguous_old_string``, ``no_change``, ``invalid_args``.
     """
+    # An empty new_string is a deletion; the text to replace is always needed.
     partial = bool(old_string or new_string)
     full = bool(original_content or modified_content)
 
@@ -89,11 +90,11 @@ def compute_diff(
         }
 
     if partial:
-        if not old_string or not new_string:
+        if not old_string:
             return {
                 "status": "error",
                 "reason": "invalid_args",
-                "message": "Both old_string and new_string are required for a partial edit.",
+                "message": "old_string is required for a partial edit (an empty new_string deletes it).",
                 "file_path": file_path,
             }
         if old_string == new_string:
@@ -142,7 +143,8 @@ def replace_once(
     """The ``compute_diff`` answer for one replacement in ``baseline``, and the edited text."""
     occurrences = baseline.count(old_string)
     if occurrences == 0:
-        if new_string in baseline:
+        # An empty new_string is in every text, so it cannot show the edit was made.
+        if new_string and new_string in baseline:
             return {
                 "status": "error",
                 "reason": "already_applied",

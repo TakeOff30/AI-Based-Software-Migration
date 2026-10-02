@@ -138,3 +138,28 @@ def test_a_full_file_diff_of_text_not_in_the_file_is_refused(repo):
     )
 
     assert result["status"] == "error" and result["reason"] == "original_content_not_found"
+
+
+def test_an_edit_that_deletes_a_line_is_proposed(repo):
+    """gpt-oss removed `import github3.null` with an empty new_string; compute_diff refused it as
+    invalid_args five times and the pass ended without a patch."""
+    copy = FixerWorkingCopy(repo)
+    deletion = copy.compute_diff("pkg/request_objects.py", "import re\n", "")
+
+    assert deletion["status"] == "success"
+    assert "import re" not in copy.read_file("pkg/request_objects.py")["content"]
+    [patch] = build_proposed_patch_batch(_findings(deletion), wave_id=1).patches
+    assert "-import re" in patch.unified_diff
+
+
+def test_a_deletion_of_absent_text_is_not_reported_as_already_applied(repo):
+    """An empty new_string is in every file, so it cannot show that the edit was made."""
+    result = FixerWorkingCopy(repo).compute_diff("pkg/request_objects.py", "import json\n", "")
+
+    assert result["reason"] == "old_string_not_found"
+
+
+def test_an_edit_still_needs_the_text_it_replaces(repo):
+    result = FixerWorkingCopy(repo).compute_diff("pkg/request_objects.py", "", "import json\n")
+
+    assert result["reason"] == "invalid_args"

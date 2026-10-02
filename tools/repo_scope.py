@@ -188,7 +188,7 @@ class FixerWorkingCopy(RepoScopedFileTools):
             if old_string or new_string:
                 return diff_tools.compute_diff(str(resolved), old_string, new_string, original_content, modified_content)
             old_string, new_string = original_content, modified_content
-        if not (old_string and new_string) or old_string == new_string:
+        if not old_string or old_string == new_string:
             return diff_tools.compute_diff(str(resolved), old_string, new_string)
         if not resolved.is_file():
             return {"status": "error", "reason": "file_not_found", "message": f"File not found: {file_path}"}
