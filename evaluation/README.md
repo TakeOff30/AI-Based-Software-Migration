@@ -92,6 +92,9 @@ BENCH_VARIANT=baseline_off BENCH_WORKSPACE_DIR=workspace/repos_b \
     uv run python -m evaluation.timemachine_runner --limit 20 --results-jsonl evaluation/results/run_b.jsonl &
 ```
 
+`--tasks-jsonl` runs another task file in the same format instead of the 100 verified tasks, for
+example a subset rerun with a higher `BENCH_TASK_TIMEOUT_SECONDS`.
+
 Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (default 3600); the
 runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record
 `pipeline: orchestrator`, `variant`, `duration_seconds`, the orchestrator's `pipeline_*` budget

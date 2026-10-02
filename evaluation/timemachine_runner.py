@@ -257,7 +257,11 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
             print(f"  WARN: could not remove {path}: {exc}")
 
 
-def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
+def run_benchmark(
+    limit: int | None = None,
+    results_jsonl: Path | None = None,
+    tasks_jsonl: Path = TASKS_JSONL,
+) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     # Validate the LLM settings once here; otherwise a bad MODEL, key or routing
     # would surface inside every task's child process as a campaign of error rows.
@@ -272,7 +276,7 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
         results_path = results_jsonl.expanduser().resolve()
         results_path.parent.mkdir(parents=True, exist_ok=True)
 
-    tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
+    tasks = task_loader.load_tasks(tasks_jsonl, limit=limit)
     completed = load_completed_repo_names(results_path)
     print(f"Results file: {results_path}")
     print(f"Pipeline: deep-agents orchestrator ({variant}); workspace: {workspace_dir}")
@@ -435,5 +439,11 @@ if __name__ == "__main__":
             "Default: new evaluation/results/run_<timestamp>_<model>_<variant>.jsonl"
         ),
     )
+    parser.add_argument(
+        "--tasks-jsonl",
+        type=Path,
+        default=TASKS_JSONL,
+        help="Task file to run (default: the 100 verified TimeMachine-Bench tasks)",
+    )
     args = parser.parse_args()
-    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl)
+    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl, tasks_jsonl=args.tasks_jsonl)
