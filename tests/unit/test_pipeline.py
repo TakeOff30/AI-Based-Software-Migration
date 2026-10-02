@@ -1549,3 +1549,45 @@ def test_budget_spent_message_does_not_name_an_output_tool():
     text = _budget_spent_message(ResearchDigest, None).content
 
     assert "output tool" not in text and "ResearchDigest" in text
+
+
+def test_run_web_search_refuses_an_identical_repeat_within_a_wave(monkeypatch):
+    """Local gpt-oss re-asked for the same APIs four times after successful digests,
+    spending most of a task's hour on research it already had."""
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    handoffs = []
+
+    def _search(_board, _tracker, **kwargs):
+        handoffs.append(kwargs)
+        return {"status": "ok", "subagent": "web-search-agent", "notes": 2}
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_web_search", _search)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+
+    assert ctx.run_web_search(focus_apis="compas.robots")["notes"] == 2
+    repeat = ctx.run_web_search(focus_apis=" Compas.Robots ", orchestrator_instructions="full JSON please")
+    assert repeat["status"] == "error" and repeat["error_code"] == "duplicate_research"
+    assert repeat["next_action"] == "run_fixer"
+    assert ctx.run_web_search(focus_apis="compas.geometry")["status"] == "ok"
+    board.wave = 1
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "ok"
+    assert len(handoffs) == 3
+
+
+def test_run_web_search_allows_a_retry_after_a_failed_handoff(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    results = iter([ValueError("unparseable digest"), {"status": "ok", "subagent": "web-search-agent", "notes": 1}])
+
+    def _search(*_args, **_kwargs):
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_web_search", _search)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "error"
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "ok"

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -79,6 +79,8 @@ class OrchestratorToolContext:
     #: manifest as the reviewer left it.
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
+    #: (wave, packages, focus APIs) of each successful research handoff.
+    _researched: set[tuple[int, tuple[str, ...], tuple[str, ...]]] = field(default_factory=set)
 
     def _check_llm_budget(self) -> None:
         if self.tracker.check_llm_budget():
@@ -111,8 +113,25 @@ class OrchestratorToolContext:
         self._check_llm_budget()
         packages = [p.strip() for p in target_packages.split(",") if p.strip()] or None
         apis = [a.strip() for a in focus_apis.split(",") if a.strip()] or None
+        request = (
+            self.board.wave,
+            tuple(sorted(p.lower() for p in packages or [])),
+            tuple(sorted(a.lower() for a in apis or [])),
+        )
+        if request in self._researched:
+            return build_subagent_error_response(
+                subagent="web-search-agent",
+                error_code="duplicate_research",
+                message=(
+                    "These APIs were already researched in this wave; the notes are on the "
+                    "blackboard and reach the fixer. Call run_fixer, or run_web_search with "
+                    "new focus_apis."
+                ),
+                retry_allowed=False,
+                next_action="run_fixer",
+            )
         try:
-            return invoke_web_search(
+            result = invoke_web_search(
                 self.board,
                 self.tracker,
                 target_packages=packages,
@@ -124,6 +143,8 @@ class OrchestratorToolContext:
             raise
         except Exception as exc:
             return subagent_error_from_exception("web-search-agent", exc)
+        self._researched.add(request)
+        return result
 
     def run_fixer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run fixer-agent from the current blackboard (built-in task JSON)."""

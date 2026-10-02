@@ -119,7 +119,9 @@ Expected linear flow (adapt when tool errors require a different next step):
 # Web research discipline
 
 - Call `run_web_search` at most once per package per wave. Call it again only with new
-  `focus_apis` that the previous digest did not cover.
+  `focus_apis` that the previous digest did not cover. The digest's notes go to the blackboard
+  and reach the fixer; the tool returns only their count. A repeat of a successful search in
+  the same wave is refused with `duplicate_research`.
 - `notes: 0` is a valid answer: no migration knowledge was found on the web. Go on with
   `run_fixer`, passing the baseline failures; do not repeat the search.
 - Web research never reads the target repository; the manifest and the test failures are the
