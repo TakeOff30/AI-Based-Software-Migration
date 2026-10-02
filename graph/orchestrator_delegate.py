@@ -45,6 +45,7 @@ from utils.agent_utils import (
     close_dangling_tool_calls,
     invoke_with_provider_retry,
     make_chat_model,
+    sanitize_llm_error_for_repair,
     stream_agent_to_completion,
 )
 from utils.budget_tracker import BudgetTracker
@@ -162,7 +163,11 @@ def _invoke_agent_with_structured_repair(
     """
     run = invoke_with_provider_retry(
         lambda: stream_agent_to_completion(
-            agent, {"messages": initial_messages}, config, agent_name=agent_name
+            agent,
+            {"messages": initial_messages},
+            config,
+            agent_name=agent_name,
+            keep_tool_call_errors=True,
         )
     )
     parsed, error = _parse_structured_candidate(_structured_from_agent_result(run.state), schema)
@@ -176,6 +181,11 @@ def _invoke_agent_with_structured_repair(
         if not failed_reply.ai_message.tool_calls:
             prior_messages.append(failed_reply.ai_message)
         error = str(getattr(failed_reply, "source", failed_reply))
+    if run.tool_call_error is not None:
+        error = (
+            "your last reply's tool call could not be parsed by the provider: "
+            f"{sanitize_llm_error_for_repair(run.tool_call_error)}"
+        )
     if run.recursion_limit_hit:
         repair = _budget_spent_message(schema, partial_hint)
         repair_config = {**config, "recursion_limit": _STRUCTURED_REPAIR_RECURSION_LIMIT}

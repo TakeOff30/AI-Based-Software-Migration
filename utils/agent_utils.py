@@ -47,6 +47,8 @@ class AgentRun:
     recursion_limit_hit: bool = False
     #: Raised by provider-native structured output when the final reply does not parse.
     structured_output_error: StructuredOutputError | None = None
+    #: The provider could not parse a tool call of the model's last reply (kept only on request).
+    tool_call_error: Exception | None = None
 
 
 def stream_agent_to_completion(
@@ -55,9 +57,14 @@ def stream_agent_to_completion(
     config: dict[str, Any],
     *,
     agent_name: str,
+    keep_tool_call_errors: bool = False,
 ) -> AgentRun:
     """Stream the agent's cumulative state so a recursion-limit stop or an unparseable final
-    reply keeps the work done so far."""
+    reply keeps the work done so far.
+
+    With ``keep_tool_call_errors`` a provider error on a malformed tool call also ends the run
+    with the snapshot instead of raising (callers that retry the whole run leave it off).
+    """
     run = AgentRun()
     try:
         for state in agent.stream(inputs, config, stream_mode="values"):
@@ -78,6 +85,16 @@ def stream_agent_to_completion(
             agent_name,
             len(run.state.get("messages") or []),
             exc,
+        )
+    except Exception as exc:
+        if not (keep_tool_call_errors and is_recoverable_llm_tool_call_error(exc)):
+            raise
+        run.tool_call_error = exc
+        logger.warning(
+            "%s: the provider could not parse a tool call; keeping %d message(s): %s",
+            agent_name,
+            len(run.state.get("messages") or []),
+            sanitize_llm_error_for_repair(exc),
         )
     return run
 

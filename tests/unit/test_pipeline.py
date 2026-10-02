@@ -1591,3 +1591,53 @@ def test_run_web_search_allows_a_retry_after_a_failed_handoff(monkeypatch):
 
     assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "error"
     assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "ok"
+
+
+def test_structured_repair_keeps_the_research_when_the_provider_cannot_parse_a_tool_call():
+    """Ollama answered gpt-oss's digest-as-tool-call with `error parsing tool call` (HTTP 500);
+    the web-search handoff failed and its searches were lost."""
+    from models import ResearchDigest
+
+    seen = []
+    research = [HumanMessage(content="task"), AIMessage(content="", tool_calls=[
+        {"name": "web_search", "args": {"query": "pyspellchecker 0.8"}, "id": "call-1"}]),
+        ToolMessage(content="{}", tool_call_id="call-1")]
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append(inputs)
+            if len(seen) == 1:
+                yield {"messages": research}
+                raise RuntimeError("error parsing tool call: raw='{\"notes\": [ {\"api\": ' (status code: 500)")
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    *kept, prompt = seen[1]["messages"]
+    assert kept == research
+    assert "error parsing tool call" in prompt.content
+
+
+def test_structured_repair_does_not_swallow_other_provider_errors():
+    from models import ResearchDigest
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            yield {"messages": [HumanMessage(content="task")]}
+            raise RuntimeError("401 invalid api key")
+
+    with pytest.raises(RuntimeError, match="invalid api key"):
+        _invoke_agent_with_structured_repair(
+            _FakeAgent(),
+            initial_messages=[HumanMessage(content="task")],
+            config={},
+            schema=ResearchDigest,
+            agent_name="web-search-agent",
+        )
