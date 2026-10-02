@@ -301,6 +301,28 @@ def test_make_chat_ollama_disable_streaming_env(monkeypatch):
     assert ollama_disable_streaming_for_agents() is True
 
 
+def test_ollama_client_names_the_function_behind_each_tool_result(monkeypatch):
+    """gpt-oss's template renders a result as `functions.<tool_name>`; /api/chat does not
+    recover the name from tool_call_id (Ollama's OpenAI-compatible endpoint does)."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    monkeypatch.setenv("MODEL", "test-model")
+    client = make_chat_ollama(temperature=0.0)
+    messages = [
+        HumanMessage("fix it"),
+        AIMessage("", tool_calls=[
+            {"name": "read_file", "args": {}, "id": "c1"},
+            {"name": "list_files", "args": {}, "id": "c2"},
+        ]),
+        ToolMessage("{}", tool_call_id="c1", name="read_file"),
+        ToolMessage("{}", tool_call_id="c2"),
+    ]
+
+    converted = client._convert_messages_to_ollama_messages(messages)
+
+    assert [m.get("tool_name") for m in converted if m["role"] == "tool"] == ["read_file", "list_files"]
+
+
 def test_concurrent_llm_calls_never_exceed_the_cap():
     from concurrent.futures import ThreadPoolExecutor
 

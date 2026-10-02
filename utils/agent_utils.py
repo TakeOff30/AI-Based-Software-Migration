@@ -149,12 +149,36 @@ def make_chat_ollama(
     return make_chat_model(temperature=temperature, num_predict=num_predict)
 
 
+class ToolNamingChatOllama(ChatOllama):
+    """ChatOllama that names the function behind each tool result.
+
+    langchain-ollama sends a tool result with only its `tool_call_id`, and Ollama's /api/chat
+    does not map the id back to a name, so gpt-oss's template renders every result as coming
+    from `functions.` (no name). Ollama's OpenAI-compatible endpoint, which the TimeMachine-Bench
+    baseline uses, does recover it.
+    """
+
+    def _convert_messages_to_ollama_messages(self, messages: list[BaseMessage]) -> list:
+        converted = list(super()._convert_messages_to_ollama_messages(messages))
+        called = {
+            call["id"]: call["name"]
+            for message in messages
+            if isinstance(message, AIMessage)
+            for call in message.tool_calls
+        }
+        # The conversion is one Ollama message per input message, in order.
+        for message, ollama_message in zip(messages, converted, strict=True):
+            if isinstance(message, ToolMessage):
+                ollama_message["tool_name"] = message.name or called.get(message.tool_call_id, "")
+        return converted
+
+
 def _build_chat_ollama(
     settings: LlmSettings,
     *,
     temperature: float,
     num_predict: int | None,
-) -> ChatOllama:
+) -> ToolNamingChatOllama:
     kwargs: dict[str, Any] = {
         "model": settings.model,
         "temperature": temperature,
@@ -166,7 +190,7 @@ def _build_chat_ollama(
     kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
-    return ChatOllama(**kwargs)
+    return ToolNamingChatOllama(**kwargs)
 
 
 def _build_chat_openai(
