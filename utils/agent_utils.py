@@ -81,10 +81,11 @@ def stream_agent_to_completion(
     except StructuredOutputError as exc:
         run.structured_output_error = exc
         logger.warning(
-            "%s gave a final reply that does not parse; keeping %d message(s): %s",
+            "%s gave a final reply that does not parse; keeping %d message(s): %s Reply starts: %r",
             agent_name,
             len(run.state.get("messages") or []),
             exc,
+            exc.ai_message.text[:300] if getattr(exc, "ai_message", None) else "",
         )
     except Exception as exc:
         if not (keep_tool_call_errors and is_recoverable_llm_tool_call_error(exc)):
