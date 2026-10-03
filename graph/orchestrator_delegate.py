@@ -42,6 +42,7 @@ from system_prompts import (
 )
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
+    AgentRun,
     close_dangling_tool_calls,
     invoke_with_provider_retry,
     make_chat_model,
@@ -147,6 +148,18 @@ def _budget_spent_message(schema: type[BaseModel], partial_hint: str | None) -> 
     )
 
 
+def _parse_run_answer(run: AgentRun, schema: type[T]) -> tuple[T | None, str | None]:
+    """The run's answer: its structured response, or else the reply LangChain's strict
+    native-output parse rejected, read leniently (JSON inside prose or a code fence)."""
+    parsed, error = _parse_structured_candidate(_structured_from_agent_result(run.state), schema)
+    failed = run.structured_output_error
+    if parsed is None and failed is not None and failed.ai_message.text:
+        recovered, _ = _parse_structured_candidate(failed.ai_message.text, schema)
+        if recovered is not None:
+            return recovered, None
+    return parsed, error
+
+
 def _invoke_agent_with_structured_repair(
     agent: Any,
     *,
@@ -170,7 +183,7 @@ def _invoke_agent_with_structured_repair(
             keep_tool_call_errors=True,
         )
     )
-    parsed, error = _parse_structured_candidate(_structured_from_agent_result(run.state), schema)
+    parsed, error = _parse_run_answer(run, schema)
     if parsed is not None:
         return parsed
 
@@ -197,10 +210,7 @@ def _invoke_agent_with_structured_repair(
             agent, {"messages": prior_messages + [repair]}, repair_config, agent_name=agent_name
         )
     )
-    parsed2, error2 = _parse_structured_candidate(
-        _structured_from_agent_result(repair_run.state),
-        schema,
-    )
+    parsed2, error2 = _parse_run_answer(repair_run, schema)
     if parsed2 is not None:
         return parsed2
 

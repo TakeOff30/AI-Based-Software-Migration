@@ -1641,3 +1641,60 @@ def test_structured_repair_does_not_swallow_other_provider_errors():
             schema=ResearchDigest,
             agent_name="web-search-agent",
         )
+
+
+def test_structured_repair_reads_json_wrapped_in_prose_from_a_native_reply():
+    """gpt-oss's digest came back inside prose or a fence; LangChain's strict parse rejected it at
+    char 0 and the handoff failed although the answer was there."""
+    from langchain.agents.structured_output import StructuredOutputValidationError
+
+    from models import ResearchDigest
+
+    calls = []
+    wrapped = AIMessage(content="Here is the digest:\n```json\n" + json.dumps(_DIGEST) + "\n```")
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"messages": [HumanMessage(content="task")]}
+            raise StructuredOutputValidationError("ResearchDigest", ValueError("Expecting value: line 1 column 1 (char 0)"), wrapped)
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 1
+
+
+def test_structured_repair_reads_json_wrapped_in_prose_from_the_repair_reply():
+    from langchain.agents.structured_output import StructuredOutputValidationError
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    calls = []
+    wrapped = AIMessage(content="Final answer:\n" + json.dumps(_DIGEST))
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+            if len(calls) == 1:
+                raise GraphRecursionError("limit")
+            raise StructuredOutputValidationError("ResearchDigest", ValueError("char 0"), wrapped)
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 2
