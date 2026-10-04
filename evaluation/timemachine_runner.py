@@ -144,7 +144,7 @@ def _capture_agent_diff(target_path: Path) -> str:
 
 
 def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
-                          image_tag: str, workdir: str) -> MigrationSpec:
+                          image_tag: str, workdir: str, *, agent_migrates_tests: bool = False) -> MigrationSpec:
     mount_source = _host_bind_mount_path(target_path)
     test_command = (
         f"docker run --rm --user {_CURRENT_UID_GID} "
@@ -160,6 +160,7 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
         target_repo_path=target_path.resolve(),
         test_command=test_command,
         python_version=DEFAULT_PYTHON_VERSION,
+        test_edit_policy="harness_only" if agent_migrates_tests else "forbid",
     )
 
 
@@ -213,7 +214,18 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
             print(f"  WARN: could not remove {path}: {exc}")
 
 
-def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -> None:
+def select_tasks(tasks: list[dict], *, agent_migrates_tests: bool) -> list[dict]:
+    """In agent-migrates-tests mode only tasks whose test suite needs migrating are run."""
+    if not agent_migrates_tests:
+        return tasks
+    return [task for task in tasks if (task.get("test_patch") or "").strip()]
+
+
+def run_benchmark(
+    limit: int | None = None, results_jsonl: Path | None = None, *, agent_migrates_tests: bool = False
+) -> None:
+    """Run the tasks; with ``agent_migrates_tests`` the benchmark's ``test_patch`` is left out and the
+    migrator migrates the test harness itself under ``test_edit_policy = "harness_only"``."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     model = os.getenv("MODEL", "unknown")
     variant = _variant()
@@ -226,7 +238,7 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
         results_path = results_jsonl.expanduser().resolve()
         results_path.parent.mkdir(parents=True, exist_ok=True)
 
-    tasks = task_loader.load_tasks(TASKS_JSONL, limit=limit)
+    tasks = select_tasks(task_loader.load_tasks(TASKS_JSONL), agent_migrates_tests=agent_migrates_tests)[:limit]
     completed = load_completed_repo_names(results_path)
     print(f"Results file: {results_path}")
     print(f"Pipeline: deep-agents orchestrator ({variant}); workspace: {workspace_dir}")
@@ -241,7 +253,7 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
                 continue
 
             print(f"[RUN] {repo_name}")
-            result = _run_task(task, model, variant, workspace_dir)
+            result = _run_task(task, model, variant, workspace_dir, agent_migrates_tests)
             results_file.write(json.dumps(result) + "\n")
             results_file.flush()
             completed.add(repo_name)
@@ -257,10 +269,10 @@ def run_benchmark(limit: int | None = None, results_jsonl: Path | None = None) -
 
 
 def _run_task(task: dict, model: str, variant: str,
-              workspace_dir: Path) -> dict:
+              workspace_dir: Path, agent_migrates_tests: bool = False) -> dict:
     """Run one task to a result row, waiting out a daily quota exhaustion instead of recording it."""
     while True:
-        result = _attempt_task(task, model, variant, workspace_dir)
+        result = _attempt_task(task, model, variant, workspace_dir, agent_migrates_tests)
         reset_epoch = daily_quota_reset_epoch(result.get("error") or "")
         if reset_epoch is None:
             return result
@@ -285,7 +297,7 @@ def _apply_outcome_to_result(result: dict, outcome: MigrationOutcome | None) -> 
 
 
 def _attempt_task(task: dict, model: str, variant: str,
-                  workspace_dir: Path) -> dict:
+                  workspace_dir: Path, agent_migrates_tests: bool = False) -> dict:
     repo_name = task["repo_name"]
     result = {
         "repo_name": repo_name,
@@ -294,6 +306,7 @@ def _attempt_task(task: dict, model: str, variant: str,
         "variant": variant,
         "difficulty": task.get("difficulty"),
         "related_modules": task.get("related_modules"),
+        "agent_migrates_tests": agent_migrates_tests,
         "migration_succeeded": False,
         "infra_ok": False,
         "error": None,
@@ -303,10 +316,14 @@ def _attempt_task(task: dict, model: str, variant: str,
     source_path: Path | None = None
     target_path: Path | None = None
     try:
-        source_path, target_path = task_loader.prepare_task_repo(task, workspace_dir)
+        source_path, target_path = task_loader.prepare_task_repo(
+            task, workspace_dir, apply_test_patch=not agent_migrates_tests
+        )
         _commit_baseline(target_path)
         image_tag, workdir = _build_docker_image(task, target_path, variant)
-        spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
+        spec = _build_migration_spec(
+            task, source_path, target_path, image_tag, workdir, agent_migrates_tests=agent_migrates_tests
+        )
         # One task per child process, so a hung LLM call cannot stall the campaign.
         outcome = PipelineOutcome.model_validate(
             run_in_subprocess(
@@ -365,5 +382,13 @@ if __name__ == "__main__":
             "Default: new evaluation/results/run_<timestamp>_<model>_<variant>.jsonl"
         ),
     )
+    parser.add_argument(
+        "--agent-migrates-tests",
+        action="store_true",
+        help=(
+            "Run only tasks with a test_patch, leave it unapplied and let the migrator migrate the "
+            "test harness under test_edit_policy=harness_only (oracle-checked)."
+        ),
+    )
     args = parser.parse_args()
-    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl)
+    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl, agent_migrates_tests=args.agent_migrates_tests)

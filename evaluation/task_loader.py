@@ -18,7 +18,7 @@ def load_tasks(jsonl_path: Path, limit: int | None = None) -> list[dict]:
     return tasks
 
 
-def prepare_task_repo(task: dict, workspace_dir: Path) -> tuple[Path, Path]:
+def prepare_task_repo(task: dict, workspace_dir: Path, *, apply_test_patch: bool = True) -> tuple[Path, Path]:
     escaped = task["repo_name"].replace("/", "__")
 
     source_path = workspace_dir / "source" / escaped
@@ -32,9 +32,11 @@ def prepare_task_repo(task: dict, workspace_dir: Path) -> tuple[Path, Path]:
 
     # Upstream (`03_apply_patches.sh`) applies both before the agent runs: the
     # setup patch unpins dependencies, the test patch updates the suite to the new
-    # API. Without the second one a correct migration still fails its own tests.
+    # API. Without the second one a correct migration still fails its own tests,
+    # unless the migrator is asked to migrate the test harness itself.
     _apply_patch(task["patch"], target_path)
-    _apply_patch(task.get("test_patch") or "", target_path)
+    if apply_test_patch:
+        _apply_patch(task.get("test_patch") or "", target_path)
 
     return source_path, target_path
 
