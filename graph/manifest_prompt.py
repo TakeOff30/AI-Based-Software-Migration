@@ -95,7 +95,7 @@ class ManifestPromptRenderer:
         if manifest is None:
             return "OccurrenceManifest: null"
         hinted = members_named_in_errors(error_text) if error_text else set()
-        harness = self._harness_section(manifest.test_occurrences, hinted)
+        harness = self._harness_section(manifest, hinted)
         if not manifest.occurrences:
             return "\n".join([f"OccurrenceManifest: empty. {manifest.search_summary}", *harness])
 
@@ -111,10 +111,19 @@ class ManifestPromptRenderer:
         ]
         return "\n".join(lines)
 
-    def _harness_section(self, rows: list[CodeOccurrence], hinted: set[str]) -> list[str]:
-        if not rows:
+    def _harness_section(self, manifest: OccurrenceManifest, hinted: set[str]) -> list[str]:
+        if not manifest.test_occurrences:
             return []
-        return ["", HARNESS_HEADING, *self._file_sections(self._fold(rows, hinted))]
+        companions = [
+            f"{c.distribution} requires {', '.join(c.depends_on)}" for c in manifest.test_companions
+        ]
+        note = (
+            [f"Test companions ({'; '.join(companions)}) stop working without the removed package; "
+             "move their uses to the new library's equivalent."]
+            if companions
+            else []
+        )
+        return ["", HARNESS_HEADING, *note, *self._file_sections(self._fold(manifest.test_occurrences, hinted))]
 
     def _file_sections(self, usages_by_file: dict[str, list[MemberUsage]]) -> list[str]:
         member_width = max(len(u.qualified) for us in usages_by_file.values() for u in us)

@@ -131,3 +131,20 @@ def test_manifest_with_only_test_harness_rows_still_renders_them():
 
     assert text.startswith("OccurrenceManifest: empty.")
     assert "## tests/test_app.py" in text
+
+
+def test_harness_section_names_the_test_companions():
+    from models import TestCompanion
+
+    manifest = OccurrenceManifest(
+        occurrences=[],
+        test_occurrences=[occ("tests/test_app.py", 6, "add", "responses.add(GET, url)", package="responses")],
+        test_companions=[TestCompanion(import_root="responses", distribution="responses", depends_on=["requests"])],
+        search_summary="CodeQL scan.",
+        empty=True,
+    )
+
+    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
+
+    assert "responses requires requests" in text
+    assert "responses.add" in text

@@ -5,7 +5,7 @@ Pydantic types for the migration pipeline.
 ## Layout
 
 - **`input_layer/`** — `MigrationSpec` (`test_edit_policy`: `forbid` default, or `harness_only`; see `graph/test_edit_gate.py`), SBOM types.
-- **`code_retriever/`** — `CodeOccurrence`, `OccurrenceManifest` (`test_occurrences`: uses of the changed packages inside test code, filled only under `harness_only`).
+- **`code_retriever/`** — `CodeOccurrence`, `OccurrenceManifest` (`test_occurrences`: uses of the changed packages inside test code, filled only under `harness_only`; `test_companions`: `TestCompanion` packages the tests import that require a removed package).
 - **`research/`** — `ApiMigrationNote`, `ResearchDigest`.
 - **`patching/`** — `ProposedPatch`, `ProposedPatchBatch`, `PatchReview`.
 - **`migration_executor/`** — `PatchResult` (`status` `rejected`: refused or reverted by the test-edit gate), `ExecutionReport`.

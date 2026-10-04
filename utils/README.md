@@ -61,6 +61,8 @@ Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are w
 
 Set `LANGCHAIN_TRACING_V2=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` (see `.env.example`). Deep Agents tags subagent runs with `ls_agent_type=subagent` automatically.
 
+`code_retrieval.distribution_for(import_root)` is the inverse of `import_name_for` (`yaml` -> `pyyaml`).
+
 ## Test and source paths (`source_paths.py`)
 
 One rule set for "is this a test" in both ecosystems: `is_test_path` (a `test`/`tests`/`testing` parent directory, or the per-ecosystem file name rule), `is_production_source_file` and `is_test_source_file` (right suffix, outside excluded directories, test or not). Users: the test-edit gate (`graph/test_edit_gate.py`), the patch reviewer fast path, `write_tools`, the CodeQL row filter (`code_retrieval.occurrence_from_row`, which keeps test-source rows only with `include_tests=True`) and the case-study scorer.

@@ -104,6 +104,14 @@ def import_name_for(distribution: str) -> str:
     return canonical.replace("-", "_")
 
 
+_DISTRIBUTION_FOR_IMPORT = {module: distribution for distribution, module in IMPORT_NAME_OVERRIDES.items()}
+
+
+def distribution_for(import_root: str) -> str:
+    """PyPI distribution (canonical form) that provides a top-level module; inverse of `import_name_for`."""
+    return _DISTRIBUTION_FOR_IMPORT.get(import_root) or _canonical_distribution(import_root)
+
+
 _RE_API_PATH_STEP = re.compile(r'(?:moduleImport|getMember)\("([^"]*)"\)')
 
 

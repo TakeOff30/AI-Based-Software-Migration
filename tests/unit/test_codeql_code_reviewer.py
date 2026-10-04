@@ -495,3 +495,80 @@ def test_rescan_reports_removed_rows_left_in_tests_under_harness_only(tmp_path, 
     rescan = node.rescan_after_apply(build_board(tmp_path, test_edit_policy="harness_only"))
     assert rescan["remaining_removed"] == 0
     assert rescan["remaining_removed_in_tests"] == 1
+
+
+class FixedCompanions:
+    def __init__(self, companions):
+        self.companions = companions
+        self.calls = 0
+
+    def find(self, spec):
+        self.calls += 1
+        return self.companions
+
+
+def _substitution_board(tmp_path: Path, policy: str = "harness_only") -> Blackboard:
+    return build_board(
+        tmp_path, migration_type="substitution", source_library="requests", target_library="httpx",
+        sbom_diff=SBOMDiff(removed={"requests": "2.32.3"}, added={"httpx": "0.28.1"}),
+        test_edit_policy=policy,
+    )
+
+
+def test_companion_uses_in_tests_join_the_test_harness_rows(tmp_path, monkeypatch):
+    from models import TestCompanion
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_app.py").write_text(
+        "import responses\n\n\n@responses.activate\ndef test_fetch():\n    responses.add(responses.GET, 'u')\n"
+    )
+    test_file = str(tmp_path / "tests" / "test_app.py")
+    responses_rows = [
+        {**row(tmp_path, 6, "add"), "filePath": test_file},
+        row(tmp_path, 10, "add"),  # a production use is not a harness site
+    ]
+    calls: dict = {}
+    stub_codeql(monkeypatch, rows_by_import={"requests": [row(tmp_path, 10, "get")], "responses": responses_rows},
+                calls=calls)
+    finder = FixedCompanions([TestCompanion(import_root="responses", distribution="responses", depends_on=["requests"])])
+    monkeypatch.setattr(node, "build_companion_finder", lambda: finder)
+
+    board = _substitution_board(tmp_path)
+    response = review(board)
+
+    manifest = board.manifest
+    assert [(o.package_name, o.line_start) for o in manifest.occurrences] == [("requests", 10)]
+    assert [(o.package_name, o.line_start) for o in manifest.test_occurrences] == [("responses", 6)]
+    assert [c.import_root for c in manifest.test_companions] == ["responses"]
+    assert response["test_companions"] == ["responses (requires requests)"]
+    assert "responses" not in manifest.search_summary
+
+    node.rescan_after_apply(board)
+    assert finder.calls == 1  # the rescan reuses what the first review found
+
+
+def test_companions_are_not_looked_up_when_test_edits_are_forbidden(tmp_path, monkeypatch):
+    stub_codeql(monkeypatch, rows_by_import={"requests": []}, calls={})
+    finder = FixedCompanions([])
+    monkeypatch.setattr(node, "build_companion_finder", lambda: finder)
+
+    reviewed_manifest(_substitution_board(tmp_path, policy="forbid"))
+
+    assert finder.calls == 0
+
+
+def test_rescan_counts_companion_uses_left_in_tests(tmp_path, monkeypatch):
+    from models import CodeOccurrence, OccurrenceManifest, TestCompanion
+
+    left = CodeOccurrence(file_path="tests/test_app.py", line_start=6, line_end=6, snippet="x",
+                          package_name="responses", api_call="add")
+    companion = TestCompanion(import_root="responses", distribution="responses", depends_on=["requests"])
+
+    def scan(board):
+        board.manifest = OccurrenceManifest(occurrences=[], test_occurrences=[left], test_companions=[companion],
+                                            search_summary="", empty=True)
+        return {"status": "ok", "occurrences": 0, "files": 0, "coverage": "complete",
+                "api_status": None, "removed_members": []}
+
+    monkeypatch.setattr(node, "invoke_codeql_code_reviewer", scan)
+    assert node.rescan_after_apply(_substitution_board(tmp_path))["remaining_companion_uses"] == 1

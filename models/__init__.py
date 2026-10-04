@@ -8,6 +8,7 @@ from .input_layer import (
 from .code_retriever import (
     CodeOccurrence,
     OccurrenceManifest,
+    TestCompanion,
 )
 from .migration_executor import (
     PatchResult,
@@ -33,6 +34,7 @@ __all__ = [
     "MigrationSpec",
     "CodeOccurrence",
     "OccurrenceManifest",
+    "TestCompanion",
     "PatchResult",
     "ExecutionReport",
     "TestFailure",

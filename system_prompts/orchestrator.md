@@ -101,6 +101,9 @@ Expected linear flow (adapt when tool errors require a different next step):
      expected value or added a skip (`harness_only`). Those files are back to their previous
      content and the tests ran on that tree. Pass the reasons to `run_fixer(...)`: under
      `forbid` fix production code instead, under `harness_only` migrate only harness code.
+   - Under `harness_only`, `validation.rescan.remaining_companion_uses` counts test uses of packages
+     that need a removed package (`test_companions` in the review response, e.g. `responses` for
+     `requests`). While it is above 0 the tests cannot import; name those files to the fixer.
 7. If tests pass but `validation.rescan.remaining_removed > 0`: those uses are untested code
    that breaks at the new version. `run_fixer(...)` once more naming
    `validation.rescan.removed_members` if the fixer budget allows, then `run_patch_reviewer(...)`
