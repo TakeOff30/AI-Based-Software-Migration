@@ -11,6 +11,11 @@ class MigrationSpec(BaseModel):
     # rule and which source files count as migratable.
     ecosystem: Literal["pypi", "maven"] = "pypi"
 
+    # Whether the migrator may edit test files. "forbid" refuses every test patch;
+    # "harness_only" applies it and reverts it unless the test oracle (names, asserts,
+    # expected values, skips) is preserved. See graph/test_edit_gate.py.
+    test_edit_policy: Literal["forbid", "harness_only"] = "forbid"
+
     # source_sbom: SBOM
     # target_sbom: SBOM
     sbom_diff: SBOMDiff

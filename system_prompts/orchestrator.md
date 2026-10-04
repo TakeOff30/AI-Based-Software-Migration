@@ -96,6 +96,11 @@ Expected linear flow (adapt when tool errors require a different next step):
 5. If review returns `revise`: `run_fixer(...)` again (respect fixer iteration budget)
 6. If `run_patch_reviewer` reports apply or test failure: `run_fixer(...)` with the returned
    `next_action` and failure context
+   - `validation.oracle_check.rejected` lists test-file patches the apply step refused
+     (`test_edit_policy: forbid`) or reverted because they changed a test name, an assert, an
+     expected value or added a skip (`harness_only`). Those files are back to their previous
+     content and the tests ran on that tree. Pass the reasons to `run_fixer(...)`: under
+     `forbid` fix production code instead, under `harness_only` migrate only harness code.
 7. If tests pass but `validation.rescan.remaining_removed > 0`: those uses are untested code
    that breaks at the new version. `run_fixer(...)` once more naming
    `validation.rescan.removed_members` if the fixer budget allows, then `run_patch_reviewer(...)`

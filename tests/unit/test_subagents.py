@@ -463,3 +463,45 @@ def test_invoke_migrator_collecting_messages_keeps_partial_on_recursion():
     messages = _invoke_migrator_collecting_messages(_FakeAgent(), "task", {})
     findings = collect_migrator_findings(messages)
     assert len(findings["essential_tool_outputs"]) == 1
+
+
+def _test_patch_board(path: str, *, policy: str, ecosystem: str = "pypi") -> Blackboard:
+    manifest = _manifest_for_paths("app/x.py")
+    manifest.test_occurrences = _manifest_for_paths(path).occurrences
+    return Blackboard(
+        spec=minimal_migration_spec().model_copy(update={"test_edit_policy": policy, "ecosystem": ecosystem}),
+        manifest=manifest,
+        proposed=ProposedPatchBatch(
+            wave_id=1,
+            patches=[
+                ProposedPatch(
+                    file_path=path,
+                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
+                    occurrence_ids=[f"{path}:1"],
+                    rationale="harness",
+                )
+            ],
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "path,ecosystem",
+    [("tests/test_x.py", "pypi"), ("app/conftest.py", "pypi"), ("src/test/java/com/x/FooTest.java", "maven")],
+)
+def test_fast_path_never_approves_a_test_patch_when_test_edits_are_forbidden(path, ecosystem):
+    assert build_trivial_patch_review(_test_patch_board(path, policy="forbid", ecosystem=ecosystem)) is None
+
+
+@pytest.mark.parametrize(
+    "path,ecosystem", [("tests/test_x.py", "pypi"), ("src/test/java/com/x/FooTest.java", "maven")]
+)
+def test_fast_path_approves_a_test_patch_on_a_test_harness_site_under_harness_only(path, ecosystem):
+    review = build_trivial_patch_review(_test_patch_board(path, policy="harness_only", ecosystem=ecosystem))
+    assert review is not None and review.batch_decision == "approve"
+
+
+def test_fast_path_skips_a_test_patch_outside_the_test_harness_sites():
+    board = _test_patch_board("tests/test_x.py", policy="harness_only")
+    board.proposed.patches[0].file_path = "app/tests/test_other.py"
+    assert build_trivial_patch_review(board) is None

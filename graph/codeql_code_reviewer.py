@@ -32,6 +32,7 @@ from models import Blackboard, OccurrenceManifest
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
+from utils.source_paths import is_test_path
 from utils.code_retrieval import (
     build_search_summary,
     dedupe_and_cap,
@@ -157,7 +158,9 @@ def scan_manifest(
     analyzer = CodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir)
     db_path = _build_database(analyzer, target_root)
 
+    include_tests = spec.test_edit_policy == "harness_only"
     occurrences = []
+    test_occurrences = []
     hits_per_package: dict[str, int] = {}
     failed_packages: list[str] = []
     file_cache: dict[Path, list[str] | None] = {}
@@ -175,7 +178,7 @@ def scan_manifest(
             for occurrence in (
                 occurrence_from_row(
                     row, package_name=target.package, target_root=target_root, limits=limits,
-                    file_cache=file_cache, ecosystem=spec.ecosystem,
+                    file_cache=file_cache, ecosystem=spec.ecosystem, include_tests=include_tests,
                 )
                 for row in rows
             )
@@ -183,10 +186,17 @@ def scan_manifest(
         ]
         if target.package == INTERPRETER_PACKAGE and interpreter_judge is not None:
             found = _judged_stdlib_rows(found, interpreter_judge)
-        hits_per_package[target.package] = len(found)
-        occurrences.extend(found)
+        production = 0
+        for occurrence in found:
+            if _in_test_tree(occurrence.file_path, target_root, spec.ecosystem):
+                test_occurrences.append(occurrence)
+            else:
+                occurrences.append(occurrence)
+                production += 1
+        hits_per_package[target.package] = production
 
     kept, dropped = dedupe_and_cap(occurrences, limits)
+    kept_in_tests, _ = dedupe_and_cap(test_occurrences, limits)
     summary = build_search_summary(
         target_root=target_root, hits_per_package=hits_per_package, raw_rows=raw_rows,
         kept=len(kept), files=len({o.file_path for o in kept}), dropped=raw_rows - len(kept),
@@ -198,11 +208,16 @@ def scan_manifest(
     )
     return OccurrenceManifest(
         occurrences=kept,
+        test_occurrences=kept_in_tests,
         search_summary=summary + plan.note(),
         empty=not kept,
         coverage=coverage,
         uncovered_packages=uncovered,
     )
+
+
+def _in_test_tree(file_path: str, target_root: Path, ecosystem: str) -> bool:
+    return is_test_path(Path(file_path).relative_to(target_root), ecosystem)
 
 
 def _judged_stdlib_rows(rows: list, judge: InterpreterJudge) -> list:
@@ -237,7 +252,7 @@ def review_response(
     manifest = board.manifest
     if manifest is None:
         raise ValueError("review_response requires a merged manifest")
-    return {
+    response = {
         "status": "ok",
         "subagent": subagent,
         "coverage": manifest.coverage,
@@ -247,6 +262,9 @@ def review_response(
         "search_summary": manifest.search_summary,
         **status_fields(annotation, str(Path(board.spec.target_repo_path).resolve())),
     }
+    if board.spec.test_edit_policy == "harness_only":
+        response["test_occurrences"] = len(manifest.test_occurrences)
+    return response
 
 
 def invoke_codeql_code_reviewer(board: Blackboard) -> dict[str, Any]:
@@ -287,7 +305,7 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
     api_status = response.get("api_status") or {}
     # An empty manifest is not annotated, so it carries no counts: nothing left means 0.
     remaining = 0 if response["occurrences"] == 0 else api_status.get("removed")
-    return {
+    payload = {
         "status": "ok",
         "occurrences": response["occurrences"],
         "files": response["files"],
@@ -295,3 +313,8 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
         "remaining_removed": remaining,
         "removed_members": response.get("removed_members", []),
     }
+    if board.spec.test_edit_policy == "harness_only" and board.manifest is not None:
+        payload["remaining_removed_in_tests"] = sum(
+            1 for o in board.manifest.test_occurrences if o.api_status == "removed"
+        )
+    return payload

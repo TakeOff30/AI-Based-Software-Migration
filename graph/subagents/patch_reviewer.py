@@ -11,10 +11,11 @@ from langchain_core.tools import StructuredTool
 
 from graph.blackboard_utils import merge_patch_review
 from graph.subagent_results import parse_subagent_structured_output
-from models import Blackboard, OccurrenceManifest, PatchReview
+from models import Blackboard, PatchReview
 from models.patching import PatchReviewItem
 from system_prompts import patch_reviewer_system_prompt
 from tools import filesystem
+from utils.source_paths import is_test_path
 
 logger = logging.getLogger(__name__)
 
@@ -88,11 +89,6 @@ def _count_changed_diff_lines(diff: str) -> int:
     return count
 
 
-def _is_test_file(path: str) -> bool:
-    name = _normalize_path_key(path).rsplit("/", 1)[-1]
-    return name.startswith("test_") or name.endswith("_test.py")
-
-
 def _path_suffix_match(candidate: str, reference: str) -> bool:
     candidate_key = _normalize_path_key(candidate)
     reference_key = _normalize_path_key(reference)
@@ -103,27 +99,22 @@ def _path_suffix_match(candidate: str, reference: str) -> bool:
     )
 
 
-def _patch_in_manifest_scope(
-    patch_file_path: str,
-    manifest: OccurrenceManifest | None,
-) -> bool:
-    if manifest is None or not manifest.occurrences:
+def _patch_in_manifest_scope(patch_file_path: str, board: Blackboard) -> bool:
+    """A production patch on a manifest file, or a test patch on a test-harness site.
+
+    Test patches never take the fast path when test edits are forbidden: the
+    test-edit gate refuses them at apply, and the reviewer should say so first.
+    """
+    manifest = board.manifest
+    if manifest is None:
         return False
-
-    for occ in manifest.occurrences:
-        if _path_suffix_match(patch_file_path, occ.file_path):
-            return True
-
-    if not _is_test_file(patch_file_path):
-        return False
-
-    patch_parts = _normalize_path_key(patch_file_path).split("/")
-    for occ in manifest.occurrences:
-        occ_parts = _normalize_path_key(occ.file_path).split("/")
-        overlap = min(len(patch_parts), len(occ_parts)) - 1
-        if overlap >= 1 and patch_parts[:overlap] == occ_parts[:overlap]:
-            return True
-    return False
+    if is_test_path(_normalize_path_key(patch_file_path), board.spec.ecosystem):
+        if board.spec.test_edit_policy == "forbid":
+            return False
+        rows = manifest.test_occurrences
+    else:
+        rows = manifest.occurrences
+    return any(_path_suffix_match(patch_file_path, occ.file_path) for occ in rows)
 
 
 def build_trivial_patch_review(board: Blackboard) -> PatchReview | None:
@@ -156,7 +147,7 @@ def build_trivial_patch_review(board: Blackboard) -> PatchReview | None:
             return None
         if _count_changed_diff_lines(diff) > max_changed_lines:
             return None
-        if not _patch_in_manifest_scope(patch.file_path, board.manifest):
+        if not _patch_in_manifest_scope(patch.file_path, board):
             return None
         items.append(
             PatchReviewItem(

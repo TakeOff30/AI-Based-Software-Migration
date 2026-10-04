@@ -3,6 +3,7 @@
 One line per (file, member): its API status, every line it is used on, and one
 example use. Eighty raw rows of a Django project fold into a few dozen lines,
 nothing is dropped, and the status column says which members are certain leads.
+Test-harness rows (R_test) follow in their own section.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ LEGEND = (
     "unknown = not resolvable."
 )
 HINT_LEGEND = " * = named in the failing test output."
+HARNESS_HEADING = (
+    "# Test harness: the changed packages used inside tests. Edit only setup, fixtures, "
+    "mocks and calls here. Asserts, expected values, test names and skip markers are checked "
+    "after apply; an edit that changes them is reverted."
+)
 
 
 def members_named_in_errors(text: str) -> set[str]:
@@ -88,21 +94,32 @@ class ManifestPromptRenderer:
     def render(self, manifest: OccurrenceManifest | None, *, error_text: str | None) -> str:
         if manifest is None:
             return "OccurrenceManifest: null"
-        if not manifest.occurrences:
-            return f"OccurrenceManifest: empty. {manifest.search_summary}"
-
         hinted = members_named_in_errors(error_text) if error_text else set()
-        usages_by_file = self._fold(manifest, hinted)
-        member_width = max(len(u.qualified) for us in usages_by_file.values() for u in us)
-        location_width = max(len(u.locations) for us in usages_by_file.values() for u in us)
-        members = sum(len(us) for us in usages_by_file.values())
+        harness = self._harness_section(manifest.test_occurrences, hinted)
+        if not manifest.occurrences:
+            return "\n".join([f"OccurrenceManifest: empty. {manifest.search_summary}", *harness])
 
+        usages_by_file = self._fold(manifest.occurrences, hinted)
+        members = sum(len(us) for us in usages_by_file.values())
         lines = [
             f"OccurrenceManifest: {len(manifest.occurrences)} uses of {members} members "
             f"in {len(usages_by_file)} files.",
             LEGEND + (HINT_LEGEND if hinted else ""),
             manifest.search_summary,
+            *self._file_sections(usages_by_file),
+            *harness,
         ]
+        return "\n".join(lines)
+
+    def _harness_section(self, rows: list[CodeOccurrence], hinted: set[str]) -> list[str]:
+        if not rows:
+            return []
+        return ["", HARNESS_HEADING, *self._file_sections(self._fold(rows, hinted))]
+
+    def _file_sections(self, usages_by_file: dict[str, list[MemberUsage]]) -> list[str]:
+        member_width = max(len(u.qualified) for us in usages_by_file.values() for u in us)
+        location_width = max(len(u.locations) for us in usages_by_file.values() for u in us)
+        lines: list[str] = []
         for file_path in sorted(usages_by_file, key=self._relative):
             lines.append("")
             lines.append(f"## {self._relative(file_path)}  ({file_path})")
@@ -111,12 +128,12 @@ class ManifestPromptRenderer:
                     f"  {usage.status_mark:<9} {usage.qualified:<{member_width}}  "
                     f"{usage.locations:<{location_width}}  {usage.example}".rstrip()
                 )
-        return "\n".join(lines)
+        return lines
 
     @staticmethod
-    def _fold(manifest: OccurrenceManifest, hinted: set[str]) -> dict[str, list[MemberUsage]]:
+    def _fold(rows: list[CodeOccurrence], hinted: set[str]) -> dict[str, list[MemberUsage]]:
         folded: dict[str, dict[tuple[str, str], MemberUsage]] = {}
-        for row in sorted(manifest.occurrences, key=lambda r: (r.file_path, r.line_start)):
+        for row in sorted(rows, key=lambda r: (r.file_path, r.line_start)):
             per_file = folded.setdefault(row.file_path, {})
             usage = per_file.get((row.package_name, row.api_call))
             if usage is None:

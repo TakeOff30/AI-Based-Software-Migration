@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from graph.test_edit_gate import TestEditGate
 from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
 from models.testing import TestFailure, TestRunSnapshot
 from models.input_layer import MigrationSpec
@@ -121,7 +122,11 @@ def _apply_patch(
 
 
 def apply_proposed_batch(board: Blackboard, *, allow_revise: bool = False) -> ExecutionReport:
-    """Apply ``board.proposed`` after patch review approval (or when ``allow_revise``)."""
+    """Apply ``board.proposed`` after patch review approval (or when ``allow_revise``).
+
+    Every patch passes the ``TestEditGate``: test files are refused or oracle-checked
+    according to ``spec.test_edit_policy``, and each verdict lands in ``board.test_edit_log``.
+    """
     if board.proposed is None:
         return ExecutionReport(results=[], iteration=board.wave)
     if not allow_revise and (
@@ -132,10 +137,16 @@ def apply_proposed_batch(board: Blackboard, *, allow_revise: bool = False) -> Ex
     spec = board.spec
     source_root = spec.source_repo_path.resolve()
     target_root = spec.target_repo_path.resolve()
+    gate = TestEditGate(spec, wave=board.proposed.wave_id)
     results = [
-        _apply_patch(patch, spec=spec, source_root=source_root, target_root=target_root)
+        gate.guard(
+            _resolve_patch_path(str(patch.file_path), target_root, source_root),
+            patch.unified_diff,
+            lambda patch=patch: _apply_patch(patch, spec=spec, source_root=source_root, target_root=target_root),
+        )
         for patch in board.proposed.patches
     ]
+    board.test_edit_log.extend(gate.records)
     report = ExecutionReport(results=results, iteration=board.proposed.wave_id)
     board.last_apply = report
     return report
@@ -304,6 +315,7 @@ def _build_apply_report_response(report: ExecutionReport) -> tuple[dict[str, Any
             "applied": sum(1 for r in report.results if r.status == "applied"),
             "failed": sum(1 for r in report.results if r.status == "failed"),
             "skipped": sum(1 for r in report.results if r.status == "skipped"),
+            "rejected": sum(1 for r in report.results if r.status == "rejected"),
             "errors": errors,
         },
         errors,
@@ -320,6 +332,23 @@ def _format_apply_errors_as_directives(errors: list[dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
+def _format_rejections_as_directives(report: ExecutionReport) -> str | None:
+    rejected = [r.error for r in report.results if r.status == "rejected" and r.error]
+    return "\n".join(rejected) if rejected else None
+
+
+def _oracle_check_payload(board: Blackboard, report: ExecutionReport) -> dict[str, Any]:
+    return {
+        "policy": board.spec.test_edit_policy,
+        "accepted": [
+            r.file_path for r in board.test_edit_log if r.wave == report.iteration and r.verdict == "accepted"
+        ],
+        "rejected": [
+            {"file_path": r.file_path, "reason": r.error} for r in report.results if r.status == "rejected"
+        ],
+    }
+
+
 def apply_approved_batch_and_run_tests(
     board: Blackboard,
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None,
@@ -331,8 +360,10 @@ def apply_approved_batch_and_run_tests(
     scan is the only check that does not depend on the suite, so `removed`
     members still in the code are reported even when the tests pass.
 
-    Sets ``board.fixer_directives`` on apply, rescan or test failure. Returns a structured
-    response for the orchestrator with apply stats, optional test results, and ``next_action``.
+    Sets ``board.fixer_directives`` on apply, rescan or test failure, and when the
+    test-edit gate refused or reverted a test file. Returns a structured response for
+    the orchestrator with apply stats, optional test results, ``oracle_check`` and
+    ``next_action``.
     """
     try:
         report = apply_proposed_batch(board)
@@ -340,8 +371,9 @@ def apply_approved_batch_and_run_tests(
         return {"status": "error", "message": str(exc), "next_action": None}
 
     apply_payload, errors = _build_apply_report_response(report)
+    rejections = _format_rejections_as_directives(report)
     if apply_payload["failed"] > 0:
-        board.fixer_directives = _format_apply_errors_as_directives(errors)
+        board.fixer_directives = "\n".join(filter(None, [_format_apply_errors_as_directives(errors), rejections]))
         return {
             "status": "ok",
             "apply": apply_payload,
@@ -369,6 +401,12 @@ def apply_approved_batch_and_run_tests(
         response["rescan"] = rescan_payload
         if snapshot.passed and (rescan_payload.get("remaining_removed") or 0):
             response["next_action"] = "run_fixer"
+    if rejections:
+        # The rejected test files are back to their pre-apply content; the tests above ran on that tree.
+        pending = board.fixer_directives if not snapshot.passed or board.remaining_removed else None
+        board.fixer_directives = "\n\n".join(filter(None, [rejections, pending]))
+        response["oracle_check"] = _oracle_check_payload(board, report)
+        response["next_action"] = "run_fixer"
     return response
 
 

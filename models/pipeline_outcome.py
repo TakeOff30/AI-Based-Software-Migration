@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from collections import Counter
+
+from pydantic import BaseModel, Field, computed_field
 
 from .code_retriever import OccurrenceManifest
 from .outcome import MigrationOutcome
+from .testing import TestEditRecord
 
 
 class PipelineOutcome(BaseModel):
@@ -15,6 +18,22 @@ class PipelineOutcome(BaseModel):
     #: `removed` members still used after the last rescan; None when no rescan ran.
     remaining_removed: int | None = None
     duration_seconds: float = 0.0
+    test_edit_policy: str = "forbid"
+    #: Every test-file patch the test-edit gate saw, in order.
+    test_edits: list[TestEditRecord] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def test_edit_summary(self) -> dict:
+        """Counts the case study reports: verdicts, distinct edited files, rejection reasons."""
+        verdicts = Counter(record.verdict for record in self.test_edits)
+        return {
+            "edited_files": len({r.file_path for r in self.test_edits if r.verdict == "accepted"}),
+            "accepted": verdicts["accepted"],
+            "rejected": verdicts["rejected"],
+            "forbidden": verdicts["forbidden"],
+            "by_reason": dict(Counter(reason for r in self.test_edits for reason in r.reasons)),
+        }
 
     @property
     def succeeded(self) -> bool:

@@ -437,3 +437,61 @@ def test_rescan_of_an_empty_tree_reports_zero_remaining(tmp_path, monkeypatch):
                        "api_status": None, "removed_members": []},
     )
     assert node.rescan_after_apply(build_board(tmp_path))["remaining_removed"] == 0
+
+
+TEST_SOURCE = """import requests
+
+
+def test_fetch():
+    assert requests.get("https://x.org").status_code == 200
+"""
+
+
+def _rows_with_a_test_file(tmp_path: Path) -> list[dict[str, str]]:
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_app.py").write_text(TEST_SOURCE, encoding="utf-8")
+    test_row = {**row(tmp_path, 5, "get"), "filePath": str(tmp_path / "tests" / "test_app.py")}
+    return [row(tmp_path, 10, "get"), test_row]
+
+
+def test_test_rows_are_dropped_when_test_edits_are_forbidden(tmp_path, monkeypatch):
+    stub_codeql(monkeypatch, rows_by_import={"requests": _rows_with_a_test_file(tmp_path)}, calls={})
+
+    manifest = reviewed_manifest(build_board(tmp_path))
+
+    assert [o.line_start for o in manifest.occurrences] == [10]
+    assert manifest.test_occurrences == []
+
+
+def test_harness_only_keeps_test_rows_apart_from_production_rows(tmp_path, monkeypatch):
+    stub_codeql(monkeypatch, rows_by_import={"requests": _rows_with_a_test_file(tmp_path)}, calls={})
+
+    board = build_board(tmp_path, test_edit_policy="harness_only")
+    response = review(board)
+
+    manifest = board.manifest
+    assert [(Path(o.file_path).name, o.line_start) for o in manifest.occurrences] == [("app.py", 10)]
+    assert [(Path(o.file_path).name, o.line_start) for o in manifest.test_occurrences] == [("test_app.py", 5)]
+    assert response["occurrences"] == 1 and response["files"] == 1
+    assert response["test_occurrences"] == 1
+
+
+def test_rescan_reports_removed_rows_left_in_tests_under_harness_only(tmp_path, monkeypatch):
+    from models import CodeOccurrence, OccurrenceManifest
+
+    removed_in_test = CodeOccurrence(
+        file_path="tests/test_app.py", line_start=5, line_end=5, snippet="x", package_name="requests",
+        api_call="get", api_status="removed",
+    )
+
+    def scan(board):
+        board.manifest = OccurrenceManifest(
+            occurrences=[], test_occurrences=[removed_in_test], search_summary="", empty=True
+        )
+        return {"status": "ok", "occurrences": 0, "files": 0, "coverage": "complete",
+                "api_status": None, "removed_members": []}
+
+    monkeypatch.setattr(node, "invoke_codeql_code_reviewer", scan)
+    rescan = node.rescan_after_apply(build_board(tmp_path, test_edit_policy="harness_only"))
+    assert rescan["remaining_removed"] == 0
+    assert rescan["remaining_removed_in_tests"] == 1

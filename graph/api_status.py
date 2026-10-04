@@ -340,18 +340,31 @@ def annotate_blackboard_manifest(
     scan; otherwise one is made when the interpreter changed.
     """
     manifest = board.manifest
-    if manifest is None or not manifest.occurrences:
+    if manifest is None or not (manifest.occurrences or manifest.test_occurrences):
         return None
     spec = board.spec
     try:
         surfaces = surfaces_for(spec.ecosystem, spec.python_version)
         judge = interpreter_judge or interpreter_judge_for(spec)
-        result = ApiStatusAnnotator(surfaces, judge).annotate(manifest, spec.sbom_diff)
+        annotator = ApiStatusAnnotator(surfaces, judge)
+        result = annotator.annotate(manifest, spec.sbom_diff) if manifest.occurrences else None
+        test_rows = _annotated_test_rows(annotator, manifest, spec.sbom_diff)
     except Exception as exc:  # the manifest is still usable without status
         logger.warning("Manifest annotation failed; rows stay unknown: %s", exc)
         return None
-    board.manifest = result.manifest
+    annotated = result.manifest if result is not None else manifest
+    board.manifest = annotated.model_copy(update={"test_occurrences": test_rows})
     return result
+
+
+def _annotated_test_rows(
+    annotator: ApiStatusAnnotator, manifest: OccurrenceManifest, sbom_diff: SBOMDiff
+) -> list[CodeOccurrence]:
+    """Test-harness rows are judged like production rows but kept out of the production figures."""
+    if not manifest.test_occurrences:
+        return []
+    shadow = OccurrenceManifest(occurrences=manifest.test_occurrences, search_summary="", empty=False)
+    return annotator.annotate(shadow, sbom_diff).manifest.occurrences
 
 
 def status_fields(result: AnnotationResult | None, target_root: str | None = None) -> dict:

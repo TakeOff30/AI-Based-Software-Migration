@@ -60,6 +60,8 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
             occurrence_manifest=manifest,
             remaining_removed=_field_from(board_state, "remaining_removed"),
             duration_seconds=time.perf_counter() - started,
+            test_edit_policy=spec.test_edit_policy,
+            test_edits=_field_from(board_state, "test_edit_log") or [],
         )
 
     finally:

@@ -7,6 +7,9 @@ from .code_occurence import CodeOccurrence
 
 class OccurrenceManifest(BaseModel):
     occurrences: list[CodeOccurrence]
+    #: Uses of the outgoing library inside test code (R_test). Collected only when the
+    #: run lets the migrator edit test harness code; never counted in `occurrences`.
+    test_occurrences: list[CodeOccurrence] = Field(default_factory=list)
     search_summary: str
     empty: bool
     coverage: Literal["complete", "partial"] = "partial"

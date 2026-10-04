@@ -153,6 +153,7 @@ def build_migration_spec() -> MigrationSpec:
         test_command=test_command,
         python_version=python_version,
         max_retries=migration_cfg["max_retries"],
+        test_edit_policy=migration_cfg.get("test_edit_policy", "forbid"),
     )
 
 

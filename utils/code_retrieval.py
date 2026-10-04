@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from models import CodeOccurrence
-from utils.source_paths import is_production_source_file
+from utils.source_paths import is_production_source_file, is_test_source_file
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +141,13 @@ def occurrence_from_row(
     limits: CodeRetrievalLimits,
     file_cache: dict[Path, list[str] | None],
     ecosystem: str = "pypi",
+    include_tests: bool = False,
 ) -> CodeOccurrence | None:
-    """Map one CodeQL row to a `CodeOccurrence`, or `None` if it is not migratable."""
+    """Map one CodeQL row to a `CodeOccurrence`, or `None` if it is not migratable.
+
+    Rows in test source files are kept only with `include_tests`; the caller
+    separates them from production rows.
+    """
     raw_path = row.get("filePath")
     if not raw_path:
         return None
@@ -153,7 +158,10 @@ def occurrence_from_row(
     except ValueError:
         return None
 
-    if not is_production_source_file(relative, ecosystem):
+    if not (
+        is_production_source_file(relative, ecosystem)
+        or (include_tests and is_test_source_file(relative, ecosystem))
+    ):
         return None
 
     try:
