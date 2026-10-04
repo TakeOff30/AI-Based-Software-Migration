@@ -26,6 +26,7 @@ _JAVA = Language(tree_sitter_java.language())
 
 _TEST_ANNOTATIONS = frozenset({"Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate"})
 _DATA_ANNOTATIONS = frozenset({"CsvSource", "ValueSource"})
+_ARITHMETIC = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>"})
 _LITERALS = frozenset(
     {
         "decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal",
@@ -92,10 +93,17 @@ class _Fingerprinter:
             return self.expr(node.named_children[0])
         if kind == "unary_expression":
             operator = _text(node.child_by_field_name("operator"))
-            return f"({operator} {self.expr(node.child_by_field_name('operand'))})"
+            operand = self.expr(node.child_by_field_name("operand"))
+            # Arithmetic on a hole is still a hole (`MIN` -> `-MAX`); `!` is assert logic.
+            if operand == HOLE and operator != "!":
+                return HOLE
+            return f"({operator} {operand})"
         if kind == "binary_expression":
-            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-            return f"({self.expr(left)} {_text(node.child_by_field_name('operator'))} {self.expr(right)})"
+            operator = _text(node.child_by_field_name("operator"))
+            left, right = self.expr(node.child_by_field_name("left")), self.expr(node.child_by_field_name("right"))
+            if left == HOLE and right == HOLE and operator in _ARITHMETIC:
+                return HOLE
+            return f"({left} {operator} {right})"
         if kind == "class_literal":
             return self.type_ref(node.named_children[0])
         if kind in ("array_initializer", "element_value_array_initializer"):

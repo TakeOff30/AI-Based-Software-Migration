@@ -197,3 +197,22 @@ def test_rejects_changed_junit4_expected_exception():
 
 def test_rejects_file_that_does_not_parse():
     assert _reasons(BEFORE, BEFORE.replace("void findsItem() {", "void findsItem( {")) == ["parse_error"]
+
+
+def test_accepts_library_constant_rewritten_as_an_expression():
+    before = """
+    class T {
+        @Test void bound() { assertEquals(Limits.MIN, lower()); }
+    }
+    """
+    assert _reasons(before, before.replace("Limits.MIN", "-Limits.MAX")) == []
+
+
+def test_rejects_sign_change_of_a_literal_and_a_changed_comparison():
+    before = """
+    class T {
+        @Test void offset() { assertEquals(5, offset()); assertTrue(size() > 0); }
+    }
+    """
+    assert _reasons(before, before.replace("assertEquals(5,", "assertEquals(-5,")) == ["assert_changed"]
+    assert _reasons(before, before.replace("size() > 0", "size() >= 0")) == ["assert_changed"]

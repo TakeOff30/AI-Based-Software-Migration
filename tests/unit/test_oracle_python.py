@@ -256,3 +256,52 @@ def test_violation_detail_names_test_and_both_fingerprints():
     [violation] = checker.compare(FLASK_BEFORE, after)
     assert violation.test == "test_create_item"
     assert "{'a': 1}" in violation.detail
+
+
+def test_accepts_deprecated_unittest_alias_renamed_to_its_canonical_name():
+    before = '''
+    import unittest
+
+    class ItemTests(unittest.TestCase):
+        def test_name(self):
+            self.assertEquals(load().name, "pen")
+            self.assertNotEquals(load().price, 0)
+            self.assertRaisesRegexp(ValueError, "bad", parse, "x")
+    '''
+    after = (
+        before.replace("assertEquals", "assertEqual")
+        .replace("assertNotEquals", "assertNotEqual")
+        .replace("assertRaisesRegexp", "assertRaisesRegex")
+    )
+    assert _reasons(before, after) == []
+
+
+def test_alias_rename_still_checks_the_expected_value():
+    before = '''
+    import unittest
+
+    class ItemTests(unittest.TestCase):
+        def test_name(self):
+            self.assertEquals(load().name, "pen")
+    '''
+    after = before.replace('assertEquals(load().name, "pen")', 'assertEqual(load().name, "pencil")')
+    assert _reasons(before, after) == ["assert_changed"]
+
+
+def test_accepts_library_constant_rewritten_as_an_expression():
+    before = '''
+    import numpy as np
+
+    def test_bounds():
+        assert bounds((50, 50)) == (np.NINF, 50)
+    '''
+    after = before.replace("np.NINF", "-np.inf")
+    assert _reasons(before, after) == []
+
+
+def test_rejects_sign_change_of_a_literal_expected_value():
+    before = '''
+    def test_offset():
+        assert offset() == 5
+    '''
+    assert _reasons(before, before.replace("== 5", "== -5")) == ["assert_changed"]

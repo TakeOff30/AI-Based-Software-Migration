@@ -25,6 +25,17 @@ _RAISES_FORMS = frozenset(
     {"raises", "warns", "assertRaises", "assertRaisesRegex", "assertRaisesRegexp", "assertWarns", "assertWarnsRegex"}
 )
 
+#: Deprecated unittest names (several removed in Python 3.12) and the assertion each one is.
+_UNITTEST_ALIASES = {
+    "assertEquals": "assertEqual", "failUnlessEqual": "assertEqual",
+    "assertNotEquals": "assertNotEqual", "failIfEqual": "assertNotEqual",
+    "assertAlmostEquals": "assertAlmostEqual", "failUnlessAlmostEqual": "assertAlmostEqual",
+    "assertNotAlmostEquals": "assertNotAlmostEqual", "failIfAlmostEqual": "assertNotAlmostEqual",
+    "assert_": "assertTrue", "failUnless": "assertTrue", "failIf": "assertFalse",
+    "failUnlessRaises": "assertRaises", "assertRaisesRegexp": "assertRaisesRegex",
+    "assertRegexpMatches": "assertRegex", "assertNotRegexpMatches": "assertNotRegex",
+}
+
 _COMPARE_OPS = {
     ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=",
     ast.Is: "is", ast.IsNot: "is not", ast.In: "in", ast.NotIn: "not in",
@@ -99,9 +110,16 @@ class _Fingerprinter:
             joiner = " and " if isinstance(node.op, ast.And) else " or "
             return "(" + joiner.join(self.expr(v) for v in node.values) + ")"
         if isinstance(node, ast.UnaryOp):
-            return f"({type(node.op).__name__} {self.expr(node.operand)})"
+            operand = self.expr(node.operand)
+            # Arithmetic on a hole is still a hole (`np.NINF` -> `-np.inf`); `not` is assert logic.
+            if operand == HOLE and not isinstance(node.op, ast.Not):
+                return HOLE
+            return f"({type(node.op).__name__} {operand})"
         if isinstance(node, ast.BinOp):
-            return f"({self.expr(node.left)} {type(node.op).__name__} {self.expr(node.right)})"
+            left, right = self.expr(node.left), self.expr(node.right)
+            if left == HOLE and right == HOLE:
+                return HOLE
+            return f"({left} {type(node.op).__name__} {right})"
         return self._hole_with_literals(node)
 
     def _hole_with_literals(self, node: ast.AST) -> str:
@@ -128,6 +146,7 @@ class _Fingerprinter:
         if not isinstance(node, ast.Call):
             return None
         name = _last(_callee(node))
+        name = _UNITTEST_ALIASES.get(name, name)
         arguments = [*node.args, *(kw.value for kw in node.keywords)]
         if name in _RAISES_FORMS and node.args:
             rest = [self.expr(a) for a in arguments[1:]]
