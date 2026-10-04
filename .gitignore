@@ -38,3 +38,4 @@ workspace/
 logs/
 snapshots/
 evaluation/results/*
+workspace/case_study/

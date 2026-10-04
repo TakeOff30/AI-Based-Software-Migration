@@ -119,6 +119,34 @@ def dotted_api_path(codeql_path: str | None) -> str | None:
     return ".".join(parts) if parts else None
 
 
+class PrefixSelector:
+    """Turns `scan_prefixes` into CodeQL query roots and matches each row to its entry.
+
+    Python queries start at an import root, so a dotted entry such as `OpenSSL.crypto`
+    queries `OpenSSL` and keeps only rows whose API path lies under `OpenSSL.crypto`;
+    `OpenSSL.SSL` is left out. Java prefixes are package prefixes the query matches
+    directly, so every row belongs to the entry it was queried for.
+    """
+
+    def __init__(self, prefixes: Iterable[str], ecosystem: str) -> None:
+        self._entries = list(prefixes)
+        self._by_api_path = ecosystem == "pypi"
+        roots = [entry.split(".")[0] for entry in self._entries] if self._by_api_path else self._entries
+        self.query_roots = list(dict.fromkeys(roots))
+
+    def match(self, row: Mapping[str, str], root: str) -> str | None:
+        """The entry `row` (queried under `root`) belongs to, or None to drop it."""
+        if not self._by_api_path:
+            return root
+        path = dotted_api_path(row.get("apiPath")) or root
+        for entry in self._entries:
+            if entry == root and "." not in entry:
+                return entry
+            if path == entry or path.startswith(entry + "."):
+                return entry
+        return None
+
+
 def is_production_python_file(path: Path) -> bool:
     return is_production_source_file(path, "pypi")
 

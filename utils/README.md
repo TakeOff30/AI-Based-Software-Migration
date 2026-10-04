@@ -21,6 +21,14 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 
 `build_pipeline_callbacks(budget_tracker=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
 
+## Code retrieval (`code_retrieval.py`)
+
+`PrefixSelector` turns `scan_prefixes` into CodeQL query roots and matches each result row to its entry. A dotted Python entry (`OpenSSL.crypto`) queries the import root `OpenSSL` and keeps only rows whose API path lies under `OpenSSL.crypto`; Java prefixes pass through. The pipeline's code reviewer and the case-study harness (`evaluation/case_study/measure.py`) share it, so the agents are shown the same sites a run is scored against.
+
+## Log redaction (`log_redaction.py`)
+
+`redact(text)` blanks API keys, tokens and Bearer credentials. The case-study trace writes every saved prompt and response through it.
+
 ## Budget tracker (`budget_tracker.py`)
 
 Enforces hard caps on LLM invocations and fixer-agent iterations.

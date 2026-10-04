@@ -1,8 +1,11 @@
 import os
 import time
+from typing import Callable
 
 from dotenv import load_dotenv
 load_dotenv()
+
+from langchain_core.callbacks import BaseCallbackHandler
 
 from models import Blackboard, MigrationOutcome, MigrationSpec, OccurrenceManifest, PipelineOutcome
 
@@ -12,8 +15,17 @@ from utils import build_migration_spec, configure_log_file, close_log_file, log_
 APP_NAME = os.getenv("APP_NAME", "migration-pipeline")
 
 
-def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
-    """Run the orchestrator once; return its outcome with the manifest it worked from."""
+def run_pipeline(
+    spec: MigrationSpec,
+    *,
+    callbacks: list[BaseCallbackHandler] | None = None,
+    on_update: Callable[[str, dict], None] | None = None,
+) -> PipelineOutcome:
+    """Run the orchestrator once; return its outcome with the manifest it worked from.
+
+    `callbacks` reach every agent and tool call of the run (the orchestrator forwards
+    them to its subagents); `on_update` receives each graph node's state update.
+    """
     log_path = configure_log_file()
     log_write(f"Log file: {log_path}")
     started = time.perf_counter()
@@ -30,6 +42,7 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
                 "spec_repo": str(spec.target_repo_path),
             },
             "tags": [APP_NAME, "orchestrator"],
+            "configurable": {"study_callbacks": list(callbacks or [])},
         }
         final_state = None
         for update in orchestrator_workflow.stream(
@@ -41,6 +54,8 @@ def run_pipeline(spec: MigrationSpec) -> PipelineOutcome:
                 continue
             for node_name, node_update in update.items():
                 log_graph_node_update(node_name, node_update)
+                if on_update is not None and isinstance(node_update, dict):
+                    on_update(node_name, node_update)
                 if isinstance(node_update, dict):
                     final_state = (final_state or {}) | node_update
 

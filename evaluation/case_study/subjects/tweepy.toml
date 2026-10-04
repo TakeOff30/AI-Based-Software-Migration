@@ -1,0 +1,29 @@
+# Easy subject: the X (Twitter) API client moves its HTTP layer from requests to httpx.
+id = "tweepy"
+repo_url = "https://github.com/tweepy/tweepy"
+base_commit = "c1978d643ecce491929084e4290b35f57e4921ad"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["requests", "requests_oauthlib"]
+scope = ["tweepy"]
+sbom_source = "tweepy/sbom_source.json"
+sbom_target = "tweepy/sbom_target.json"
+source_library = "requests"
+target_library = "httpx"
+
+[context]
+stars = 11200
+archived = false
+license = "MIT"
+notes = "asynchronous/ already uses aiohttp and has no requests use. Tests replay vcrpy cassettes recorded through requests."
+
+[build]
+dockerfile = "tweepy/Dockerfile"
+workdir = "/app"
+test_command = "sh /opt/case_study/run_tests.sh"
+test_timeout_s = 900
+network = "host"
+python_version = "3.12"

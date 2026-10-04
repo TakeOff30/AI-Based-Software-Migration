@@ -437,3 +437,46 @@ def test_rescan_of_an_empty_tree_reports_zero_remaining(tmp_path, monkeypatch):
                        "api_status": None, "removed_members": []},
     )
     assert node.rescan_after_apply(build_board(tmp_path))["remaining_removed"] == 0
+
+
+def _fake_analyzer(monkeypatch, rows, calls):
+    class FakeAnalyzer:
+        def __init__(self, ecosystem, *, output_dir):
+            self.output_dir = Path(output_dir)
+
+        def create_database(self, repo_path):
+            return "/db/python"
+
+        def query(self, prefixes, db_path, *, label):
+            calls.append((label, prefixes))
+            return rows
+
+    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+
+
+def test_dotted_prefix_queries_its_root_and_keeps_only_that_api_subtree(tmp_path, monkeypatch):
+    crypto = dict(row(tmp_path, 1, "X509"), apiPath='moduleImport("OpenSSL").getMember("crypto").getMember("X509")')
+    ssl = dict(row(tmp_path, 2, "Context"), apiPath='moduleImport("OpenSSL").getMember("SSL").getMember("Context")')
+    calls: list = []
+    _fake_analyzer(monkeypatch, [crypto, ssl], calls)
+
+    manifest = reviewed_manifest(build_board(tmp_path, scan_prefixes=["OpenSSL.crypto"]))
+
+    assert calls == [("OpenSSL", ["OpenSSL"])]
+    assert [o.line_start for o in manifest.occurrences] == [1]
+    assert manifest.occurrences[0].package_name == "OpenSSL.crypto"
+
+
+def test_scan_paths_drop_rows_outside_the_migration_scope(tmp_path, monkeypatch):
+    for rel in ("server/api.py", "deployer/app.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("import fastapi\n", encoding="utf-8")
+    rows = [
+        {"filePath": str(tmp_path / rel), "startLine": "1", "endLine": "1", "memberName": "fastapi"}
+        for rel in ("server/api.py", "deployer/app.py")
+    ]
+    _fake_analyzer(monkeypatch, rows, [])
+
+    manifest = reviewed_manifest(build_board(tmp_path, scan_prefixes=["fastapi"], scan_paths=["server"]))
+
+    assert [o.file_path for o in manifest.occurrences] == [str(tmp_path / "server" / "api.py")]

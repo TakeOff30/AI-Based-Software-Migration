@@ -33,6 +33,7 @@ from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
 from utils.code_retrieval import (
+    PrefixSelector,
     build_search_summary,
     dedupe_and_cap,
     import_name_for,
@@ -69,13 +70,16 @@ class ScanTarget:
 def scan_targets(spec: MigrationSpec, stdlib_plan: StdlibScanPlan | None = None) -> list[ScanTarget]:
     """One target per CodeQL query.
 
-    Explicit `scan_prefixes` are used verbatim: Maven package prefixes cannot be
-    derived from coordinates. Otherwise each changed PyPI distribution maps to its
-    import root; two distributions sharing a root are queried once. An interpreter
-    upgrade adds one query over the stdlib modules the plan selected.
+    Explicit `scan_prefixes` are used as given: Maven package prefixes cannot be
+    derived from coordinates, and a dotted Python entry (`OpenSSL.crypto`) is queried
+    through its import root and narrowed per row by `PrefixSelector`. Otherwise each
+    changed PyPI distribution maps to its import root; two distributions sharing a
+    root are queried once. An interpreter upgrade adds one query over the stdlib
+    modules the plan selected.
     """
     if spec.scan_prefixes:
-        return [ScanTarget((prefix,), prefix) for prefix in spec.scan_prefixes]
+        selector = PrefixSelector(spec.scan_prefixes, spec.ecosystem)
+        return [ScanTarget((root,), root) for root in selector.query_roots]
 
     targets: list[ScanTarget] = []
     queried: dict[str, str] = {}
@@ -90,6 +94,16 @@ def scan_targets(spec: MigrationSpec, stdlib_plan: StdlibScanPlan | None = None)
     if stdlib_plan and stdlib_plan.modules:
         targets.append(ScanTarget(stdlib_plan.modules, INTERPRETER_PACKAGE))
     return targets
+
+
+def _in_scope(row: dict[str, str], spec: MigrationSpec, target_root: Path) -> bool:
+    if not spec.scan_paths:
+        return True
+    try:
+        relative = Path(row.get("filePath", "")).resolve().relative_to(target_root)
+    except ValueError:
+        return False
+    return spec.covers(relative.as_posix())
 
 
 def _codeql_output_dir() -> tuple[Path, bool]:
@@ -157,6 +171,7 @@ def scan_manifest(
     analyzer = CodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir)
     db_path = _build_database(analyzer, target_root)
 
+    selector = PrefixSelector(spec.scan_prefixes, spec.ecosystem) if spec.scan_prefixes else None
     occurrences = []
     hits_per_package: dict[str, int] = {}
     failed_packages: list[str] = []
@@ -170,17 +185,17 @@ def scan_manifest(
             failed_packages.append(target.package)
             continue
         raw_rows += len(rows)
-        found = [
-            occurrence
-            for occurrence in (
-                occurrence_from_row(
-                    row, package_name=target.package, target_root=target_root, limits=limits,
-                    file_cache=file_cache, ecosystem=spec.ecosystem,
-                )
-                for row in rows
+        found = []
+        for row in rows:
+            package = selector.match(row, target.label) if selector else target.package
+            if package is None or not _in_scope(row, spec, target_root):
+                continue
+            occurrence = occurrence_from_row(
+                row, package_name=package, target_root=target_root, limits=limits,
+                file_cache=file_cache, ecosystem=spec.ecosystem,
             )
-            if occurrence is not None
-        ]
+            if occurrence is not None:
+                found.append(occurrence)
         if target.package == INTERPRETER_PACKAGE and interpreter_judge is not None:
             found = _judged_stdlib_rows(found, interpreter_judge)
         hits_per_package[target.package] = len(found)

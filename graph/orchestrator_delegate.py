@@ -42,6 +42,10 @@ from system_prompts import (
 from utils.agent_utils import invoke_with_provider_retry, make_chat_model
 from utils.budget_tracker import BudgetTracker
 
+#: Sampling temperatures of the delegated subagents; recorded by the case study.
+WEB_SEARCH_TEMPERATURE = 0.1
+PATCH_REVIEWER_TEMPERATURE = 0.1
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -177,7 +181,7 @@ def invoke_web_search(
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
-        model=make_chat_model(temperature=0.1, num_predict=web_search_num_predict()),
+        model=make_chat_model(temperature=WEB_SEARCH_TEMPERATURE, num_predict=web_search_num_predict()),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,
@@ -280,7 +284,7 @@ def invoke_patch_reviewer(
 
     agent = create_agent(
         model=make_chat_model(
-            temperature=0.1,
+            temperature=PATCH_REVIEWER_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
         tools=patch_reviewer_tools(),

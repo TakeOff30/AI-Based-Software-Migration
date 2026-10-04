@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
+from typing import Any, Optional
 
 from deepagents import create_deep_agent
 from deepagents.profiles.harness.harness_profiles import (
@@ -14,6 +14,7 @@ from deepagents.profiles.harness.harness_profiles import (
     register_harness_profile,
 )
 from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.errors import GraphRecursionError
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -48,6 +49,9 @@ from utils import (
 )
 from graph.utils import run_budget_exhaustion_fallback
 from utils.pipeline_callbacks import build_pipeline_callbacks
+
+#: Sampling temperature of the orchestrator agent; recorded by the case study.
+ORCHESTRATOR_TEMPERATURE = 0.1
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +315,7 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_model(temperature=0.1)
+    model = make_chat_model(temperature=ORCHESTRATOR_TEMPERATURE)
     subagents = [
         build_web_search_subagent(),
         build_fixer_compiled_subagent(tracker),
@@ -326,8 +330,17 @@ def build_orchestrator_agent(
     )
 
 
-def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
-    """Invoke the deep orchestrator; merge task results; return outcome + blackboard."""
+def run_deep_orchestrator_node(
+    state: dict[str, Any], config: Optional[RunnableConfig] = None
+) -> dict[str, Any]:
+    """Invoke the deep orchestrator; merge task results; return outcome + blackboard.
+
+    Handlers under ``configurable.study_callbacks`` (an evaluation's tracer) join the
+    pipeline's own: the orchestrator passes its callback list explicitly to every
+    subagent, so handlers attached to the outer graph alone would not see them.
+    The annotation is spelled ``Optional[...]`` on purpose: with postponed annotations
+    LangGraph does not recognise ``RunnableConfig | None`` and would pass no config.
+    """
     raw_board = state.get("blackboard")
     if not raw_board:
         raise ValueError("run_deep_orchestrator requires blackboard in state")
@@ -345,6 +358,7 @@ def run_deep_orchestrator_node(state: dict[str, Any]) -> dict[str, Any]:
         }
 
     callbacks = build_pipeline_callbacks(budget_tracker=tracker)
+    callbacks += list(((config or {}).get("configurable") or {}).get("study_callbacks") or [])
     agent = build_orchestrator_agent(board, tracker, callbacks=callbacks)
     user_message = build_orchestrator_initial_message(board)
     log_pipeline_section("deep_orchestrator", phase="start")

@@ -1221,3 +1221,82 @@ def test_resumes_are_capped_and_an_aborting_review_is_respected(monkeypatch):
     board, calls = _resume_fixture(monkeypatch, [reviewer_aborted])
     result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
     assert result["outcome"]["status"] == "abort" and len(calls) == 1
+
+
+def test_retry_rounds_run_the_round_test_command_when_one_is_set(tmp_path, monkeypatch):
+    from graph import utils as graph_utils
+
+    commands: list[str] = []
+
+    def fake_run_tests(command, cwd, **_):
+        commands.append(command)
+        return {"status": "passed", "passed": True, "output": "1 passed"}
+
+    monkeypatch.setattr(graph_utils.execution, "run_tests", fake_run_tests)
+    spec = minimal_migration_spec(source_repo_path=tmp_path, target_repo_path=tmp_path)
+    graph_utils.run_migration_tests(Blackboard(spec=spec))
+    graph_utils.run_migration_tests(
+        Blackboard(spec=spec.model_copy(update={"round_test_command": "pytest --maxfail=25"}))
+    )
+
+    assert commands == [spec.test_command, "pytest --maxfail=25"]
+
+
+def test_study_callbacks_from_the_graph_config_reach_every_orchestrator_agent(monkeypatch):
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    board = Blackboard(spec=minimal_migration_spec())
+    seen: dict = {}
+
+    class _DoneAgent:
+        def invoke(self, payload, *_args, **_kwargs):
+            return {"messages": list(payload["messages"])}
+
+    def fake_build(_board, _tracker, callbacks=None):
+        seen["callbacks"] = callbacks
+        return _DoneAgent()
+
+    monkeypatch.setattr("graph.deep_orchestrator.build_orchestrator_agent", fake_build)
+    monkeypatch.setattr("graph.deep_orchestrator.sync_blackboard_from_messages", lambda *_a, **_k: None)
+    monkeypatch.setattr("graph.deep_orchestrator.run_budget_exhaustion_fallback", lambda *_a, **_k: False)
+    handler = BaseCallbackHandler()
+
+    run_deep_orchestrator_node(
+        {"blackboard": board.model_dump(mode="json")},
+        {"configurable": {"study_callbacks": [handler]}},
+    )
+
+    assert handler in seen["callbacks"]
+
+
+def test_study_callbacks_reach_the_orchestrator_through_the_compiled_graph(monkeypatch):
+    # Calling the node directly skips LangGraph, which only hands a node its config
+    # when it recognises the parameter's annotation; this goes through the real graph.
+    import graph.orchestrator_graph as orchestrator_graph
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    seen: dict = {}
+
+    class _DoneAgent:
+        def invoke(self, payload, *_args, **_kwargs):
+            return {"messages": list(payload["messages"])}
+
+    def fake_build(_board, _tracker, callbacks=None):
+        seen["callbacks"] = callbacks
+        return _DoneAgent()
+
+    monkeypatch.setattr(orchestrator_graph, "baseline_blackboard_node", lambda state: {})
+    monkeypatch.setattr("graph.deep_orchestrator.build_orchestrator_agent", fake_build)
+    monkeypatch.setattr("graph.deep_orchestrator.sync_blackboard_from_messages", lambda *_a, **_k: None)
+    monkeypatch.setattr("graph.deep_orchestrator.run_budget_exhaustion_fallback", lambda *_a, **_k: False)
+    workflow = orchestrator_graph.build_orchestrator_pipeline().compile()
+    handler = BaseCallbackHandler()
+    board = Blackboard(spec=minimal_migration_spec())
+
+    list(workflow.stream(
+        {"blackboard": board.model_dump(mode="json")},
+        stream_mode="updates",
+        config={"configurable": {"study_callbacks": [handler]}},
+    ))
+
+    assert handler in seen["callbacks"]

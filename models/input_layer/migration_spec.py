@@ -2,7 +2,7 @@ from pydantic import BaseModel, model_validator
 from typing import Literal, Optional
 from .sbom import SBOM
 from .sbom_diff import SBOMDiff
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
@@ -32,6 +32,15 @@ class MigrationSpec(BaseModel):
     # for maven. When None they are derived from the SBOM diff (pypi only).
     scan_prefixes: list[str] | None = None
 
+    # Repo-relative directories the migration covers. The CodeQL scan reports only
+    # sites under them; None means the whole repository.
+    scan_paths: list[str] | None = None
+
+    # Test command for the retry rounds after an apply; None reuses `test_command`.
+    # A study can make it stop early (pytest --maxfail) while the baseline and the
+    # final check run the full suite.
+    round_test_command: str | None = None
+
     # Caps how many validation reports may be emitted before the pipeline stops retrying
     # (see migration.max_retries in pipeline.toml).
     max_retries: int = 5
@@ -40,6 +49,21 @@ class MigrationSpec(BaseModel):
     source_library: str | None = None
     target_library: str | None = None
     
+    @model_validator(mode="after")
+    def scan_paths_stay_inside_the_repository(self) -> "MigrationSpec":
+        for entry in self.scan_paths or []:
+            path = PurePosixPath(entry)
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                raise ValueError(f"scan_paths entry {entry!r} must be a relative path inside the repository")
+        return self
+
+    def covers(self, relative_path: str) -> bool:
+        """Whether a repo-relative path lies inside `scan_paths`."""
+        if not self.scan_paths:
+            return True
+        parts = PurePosixPath(relative_path).parts
+        return any(parts[: len(PurePosixPath(d).parts)] == PurePosixPath(d).parts for d in self.scan_paths)
+
     @model_validator(mode="after")
     def validate_type_specific_fields(self) -> "MigrationSpec":
         if self.migration_type == "substitution":

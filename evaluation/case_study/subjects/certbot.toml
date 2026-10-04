@@ -1,0 +1,31 @@
+# Medium subject: the Let's Encrypt client replaces the deprecated pyOpenSSL crypto module with cryptography.
+id = "certbot"
+repo_url = "https://github.com/certbot/certbot"
+base_commit = "725c64d581273862bdfee17665d9afe2ede5a490"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["OpenSSL.crypto"]
+scope = ["acme/acme", "certbot/certbot", "certbot-nginx/certbot_nginx"]
+sbom_source = "certbot/sbom_source.json"
+sbom_target = "certbot/sbom_target.json"
+source_library = "pyOpenSSL"
+target_library = "cryptography"
+
+[context]
+stars = 33000
+archived = false
+license = "Apache-2.0"
+real_migration_commit = "upstream PRs #9909, #10111, #10245 (released in certbot 5.0.0)"
+real_migration_date = "2024-2025"
+notes = "Base is v2.9.0. OpenSSL.SSL (TLS server for tls-alpn-01) is not deprecated and stays; josepy 1 -> 2 is needed because josepy 2 removed ComparableX509."
+
+[build]
+dockerfile = "certbot/Dockerfile"
+workdir = "/app"
+test_command = "sh /opt/case_study/run_tests.sh"
+test_timeout_s = 1800
+network = "host"
+python_version = "3.12"

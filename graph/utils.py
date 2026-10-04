@@ -418,7 +418,7 @@ def run_budget_exhaustion_fallback(board: Blackboard, tracker: BudgetTracker) ->
 def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     spec = board.spec
     test_result = execution.run_tests(
-        spec.test_command,
+        spec.round_test_command or spec.test_command,
         str(spec.target_repo_path),
         timeout_seconds=spec.test_timeout_s,
         truncate_tail_lines=_TEST_TAIL_LINES,

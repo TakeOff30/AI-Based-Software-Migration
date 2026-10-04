@@ -1,0 +1,240 @@
+"""The runner writes every artifact even when the pipeline fails, and labels why it stopped."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from uuid import uuid4
+
+from candidate_retrieval.snapshot import SnapshotMode
+from evaluation.case_study import runner as runner_module
+from evaluation.case_study.runner import CaseStudyRunner, RunnerSettings, StateUpdateWriter, termination_reason
+from evaluation.case_study.scoring import UsageRow
+from evaluation.case_study.study import Journal
+from evaluation.case_study.subject import Subject, SubjectMeasurement
+from evaluation.case_study.trace import TraceCallbackHandler
+from models import CodeOccurrence, MigrationOutcome, OccurrenceManifest, PipelineOutcome
+
+
+def _outcome(status: str = "success", budget: str | None = None, manifest: OccurrenceManifest | None = None) -> PipelineOutcome:
+    return PipelineOutcome(
+        outcome=MigrationOutcome(
+            status=status, tests_passed=status == "success", wave=1, reviewer_rounds=1, fixer_iterations=1,
+            llm_calls=7, budget_exceeded=budget, abort_reason=None if status == "success" else "stopped",
+        ),
+        occurrence_manifest=manifest,
+        duration_seconds=1.0,
+    )
+
+
+def test_termination_reason_labels():
+    assert termination_reason(_outcome(), None, test_timed_out=False) == "success"
+    assert termination_reason(_outcome("abort", "fixer_iterations"), None, test_timed_out=False) == "max_retries"
+    assert termination_reason(_outcome("abort", "llm_calls"), None, test_timed_out=False) == "llm_budget"
+    assert termination_reason(_outcome("abort"), None, test_timed_out=False) == "pipeline_abort"
+    assert termination_reason(_outcome("abort"), None, test_timed_out=True) == "test_timeout"
+    assert termination_reason(None, RuntimeError("Recursion limit of 48 reached"), test_timed_out=False) == "recursion_limit"
+    assert termination_reason(None, TimeoutError("read timed out"), test_timed_out=False) == "llm_timeout"
+    assert termination_reason(None, ValueError("x"), test_timed_out=False) == "harness_error"
+    assert termination_reason(PipelineOutcome(outcome=None), None, test_timed_out=False) == "harness_error"
+
+
+def test_state_update_writer_keeps_the_baseline_test_result(tmp_path: Path):
+    writer = StateUpdateWriter(tmp_path)
+    writer("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": True, "raw_output_tail": "12 passed"}}})
+    writer("deep_orchestrator", {"blackboard": {"baseline": {"raw_output_tail": "ignored"}}, "outcome": {"status": "success"}})
+
+    assert writer.baseline_output == "12 passed" and writer.baseline_timed_out is False
+    assert len((tmp_path / "state_updates.jsonl").read_text().splitlines()) == 2
+
+
+def test_a_timed_out_baseline_is_flagged(tmp_path: Path):
+    writer = StateUpdateWriter(tmp_path)
+    writer("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": False,
+                                                          "raw_output_tail": "Test run timed out after 900s"}}})
+    assert writer.baseline_timed_out is True
+
+
+def _local_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "upstream" / "acme" / "app"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "client.py").write_text("import requests\n\ndef fetch(u):\n    return requests.get(u)\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+    return repo
+
+
+def _subject(tmp_path: Path, repo: Path) -> tuple[Subject, Path]:
+    sboms = tmp_path / "subjects"
+    sboms.mkdir()
+    for name, version in (("source", "2.31.0"), ("target", "0.27.0")):
+        pkg = "requests" if name == "source" else "httpx"
+        (sboms / f"{name}.json").write_text(json.dumps({"components": [{"name": pkg, "version": version}]}))
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    path = sboms / "cs_local.toml"
+    path.write_text(f'''
+id = "cs_local"
+repo_url = "{repo}"
+base_commit = "{sha}"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["requests"]
+sbom_source = "source.json"
+sbom_target = "target.json"
+source_library = "requests"
+target_library = "httpx"
+[build]
+test_command = "echo 1 passed"
+''')
+    return Subject.load(path), path
+
+
+def _fake_pipeline_factory(edit: bool, fail: bool = False, captured: dict | None = None):
+    """Behaves like the orchestrator towards the harness: a baseline update, one fixer
+    round seen through the trace callbacks, an edit, and an outcome with its manifest."""
+
+    def pipeline(spec, *, callbacks, on_update):
+        if captured is not None:
+            captured["spec"] = spec
+        on_update("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": True, "raw_output_tail": "1 passed"}}})
+        tracer = next(c for c in callbacks if isinstance(c, TraceCallbackHandler))
+        target = Path(spec.target_repo_path)
+        fixer, reviewer = uuid4(), uuid4()
+        tracer.on_tool_start({"name": "run_fixer"}, "{}", run_id=fixer, name="run_fixer")
+        if edit:
+            (target / "pkg" / "client.py").write_text("import httpx\n\ndef fetch(u):\n    return httpx.get(u)\n", encoding="utf-8")
+        tracer.on_tool_end("{}", run_id=fixer)
+        if fail:
+            raise RuntimeError("provider exploded")
+        tracer.on_tool_start({"name": "run_patch_reviewer"}, "{}", run_id=reviewer, name="run_patch_reviewer")
+        tracer.on_tool_end(json.dumps({"validation": {"tests_ran": True, "passed": True, "total_tests": 1,
+                                                       "failed_tests": [], "output_tail": "1 passed"}}), run_id=reviewer)
+        manifest = OccurrenceManifest(empty=False, search_summary="s", coverage="complete", occurrences=[
+            CodeOccurrence(file_path=str(target / "pkg" / "client.py"), line_start=4, line_end=4, snippet="",
+                           package_name="requests", api_call="get")])
+        return _outcome("success", manifest=manifest)
+
+    return pipeline
+
+
+@pytest.fixture
+def harness(tmp_path: Path, monkeypatch):
+    repo = _local_repo(tmp_path)
+    subject, subject_path = _subject(tmp_path, repo)
+    rows_by_call = {"n": 0}
+
+    def fake_codeql(repo_root, ecosystem, prefixes, output_dir):
+        # First call = pre-migration tree (one hit); later calls scan the migrated tree.
+        rows_by_call["n"] += 1
+        text = (Path(repo_root) / "pkg" / "client.py").read_text()
+        return [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")] if "requests" in text else []
+
+    monkeypatch.setattr(runner_module, "codeql_usage_rows", fake_codeql)
+    monkeypatch.setattr(runner_module, "generate_sbom", lambda repo_dir, output: False)
+    settings = RunnerSettings(
+        study_dir=tmp_path / "study", workspace_dir=tmp_path / "ws", snapshot_dir=tmp_path / "snap",
+        snapshot_id="t", snapshot_mode=SnapshotMode.LIVE, model="fake",
+    )
+    return subject, subject_path, settings, Journal(tmp_path / "study")
+
+
+def test_successful_run_writes_every_artifact_and_scores(harness):
+    subject, subject_path, settings, journal = harness
+    settings.pipeline = _fake_pipeline_factory(edit=True)
+    runner = CaseStudyRunner(settings, journal)
+
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+    assert (measurement.files_total, measurement.r_size, tier) == (1, 1, "easy")
+    assert subject_path.with_suffix(".measured.json").exists()
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+    run_dir = settings.study_dir / "cs_local" / "rep1"
+    for name in ("run.json", "trace.jsonl", "state_updates.jsonl", "baseline_tests.txt", "test_round1.txt",
+                 "final_tests.txt", "manifest.json", "agent.diff", "R_pre.csv", "R_post.csv", "outcome.json"):
+        assert (run_dir / name).exists(), name
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert record["termination_reason"] == "success" and record["iterations"] == 1
+    assert outcome["call_site_recall"] == 1.0 and outcome["residual_refs"] == 0 and outcome["landed"] is True
+    assert outcome["manifest_recall"] == 1.0 and outcome["attribution"] == "none"
+    assert "httpx" in (run_dir / "agent.diff").read_text()
+    assert record["sbom_note"].startswith("trivy not installed")
+
+    with pytest.raises(FileExistsError):
+        runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+
+def test_crashing_pipeline_still_leaves_artifacts_and_a_reason(harness):
+    subject, subject_path, settings, journal = harness
+    settings.pipeline = _fake_pipeline_factory(edit=False, fail=True)
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+    run_dir = settings.study_dir / "cs_local" / "rep1"
+
+    assert record["termination_reason"] == "harness_error"
+    assert "provider exploded" in record["error"]
+    assert (run_dir / "error.txt").exists() and (run_dir / "outcome.json").exists()
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+    # The oracle runs on the untouched tree: the old code still passes, but nothing was migrated.
+    assert outcome["tests_pass"] is True and outcome["landed"] is False and outcome["residual_refs"] == 1
+    assert outcome["manifest_recall"] == 0.0 and outcome["attribution"] == "incomplete_weak_suite"
+    events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
+    assert events == ["measured", "run_started", "run_finished"]
+
+
+def test_the_oracle_run_not_the_pipeline_decides_tests_pass(harness):
+    subject, subject_path, settings, journal = harness
+    failing = subject.build.model_copy(update={"test_command": "echo 1 failed; exit 1"})
+    subject = subject.model_copy(update={"build": failing})
+    settings.pipeline = _fake_pipeline_factory(edit=True)
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+    outcome = json.loads((settings.study_dir / "cs_local" / "rep1" / "outcome.json").read_text())
+
+    assert record["termination_reason"] == "success" and record["pipeline_tests_passed"] is True
+    assert outcome["tests_pass"] is False and outcome["landed"] is False
+
+
+def test_only_retry_rounds_get_the_early_stop(harness):
+    subject, subject_path, settings, journal = harness
+    captured: dict = {}
+    settings.pipeline = _fake_pipeline_factory(edit=True, captured=captured)
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    assert "CASE_STUDY_MAXFAIL" not in captured["spec"].test_command
+    assert captured["spec"].round_test_command == "CASE_STUDY_MAXFAIL=25 echo 1 passed"
+
+
+def test_scope_drops_out_of_scope_sites_from_r(harness, monkeypatch):
+    subject, subject_path, settings, journal = harness
+    subject = subject.model_copy(update={"migration": subject.migration.model_copy(update={"scope": ["pkg"]})})
+    monkeypatch.setattr(runner_module, "codeql_usage_rows", lambda repo_root, ecosystem, prefixes, output_dir: [
+        UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get"),
+        UsageRow(file="plugins/other.py", line_start=2, line_end=2, member="post"),
+    ])
+
+    measurement, rows, _ = CaseStudyRunner(settings, journal).prepare(subject, subject_path)
+
+    assert [row.file for row in rows] == ["pkg/client.py"]
+    assert measurement.r_size == 1
+
+
+def test_test_command_joins_the_subject_network(harness, tmp_path):
+    subject, _, settings, journal = harness
+    build = subject.build.model_copy(update={"network": "host", "test_command": "sh run.sh"})
+    subject = subject.model_copy(update={"build": build})
+
+    command = CaseStudyRunner(settings, journal)._test_command(subject, tmp_path, "img")
+
+    assert command.startswith("docker run --rm --network host ")
+    assert command.endswith('img sh -c "sh run.sh"')

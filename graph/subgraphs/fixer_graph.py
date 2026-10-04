@@ -32,6 +32,9 @@ from utils.agent_utils import (
 )
 from utils.budget_tracker import BudgetTracker
 
+#: Sampling temperature of the fixer's migrator agent; recorded by the case study.
+FIXER_TEMPERATURE = 0.1
+
 logger = logging.getLogger(__name__)
 
 _DEFAULT_FIXER_NUM_PREDICT = 4096
@@ -123,7 +126,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
 def _build_fixer_migrator_agent():
     return create_agent(
         model=make_chat_model(
-            temperature=0.1,
+            temperature=FIXER_TEMPERATURE,
             num_predict=fixer_num_predict(),
         ),
         tools=fixer_migrator_tools(),
