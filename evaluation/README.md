@@ -95,6 +95,9 @@ Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (def
 runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record
 `pipeline: orchestrator`, `variant`, `duration_seconds`, the orchestrator's `pipeline_*` budget
 fields, `pipeline_remaining_removed` (`removed` members still used after the last rescan),
+`pipeline_test_edit_policy`, `pipeline_test_edit_summary` and `pipeline_test_edits` (every
+test-file patch the test-edit gate saw, with verdict, reasons and diff; the `agent_diff` column
+excludes test files, so these fields are the only record of test edits),
 `occurrence_count`, `search_summary` and the repo-relative `occurrences` of the reviewer's manifest
 (with `api_path` and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the
 manifest against the gold patch (`precision`, `recall`, `removed_precision`, `removed_recall`).

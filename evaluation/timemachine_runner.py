@@ -320,6 +320,9 @@ def _attempt_task(task: dict, model: str, variant: str,
         result["duration_seconds"] = round(outcome.duration_seconds, 1)
         result["pipeline_iterations"] = outcome.iterations
         result["pipeline_remaining_removed"] = outcome.remaining_removed
+        result["pipeline_test_edit_policy"] = outcome.test_edit_policy
+        result["pipeline_test_edit_summary"] = outcome.test_edit_summary
+        result["pipeline_test_edits"] = [record.model_dump(mode="json") for record in outcome.test_edits]
         manifest = outcome.occurrence_manifest
         result["occurrence_count"] = len(manifest.occurrences) if manifest else 0
         result["search_summary"] = manifest.search_summary if manifest else None
