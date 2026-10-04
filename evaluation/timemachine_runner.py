@@ -198,7 +198,8 @@ def _wait_for_daily_quota(reset_epoch: float, *, now=time.time, sleep=time.sleep
     """Block until OpenRouter's daily free-tier quota is back; the task is then retried."""
     delay = max(0.0, reset_epoch - now()) + _QUOTA_RESET_MARGIN_SECONDS
     resume_at = datetime.fromtimestamp(now() + delay).strftime("%Y-%m-%d %H:%M:%S")
-    print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).")
+    # Flushed: with stdout redirected to a file, a buffered line would leave the log silent for hours.
+    print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).", flush=True)
     sleep(delay)
 
 
