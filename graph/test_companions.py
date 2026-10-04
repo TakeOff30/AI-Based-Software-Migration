@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import logging
 import sys
+import warnings
 from pathlib import Path
 from typing import Protocol
 
@@ -123,7 +124,9 @@ def _test_import_roots(root: Path, ecosystem: str) -> set[str]:
         if not is_test_source_file(relative, ecosystem):
             continue
         try:
-            tree = ast.parse((root / relative).read_text(encoding="utf-8", errors="replace"))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)  # invalid escapes in the repo's own strings
+                tree = ast.parse((root / relative).read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
             continue
         for node in ast.walk(tree):
