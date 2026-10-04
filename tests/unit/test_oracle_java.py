@@ -216,3 +216,16 @@ def test_rejects_sign_change_of_a_literal_and_a_changed_comparison():
     """
     assert _reasons(before, before.replace("assertEquals(5,", "assertEquals(-5,")) == ["assert_changed"]
     assert _reasons(before, before.replace("size() > 0", "size() >= 0")) == ["assert_changed"]
+
+
+def test_accepts_assert_moved_into_try_finally_or_try_with_resources():
+    after = BEFORE.replace(
+        "        assertTrue(item.getPrice() > 2);\n",
+        "        try { assertTrue(item.getPrice() > 2); } finally { em.close(); }\n",
+    )
+    assert _reasons(BEFORE, after) == []
+    after = BEFORE.replace(
+        "        assertTrue(item.getPrice() > 2);\n",
+        "        try (var c = open()) { assertTrue(item.getPrice() > 2); }\n",
+    )
+    assert _reasons(BEFORE, after) == []

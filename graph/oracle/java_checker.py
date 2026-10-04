@@ -259,7 +259,10 @@ def _literal_bindings(body: Node, fingerprinter: _Fingerprinter) -> dict[str, li
 
 
 def _try_guards(body: Node, fingerprinter: _Fingerprinter) -> list[tuple[Node, str]]:
-    """(try block, its catch clauses) for every `try` in the method."""
+    """(try block, its catch clauses) for every `try` with a `catch` in the method.
+
+    A `try` without `catch` (`finally` only, or try-with-resources) cannot hide a failing assert.
+    """
     guards: list[tuple[Node, str]] = []
     for node in _descendants(body):
         if node.type not in ("try_statement", "try_with_resources_statement"):
@@ -271,5 +274,6 @@ def _try_guards(body: Node, fingerprinter: _Fingerprinter) -> list[tuple[Node, s
             for t in _descendants(clause)
             if t.parent is not None and t.parent.type == "catch_type" and t.is_named
         ]
-        guards.append((node.child_by_field_name("body"), ", ".join(catch_types) or "finally"))
+        if catch_types:
+            guards.append((node.child_by_field_name("body"), ", ".join(catch_types)))
     return guards

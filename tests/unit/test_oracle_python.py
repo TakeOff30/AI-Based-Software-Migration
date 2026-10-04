@@ -305,3 +305,11 @@ def test_rejects_sign_change_of_a_literal_expected_value():
         assert offset() == 5
     '''
     assert _reasons(before, before.replace("== 5", "== -5")) == ["assert_changed"]
+
+
+def test_accepts_assert_moved_into_try_finally():
+    after = FLASK_BEFORE.replace(
+        "    assert r.status_code == 201\n",
+        "    try:\n        assert r.status_code == 201\n    finally:\n        client.close()\n",
+    )
+    assert _reasons(FLASK_BEFORE, after) == []

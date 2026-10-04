@@ -288,14 +288,17 @@ def _literal_bindings(function: ast.AST, fingerprinter: _Fingerprinter) -> dict[
 
 
 def _try_guards(function: ast.AST, fingerprinter: _Fingerprinter) -> dict[int, list[str]]:
-    """Node id -> the except clauses of every ``try`` whose body contains it."""
+    """Node id -> the except clauses of every ``try`` whose body contains it.
+
+    A ``try`` without ``except`` (only ``finally``) catches nothing, so it cannot hide a failing assert.
+    """
     guards: dict[int, list[str]] = {}
     for node in ast.walk(function):
-        if not isinstance(node, ast.Try):
+        if not isinstance(node, ast.Try) or not node.handlers:
             continue
         handlers = ", ".join(
             fingerprinter.exception_type(h.type) if h.type is not None else "bare" for h in node.handlers
-        ) or "finally"
+        )
         for statement in node.body:
             for inner in ast.walk(statement):
                 guards.setdefault(id(inner), []).append(handlers)
