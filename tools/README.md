@@ -16,6 +16,7 @@ Blocking network calls are capped so agents do not hang indefinitely:
 | Env var | Default | Applies to |
 |---------|---------|------------|
 | `TOOL_KNOWLEDGE_TIMEOUT_SECONDS` | 45 | `web_search` (DDGS runs in a thread with wall-clock limit) |
+| `WEB_SEARCH_BACKENDS` | `auto` | `web_search`: comma-separated engines tried in order (e.g. `yandex,bing`). `auto` is the library's choice: Wikipedia first, then engines at random. Engines that rate-limit the host answer "No results found" |
 | `WEB_SEARCH_MAX_CONCURRENT` | 2 | `web_search`: searches in flight at once; one shared DDGS client per backend, built once (parallel client constructions froze the interpreter) |
 | `TOOL_HTTP_TIMEOUT_SECONDS` | 15 | PyPI JSON and changelog HTTP GET |
 | `TOOL_CHANGELOG_MAX_BYTES` | 524288 | Max changelog HTML downloaded before parsing |

@@ -25,6 +25,12 @@ for `python` and use `web_search` plus manifest/baseline hints instead.
 
 Use `web_search` for specific breaking changes (e.g. `collections.Callable`, literal `is not`).
 
+Search discipline:
+
+- Never send the same query twice; a repeat returns the same answer.
+- A search that fails or returns nothing: rephrase it once, then move on to the next API.
+- Stop when every focus API has a source, or when searching no longer adds anything new.
+
 # ResearchDigest output
 
 Return:

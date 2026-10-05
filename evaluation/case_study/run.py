@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from candidate_retrieval.snapshot import SnapshotMode
+from tools.search_backend import LiveDDGSBackend
 from utils.budget_tracker import load_budget_limits
 from utils.code_retrieval import load_code_retrieval_limits
 from utils.llm_config import load_llm_settings
@@ -55,6 +56,9 @@ def _agent_temperatures() -> dict[str, float]:
 #: raised from the benchmark's 100 calls because a real migration touches far more sites.
 CASE_STUDY_PROFILE: dict[str, str] = {
     "MAX_LLM_CALLS": "500",
+    # Most engines rate-limited this host after a few queries (2 of 3 searches failed in a
+    # tweepy run); Yandex kept answering. The others stay as fallbacks, Wikipedia is left out.
+    "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
     "FIXER_NUM_PREDICT": "off",
     "WEB_SEARCH_NUM_PREDICT": "off",
     "PATCH_REVIEWER_NUM_PREDICT": "off",
@@ -86,6 +90,7 @@ def _agent_limits() -> dict[str, int | None]:
     }
 
 
+
 def build_study_config(
     *,
     study_id: str,
@@ -110,6 +115,7 @@ def build_study_config(
         budget_limits=asdict(load_budget_limits()),
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
+        web_search_backends=LiveDDGSBackend.configured_backends(),
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
         model_knowledge_cutoff=model_cutoff,

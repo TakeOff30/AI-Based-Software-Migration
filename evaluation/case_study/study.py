@@ -41,6 +41,8 @@ class StudyConfig(BaseModel):
     #: Output-token caps and recursion limits of the agents, read from the environment
     #: (`FIXER_NUM_PREDICT`, `ORCHESTRATOR_RECURSION_LIMIT`, ...). None = no cap.
     agent_limits: dict[str, int | None] = Field(default_factory=dict)
+    #: Search engines behind `web_search` (`WEB_SEARCH_BACKENDS`); "auto" = the library's choice.
+    web_search_backends: str = "auto"
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
     model_knowledge_cutoff: str | None = None
@@ -61,6 +63,7 @@ class StudyConfig(BaseModel):
             "budget_limits",
             "round_maxfail",
             "agent_limits",
+            "web_search_backends",
             "code_retrieval_limits",
             "snapshot_id",
             "model_knowledge_cutoff",

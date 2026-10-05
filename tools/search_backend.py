@@ -77,15 +77,24 @@ class LiveDDGSBackend:
     #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
+    #: Comma-separated engines tried in order, e.g. "yandex,bing". "auto" lets the library
+    #: pick: Wikipedia first, then engines at random. Engines that rate-limit the host
+    #: answer "No results found", so a long run can need an explicit list.
+    BACKENDS_ENV = "WEB_SEARCH_BACKENDS"
 
     def __init__(
         self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
     ) -> None:
         self._timeout = timeout_seconds
+        self._backends = self.configured_backends()
         self._client: Any = None
         self._client_lock = threading.Lock()
         limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
         self._gate = threading.BoundedSemaphore(max(1, limit))
+
+    @classmethod
+    def configured_backends(cls) -> str:
+        return os.getenv(cls.BACKENDS_ENV, "").strip() or "auto"
 
     def _shared_client(self) -> Any:
         if self._client is None:
@@ -96,7 +105,7 @@ class LiveDDGSBackend:
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         with self._gate:
-            hits = list(self._shared_client().text(query, max_results=max_results))
+            hits = list(self._shared_client().text(query, max_results=max_results, backend=self._backends))
         results = []
         for hit in hits:
             url = hit.get("href", "")

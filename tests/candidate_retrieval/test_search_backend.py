@@ -69,6 +69,22 @@ class TestLiveDDGSBackend:
     def test_tolerates_missing_fields(self):
         assert self.search_with([{}]) == [SearchResult(title="", url="", snippet="")]
 
+    def test_queries_the_engines_named_in_the_environment(self, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing")
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.text.return_value = []
+            LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
+
+        assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "yandex,bing"
+
+    def test_engines_default_to_the_library_choice(self, monkeypatch):
+        monkeypatch.delenv("WEB_SEARCH_BACKENDS", raising=False)
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.text.return_value = []
+            LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
+
+        assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "auto"
+
     def test_has_no_documents_to_fetch(self):
         assert LiveDDGSBackend().get_document("anything") is None
 
@@ -235,7 +251,7 @@ class TestLiveDDGSBackendConcurrency:
                 with lock:
                     constructions.append(kwargs)
 
-            def text(self, query, max_results):
+            def text(self, query, max_results, **_):
                 return [{"title": query, "href": f"https://x/{query}", "body": ""}]
 
         with patch("tools.search_backend.DDGS", FakeDDGS):
@@ -257,7 +273,7 @@ class TestLiveDDGSBackendConcurrency:
             def __init__(self, **kwargs):
                 pass
 
-            def text(self, query, max_results):
+            def text(self, query, max_results, **_):
                 nonlocal in_flight, peak
                 with lock:
                     in_flight += 1
