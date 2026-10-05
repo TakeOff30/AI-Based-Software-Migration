@@ -162,8 +162,8 @@ def test_substitution_scans_only_the_source_library(tmp_path, monkeypatch):
         build_board(
             tmp_path,
             migration_type="substitution",
-            source_library="PyYAML",
-            target_library="ruamel.yaml",
+            source_libraries=["PyYAML"],
+            target_libraries=["ruamel.yaml"],
         )
     )
 

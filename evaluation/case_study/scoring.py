@@ -308,7 +308,10 @@ def score_run(
     final_output: str,
     twin_versions: Mapping[str, str] | None,
     upgraded: Mapping[str, tuple[str, str]],
+    reference_tests: int | None = None,
 ) -> RunScores:
+    """Scores of one run. `reference_tests` is the suite size on the untouched environment;
+    in the target environment the baseline may break at import and count no tests."""
     required = required_sites(required_rows)
     required_lines = set().union(*required.values()) if required else set()
     agent = agent_edit_set(diff_text, ecosystem)
@@ -316,7 +319,7 @@ def score_run(
     edited = sites_touched(required, agent)
     baseline = parse_test_counts(baseline_output, ecosystem)
     final = parse_test_counts(final_output, ecosystem)
-    non_decreasing = final.total >= baseline.total
+    non_decreasing = final.total >= max(baseline.total, reference_tests or 0)
     residual = len(required_sites(residual_rows))
     # For a version bump the library stays in use, so hits on the migrated tree are
     # exposure, not leftovers; only a substitution reads them as incompleteness.

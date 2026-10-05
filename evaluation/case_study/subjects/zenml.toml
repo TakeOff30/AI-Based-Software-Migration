@@ -11,8 +11,8 @@ outgoing = ["fastapi", "starlette"]
 scope = ["src/zenml/zen_server"]
 sbom_source = "zenml/sbom_source.json"
 sbom_target = "zenml/sbom_target.json"
-source_library = "fastapi"
-target_library = "django-ninja"
+source_libraries = ["fastapi"]
+target_libraries = ["django", "django-ninja"]
 
 [context]
 stars = 5600
@@ -27,4 +27,6 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 3600
 network = "host"
 python_version = "3.12"
+# Passed tests on the untouched environment (before the dependency change), 2026-10-04.
+reference_tests = 266
 setup_patches = ["zenml/setup.patch"]

@@ -161,6 +161,8 @@ class RunnerSettings:
     #: Retry rounds stop after this many failures; the baseline and the oracle run never do.
     round_maxfail: int | None = 25
     model: str = field(default_factory=lambda: os.getenv("MODEL", "unknown"))
+    #: Recorded per run: the same weights served by another provider are another setup.
+    provider: str = "unknown"
     #: Injected so tests can run the loop without a graph; defaults to `main.run_pipeline`.
     pipeline: Callable[..., PipelineOutcome] | None = None
 
@@ -276,8 +278,8 @@ class CaseStudyRunner:
             max_retries=self._s.max_retries,
             scan_prefixes=list(subject.migration.outgoing),
             scan_paths=list(subject.migration.scope) or None,
-            source_library=subject.migration.source_library,
-            target_library=subject.migration.target_library,
+            source_libraries=list(subject.migration.source_libraries),
+            target_libraries=list(subject.migration.target_libraries),
         )
 
     def _freeze_lookups(self, subject: Subject) -> None:
@@ -308,6 +310,7 @@ class CaseStudyRunner:
             "migration_kind": subject.migration.migration_kind,
             "ecosystem": subject.ecosystem,
             "model": self._s.model,
+            "provider": self._s.provider,
             "snapshot_id": self._s.snapshot_id,
             "snapshot_mode": self._s.snapshot_mode.value,
             "started_at": _now(),
@@ -438,6 +441,7 @@ class CaseStudyRunner:
             final_output=oracle["output"],
             twin_versions=twin_versions,
             upgraded={name: (c.from_version, c.to_version) for name, c in subject.sbom_diff().upgraded.items()},
+            reference_tests=subject.build.reference_tests,
         )
         outcome_payload = scores.model_dump(mode="json")
         outcome_payload["security"] = self._security(subject, run_dir, scores, record)

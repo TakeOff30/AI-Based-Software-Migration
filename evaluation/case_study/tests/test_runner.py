@@ -85,8 +85,8 @@ migration_kind = "substitution"
 outgoing = ["requests"]
 sbom_source = "source.json"
 sbom_target = "target.json"
-source_library = "requests"
-target_library = "httpx"
+source_libraries = ["requests"]
+target_libraries = ["httpx"]
 [build]
 test_command = "echo 1 passed"
 ''')
@@ -137,7 +137,7 @@ def harness(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(runner_module, "generate_sbom", lambda repo_dir, output: False)
     settings = RunnerSettings(
         study_dir=tmp_path / "study", workspace_dir=tmp_path / "ws", snapshot_dir=tmp_path / "snap",
-        snapshot_id="t", snapshot_mode=SnapshotMode.LIVE, model="fake",
+        snapshot_id="t", snapshot_mode=SnapshotMode.LIVE, model="fake", provider="test-provider",
     )
     return subject, subject_path, settings, Journal(tmp_path / "study")
 
@@ -158,6 +158,7 @@ def test_successful_run_writes_every_artifact_and_scores(harness):
         assert (run_dir / name).exists(), name
     outcome = json.loads((run_dir / "outcome.json").read_text())
     assert record["termination_reason"] == "success" and record["iterations"] == 1
+    assert record["provider"] == "test-provider"
     assert outcome["call_site_recall"] == 1.0 and outcome["residual_refs"] == 0 and outcome["landed"] is True
     assert outcome["manifest_recall"] == 1.0 and outcome["attribution"] == "none"
     assert "httpx" in (run_dir / "agent.diff").read_text()

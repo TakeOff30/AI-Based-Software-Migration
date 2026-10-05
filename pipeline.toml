@@ -24,7 +24,9 @@ test_command = "{python} -m unittest tests.test_mortality"
 [llm]
 # Active backend: ollama | vllm | openrouter (override with LLM_PROVIDER in .env)
 provider = "ollama"
-model = "qwen3.5:cloud"
+# Free on Ollama cloud and on OpenRouter (nvidia/nemotron-3-super-120b-a12b:free), with tool
+# calling; used to test the case-study setup. qwen3.5:cloud was retired upstream on 2026-09-25.
+model = "nemotron-3-super:cloud"
 # base_url = "http://localhost:11435"   # optional; provider default if omitted
 
 [budget]

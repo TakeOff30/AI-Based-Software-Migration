@@ -578,6 +578,12 @@ separately from the autonomous results; never a point on the cost curves.
   and every run's timestamp are recorded.
 - **External.** Three subjects. Findings are patterns, not population estimates. The cost curves
   have three or four points per axis and are read as such.
+- **Hand-picked replacement bundles.** Which libraries go and which replace them together
+  (tweepy: `requests` + `requests-oauthlib` → `httpx` + `oauthlib`) is chosen by hand and stated to
+  the orchestrator. The pipeline cannot yet derive such bundles; that is future work.
+- **The run starts in the target environment.** Each subject's setup patch is the developer's
+  dependency change, so the baseline in the image fails where the old library is gone. "Test count not
+  decreasing" is measured against the passed tests on the untouched environment (`reference_tests`).
 - **Tier thresholds set after seeing candidates.** The easy call-site bound was raised from 20 to
   40 after the candidate search so tweepy stays easy. The tiers order the three subjects; they are
   not an independent scale. The raw `files_total` and `|R|` are reported so readers can apply
@@ -595,6 +601,10 @@ separately from the autonomous results; never a point on the cost curves.
 ---
 
 ## 12. Open decisions
+
+0. **Model of the final evaluation.** Not chosen yet. The setup is tested with Nemotron 3 Super,
+   free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, all repetitions of a subject
+   run on one provider; `run.json` records it.
 
 1. **Which three subjects.** Decided after measuring the candidates of §3.4 (protocol step 1).
 2. **Is candidate retrieval in the loop?** _Recommended: no._ Feed each migration a fixed target,

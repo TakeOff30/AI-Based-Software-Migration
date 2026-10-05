@@ -11,8 +11,8 @@ outgoing = ["OpenSSL.crypto"]
 scope = ["acme/acme", "certbot/certbot", "certbot-nginx/certbot_nginx"]
 sbom_source = "certbot/sbom_source.json"
 sbom_target = "certbot/sbom_target.json"
-source_library = "pyOpenSSL"
-target_library = "cryptography"
+source_libraries = ["pyOpenSSL"]
+target_libraries = ["cryptography"]
 
 [context]
 stars = 33000
@@ -29,3 +29,7 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 1800
 network = "host"
 python_version = "3.12"
+# Passed tests on the untouched environment (before the dependency change), 2026-10-04.
+reference_tests = 1435
+# The developer's dependency change: dependency files rewritten to the target SBOM.
+setup_patches = ["certbot/setup.patch"]

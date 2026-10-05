@@ -30,8 +30,9 @@ class MigrationSection(BaseModel):
     outgoing: list[str] = Field(min_length=1)
     sbom_source: Path
     sbom_target: Path
-    source_library: str | None = None
-    target_library: str | None = None
+    #: The bundle that goes and the bundle the developer picked to replace it (substitution only).
+    source_libraries: list[str] = Field(default_factory=list)
+    target_libraries: list[str] = Field(default_factory=list)
     #: The advisory that motivated the migration, when there is one.
     target_cve: str | None = None
     #: Repo-relative directories the migration covers. R and the residual check count
@@ -40,8 +41,8 @@ class MigrationSection(BaseModel):
 
     @model_validator(mode="after")
     def substitution_names_both_libraries(self) -> "MigrationSection":
-        if self.migration_type == "substitution" and not (self.source_library and self.target_library):
-            raise ValueError("substitution needs source_library and target_library")
+        if self.migration_type == "substitution" and not (self.source_libraries and self.target_libraries):
+            raise ValueError("substitution needs source_libraries and target_libraries")
         return self
 
     @model_validator(mode="after")
@@ -79,6 +80,9 @@ class BuildSection(BaseModel):
     test_command: str = ""
     #: Generous on purpose: a timeout is an infrastructure failure and forces a rerun.
     test_timeout_s: int = 900
+    #: Tests collected on the untouched environment (before the dependency change). The
+    #: run must not end with fewer; the in-run baseline may count none once imports break.
+    reference_tests: int | None = None
     #: Docker network of the test container. "host" lets the test script reach the
     #: frozen PyPI proxy on localhost to install the dependencies the migration declares.
     network: Literal["bridge", "host", "none"] = "bridge"

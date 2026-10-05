@@ -46,8 +46,8 @@ logger = logging.getLogger(__name__)
 CODEQL_REVIEWER_NAME = "codeql-code-reviewer"
 
 def _packages_to_scan(spec: MigrationSpec) -> list[str]:
-    if spec.migration_type == "substitution" and spec.source_library:
-        return [spec.source_library]
+    if spec.migration_type == "substitution" and spec.source_libraries:
+        return list(spec.source_libraries)
     return sorted(p for p in spec.sbom_diff.all_changed_packages if p != INTERPRETER_PACKAGE)
 
 

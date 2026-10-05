@@ -157,6 +157,34 @@ def test_build_orchestrator_initial_message_omits_full_task_examples():
     assert "validation_guidance" in message
 
 
+def test_substitution_tells_the_orchestrator_what_replaces_what():
+    from models import SBOMDiff
+
+    spec = minimal_migration_spec().model_copy(update={
+        "migration_type": "substitution",
+        "source_libraries": ["requests", "requests-oauthlib"],
+        "target_libraries": ["httpx", "oauthlib"],
+        "sbom_diff": SBOMDiff(added={"httpx": "0.28.1"}, removed={"requests": "2.34.2", "requests-oauthlib": "2.0.0"}),
+    })
+    message = build_orchestrator_initial_message(Blackboard(spec=spec))
+
+    assert "Replace requests, requests-oauthlib with httpx, oauthlib." in message
+    payload = json.loads(message[message.index("{"):])
+    assert payload["migration_task"] == {
+        "type": "substitution",
+        "replace": ["requests", "requests-oauthlib"],
+        "with": ["httpx", "oauthlib"],
+        "added": {"httpx": "0.28.1"},
+        "removed": {"requests": "2.34.2", "requests-oauthlib": "2.0.0"},
+        "upgraded": {},
+    }
+
+
+def test_a_version_upgrade_keeps_the_original_orchestrator_message():
+    message = build_orchestrator_initial_message(Blackboard(spec=minimal_migration_spec()))
+    assert "migration_task" not in message and "Replace " not in message
+
+
 def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
     board = Blackboard(spec=minimal_migration_spec())
     state = {"blackboard": board.model_dump(mode="json")}

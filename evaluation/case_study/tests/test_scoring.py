@@ -144,6 +144,21 @@ def test_score_run_substitution_lands_only_without_residual_references() -> None
     assert clean.off_target_edits == [("pkg/other.py", 10)]
 
 
+def test_test_count_is_checked_against_the_reference_when_the_baseline_breaks() -> None:
+    # In the target environment the old imports fail, so the baseline counts no tests;
+    # the reference count from the untouched environment is the bar.
+    common = dict(
+        ecosystem="pypi", migration_type="substitution", required_rows=[], residual_rows=[],
+        manifest_rows=[], diff_text="", tests_pass=True,
+        baseline_output="10 errors in 1.5s", twin_versions=None, upgraded={},
+    )
+    short = score_run(final_output="160 passed", reference_tests=169, **common)
+    full = score_run(final_output="169 passed", reference_tests=169, **common)
+
+    assert short.test_count_non_decreasing is False and short.landed is False
+    assert full.test_count_non_decreasing is True and full.landed is True
+
+
 def test_version_bump_does_not_read_remaining_uses_as_leftovers() -> None:
     required = [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")]
     scores = score_run(

@@ -52,7 +52,7 @@ def test_substitution_requires_both_library_names(tmp_path: Path) -> None:
     path = tmp_path / "cs.toml"
     path.write_text(text, encoding="utf-8")
 
-    with pytest.raises(ValueError, match="source_library and target_library"):
+    with pytest.raises(ValueError, match="source_libraries and target_libraries"):
         Subject.load(path)
 
 

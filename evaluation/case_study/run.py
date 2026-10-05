@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         max_retries=frozen.max_retries,
         round_maxfail=frozen.round_maxfail,
         model=frozen.model,
+        provider=frozen.provider,
     )
     runner = CaseStudyRunner(settings, journal)
     measurement, rows, tier = runner.prepare(subject, subject_path)

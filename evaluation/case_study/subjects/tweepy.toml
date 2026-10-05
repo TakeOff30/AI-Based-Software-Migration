@@ -11,8 +11,8 @@ outgoing = ["requests", "requests_oauthlib"]
 scope = ["tweepy"]
 sbom_source = "tweepy/sbom_source.json"
 sbom_target = "tweepy/sbom_target.json"
-source_library = "requests"
-target_library = "httpx"
+source_libraries = ["requests", "requests-oauthlib"]
+target_libraries = ["httpx", "oauthlib"]
 
 [context]
 stars = 11200
@@ -27,3 +27,7 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 900
 network = "host"
 python_version = "3.12"
+# Passed tests on the untouched environment (before the dependency change), 2026-10-04.
+reference_tests = 169
+# The developer's dependency change: dependency files rewritten to the target SBOM.
+setup_patches = ["tweepy/setup.patch"]

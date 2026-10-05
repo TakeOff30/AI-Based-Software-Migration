@@ -1,0 +1,15 @@
+diff --git pyproject.toml pyproject.toml
+index 9543f45..8e57b20 100644
+--- pyproject.toml
++++ pyproject.toml
+@@ -27,9 +27,8 @@ classifiers = [
+ ]
+ 
+ dependencies = [
++    "httpx>=0.28.1,<1",
+     "oauthlib>=3.2.0,<4",
+-    "requests>=2.27.0,<3",
+-    "requests-oauthlib>=1.2.0,<3",
+ ]
+ 
+ dynamic = ["version"]

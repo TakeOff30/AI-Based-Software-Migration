@@ -52,15 +52,31 @@ Chosen on 2026-10-04. All three are Python. Each one is a different kind of migr
 client swap, a cryptography API swap, and a web framework port. Sizes are measured with CodeQL
 (`--measure-only`) on the base commit, inside each subject's `scope`.
 
-| Tier   | Subject | Migration                           | files_total | \|R\| | files_in_R | Baseline tests (image)        |
-| ------ | ------- | ----------------------------------- | ----------- | ----- | ---------- | ----------------------------- |
-| easy   | tweepy  | `requests` → `httpx`                | 45          | 28    | 6          | 169 passed, 3 skipped (5 s)   |
-| medium | certbot | pyOpenSSL `crypto` → `cryptography` | 236         | 126   | 8          | 1,435 passed, 23 skipped (21 s) |
-| hard   | ZenML   | FastAPI → Django-ninja              | 1,717       | 1,049 | 50         | 266 passed, 10 skipped, 1 deselected (12 min) |
+| Tier   | Subject | Migration (replace → with)                       | files_total | \|R\| | files_in_R | Reference tests (untouched env)        | Baseline in the target env |
+| ------ | ------- | ------------------------------------------------ | ----------- | ----- | ---------- | -------------------------------------- | -------------------------- |
+| easy   | tweepy  | `requests`, `requests-oauthlib` → `httpx`, `oauthlib` | 45     | 28    | 6          | 169 passed, 3 skipped (5 s)            | collection fails: no `requests` |
+| medium | certbot | pyOpenSSL `crypto` → `cryptography` (+ josepy 1 → 2) | 236    | 126   | 8          | 1,435 passed, 23 skipped (21 s)        | 48 failed, 180 errors       |
+| hard   | ZenML   | FastAPI → `django`, `django-ninja`               | 1,717       | 1,049 | 50         | 266 passed, 10 skipped, 1 deselected (12 min) | green: FastAPI stays for the deployer |
+
+**Where a run starts.** The pipeline runs after the developer has picked the replacement (in the
+candidate-retrieval step) and changed the project's dependencies. Each subject's `setup.patch`
+records that change: the dependency files are rewritten to the target SBOM before anything runs,
+and the image installs that **target** environment. So the code is old but the environment is new,
+and the old imports break, as in TimeMachine-bench. The bundle that goes and the bundle that
+replaces it are hand-picked (`source_libraries`, `target_libraries`) and stated to the orchestrator;
+choosing such bundles automatically is future work.
+
+**Test count.** Because the baseline in the target environment can count no tests, "test count not
+decreasing" is checked against `reference_tests`: the passed tests on the untouched environment.
 
 Every image installs from the frozen PyPI proxy at the snapshot date 2026-10-01 and reinstalls the
 mounted tree at test time, so a dependency the migration adds or bumps takes effect. certbot
 additionally installs under its own constraints file, `tools/requirements.txt`, as its CI does.
+
+**Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`
+on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and able to
+call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
+yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
 
 #### easy: tweepy, `requests` → `httpx`
 
@@ -70,8 +86,10 @@ the X (Twitter) API, MIT, about 11k stars. It has three synchronous clients: `AP
 goes through `requests-oauthlib` (OAuth 1 and OAuth 2). The `asynchronous/` package already uses
 `aiohttp` and is out of scope.
 
-**The migration.** Replace `requests` and `requests-oauthlib` with `httpx` in `tweepy/`. OAuth needs
-a library that works with httpx (for example `authlib`). Base commit `c1978d6` (2026-07-02). Upstream
+**The migration.** Replace `requests` and `requests-oauthlib` with `httpx` and `oauthlib` in
+`tweepy/`. `oauthlib` is already a dependency and does the OAuth work; `requests-oauthlib` was only
+the glue to `requests`. The async client (`tweepy/asynchronous/`) already signs requests with
+`oauthlib.oauth1.Client.sign` and sends them with aiohttp, which is the pattern to follow. Base commit `c1978d6` (2026-07-02). Upstream
 never did this migration.
 
 **Tests.** 173 tests. They replay recorded HTTP traffic with vcrpy (`record_mode='none'`), so they
@@ -82,9 +100,10 @@ run offline and do exercise the HTTP code. No test imports `requests`.
 - **The recorded traffic may not replay.** The recordings were made through `requests`. Checked on
   2026-10-04: the same recorded GET, POST and gzip responses replay through httpx as through
   `requests` (vcrpy 8.3, `record_mode='none'`). Not checked: media upload and streaming recordings.
-- **OAuth has no drop-in replacement.** `requests-oauthlib` only works with `requests`. The agent must
-  pick and wire a new auth library. That is a dependency decision, not a rename. `requests_oauthlib`
-  is part of `R`, so a run that leaves it in place is incomplete.
+- **OAuth has no drop-in replacement.** `requests-oauthlib`'s `OAuth1Session`, `OAuth2Session` and
+  `OAuth1` are built on `requests`. The agent must rebuild them on `oauthlib` and httpx;
+  `OAuth2UserHandler` even inherits from `OAuth2Session`. `requests_oauthlib` is part of `R`, so a run
+  that leaves it in place is incomplete.
 - **`requests` is part of the public API.** `Client.session` is a `requests.Session` and
   `return_type=requests.Response` is documented. Code that uses tweepy depends on these types. The
   migration breaks that contract, and the tests cannot show it.
@@ -275,8 +294,8 @@ outgoing = ["javax.servlet"]        # CodeQL prefixes that define R: import root
 scope = []                          # repo-relative dirs the migration covers; R and residuals count only there; [] = all
 sbom_source = "cs1/sbom_source.json"   # CycloneDX; SBOMDiff.compute(source, target) is the migration
 sbom_target = "cs1/sbom_target.json"
-source_library = ""                 # substitution only
-target_library = ""                 # substitution only
+source_libraries = []               # substitution only: the bundle that goes, e.g. ["requests", "requests-oauthlib"]
+target_libraries = []               # substitution only: the hand-picked replacement bundle, e.g. ["httpx", "oauthlib"]
 target_cve = ""                     # the advisory that motivated the migration, if any
 
 [context]                           # covariates for the write-up; the pipeline never reads them
@@ -292,6 +311,7 @@ workdir = "/app"                    # where the checkout is mounted inside the i
 test_command = "mvn -q -o verify"   # run inside the image; empty = the image's CMD runs the tests
 test_timeout_s = 900                # generous: a timeout is an infrastructure failure, rerun it
 network = "bridge"                  # docker network of the test container; "host" reaches the PyPI proxy on localhost
+reference_tests = 169               # passed tests on the untouched environment; the run must not end with fewer
 setup_patches = []                  # applied with git apply -p0 before anything runs
 ```
 

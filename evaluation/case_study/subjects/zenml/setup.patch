@@ -2974,6 +2974,19 @@ index 43c994c2d3..0000000000
 +++ /dev/null
 @@ -1 +0,0 @@
 -@AGENTS.md
+diff --git pyproject.toml pyproject.toml
+index c8605dcad8..5c802f4616 100644
+--- pyproject.toml
++++ pyproject.toml
+@@ -85,6 +85,8 @@ local = [
+ server = [
+     "zenml[local,native-schedules]",  # Includes all the DB dependencies
+     "fastapi>=0.138.0,<0.139.0",
++    "django>=6.1.1,<6.2",
++    "django-ninja>=1.7.1,<1.8",
+     "uvicorn[standard]>=0.17.5",
+     "python-multipart~=0.0.9",
+     "pyjwt[crypto]>=2.13.0,<2.14.0",
 diff --git src/zenml/cli/AGENTS.md src/zenml/cli/AGENTS.md
 deleted file mode 100644
 index 5828d1a8f5..0000000000

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from typing import Literal, Optional
 from .sbom import SBOM
 from .sbom_diff import SBOMDiff
@@ -45,9 +45,11 @@ class MigrationSpec(BaseModel):
     # (see migration.max_retries in pipeline.toml).
     max_retries: int = 5
 
-    # library-substitution fields (type='substitution')
-    source_library: str | None = None
-    target_library: str | None = None
+    # library-substitution fields (type='substitution'): the bundle of libraries that
+    # goes and the bundle the developer picked to replace it, e.g. requests +
+    # requests-oauthlib -> httpx + oauthlib. The orchestrator is told this pairing.
+    source_libraries: list[str] = Field(default_factory=list)
+    target_libraries: list[str] = Field(default_factory=list)
     
     @model_validator(mode="after")
     def scan_paths_stay_inside_the_repository(self) -> "MigrationSpec":
@@ -67,9 +69,9 @@ class MigrationSpec(BaseModel):
     @model_validator(mode="after")
     def validate_type_specific_fields(self) -> "MigrationSpec":
         if self.migration_type == "substitution":
-            if self.source_library is None or self.target_library is None:
+            if not self.source_libraries or not self.target_libraries:
                 raise ValueError(
-                    "source_library and target_library are required "
+                    "source_libraries and target_libraries are required "
                     "when migration_type='substitution'"
                 )
         return self

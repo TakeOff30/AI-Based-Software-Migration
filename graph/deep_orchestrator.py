@@ -203,6 +203,27 @@ def build_resume_message(board: Blackboard, reason: str) -> str:
     )
 
 
+def _substitution_task(spec) -> dict[str, Any]:
+    """The developer's replacement decision, stated to the orchestrator for a substitution.
+
+    A version upgrade adds nothing, so its message stays as before (and benchmark runs
+    stay comparable); for a substitution the pairing is the task itself.
+    """
+    if spec.migration_type != "substitution":
+        return {}
+    diff = spec.sbom_diff
+    return {
+        "migration_task": {
+            "type": "substitution",
+            "replace": list(spec.source_libraries),
+            "with": list(spec.target_libraries),
+            "added": dict(diff.added),
+            "removed": dict(diff.removed),
+            "upgraded": {name: f"{c.from_version} -> {c.to_version}" for name, c in diff.upgraded.items()},
+        }
+    }
+
+
 def build_orchestrator_initial_message(board: Blackboard) -> str:
     """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
@@ -212,6 +233,7 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "changed_packages": sorted(spec.sbom_diff.all_changed_packages),
             "max_retries": spec.max_retries,
         },
+        **_substitution_task(spec),
         "baseline_passed": board.baseline.passed if board.baseline else None,
         "baseline_failures": _baseline_failure_summary(board),
         "run_tools": [
@@ -234,8 +256,11 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "blackboard automatically."
         ),
     }
+    task = payload.get("migration_task")
+    statement = f"Replace {', '.join(task['replace'])} with {', '.join(task['with'])}. " if task else ""
     return (
-        "Run the migration orchestration workflow to completion. "
+        statement
+        + "Run the migration orchestration workflow to completion. "
         "Use run_* tools only — do not use task, read_file, ls, glob, or other filesystem tools. "
         "Always pass orchestrator_instructions on subagent handoffs with enough detail for the "
         "subagent to act: current goal, recent tool results, baseline failure locations, "
