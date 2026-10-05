@@ -51,18 +51,24 @@ def _agent_temperatures() -> dict[str, float]:
 
 
 #: The case study measures what the agents can do in a realistic setting, so their
-#: per-call output caps are off and their recursion limits are out of reach. Each run
+#: recursion limits are out of reach and their per-call output cap only stops a runaway
+#: generation (see `RUNAWAY_OUTPUT_TOKENS`). Each run
 #: stays bounded by the orchestrator's budget (LLM calls over all agents, fixer rounds),
 #: raised from the benchmark's 100 calls because a real migration touches far more sites.
+#: Output tokens per call. The default 4,096 starved a reasoning model: Nemotron spent it
+#: thinking and never wrote an edit. Uncapped, one call in 317 looped in hidden reasoning to
+#: the server's 65,536 (8 minutes, empty answer) while every other stayed under 14,670.
+RUNAWAY_OUTPUT_TOKENS = 32_768
+
 CASE_STUDY_PROFILE: dict[str, str] = {
     "MAX_LLM_CALLS": "500",
     # Engines block a host that sends a burst of queries (2 of 3 searches failed in a tweepy
     # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
-    "FIXER_NUM_PREDICT": "off",
-    "WEB_SEARCH_NUM_PREDICT": "off",
-    "PATCH_REVIEWER_NUM_PREDICT": "off",
+    "FIXER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
+    "WEB_SEARCH_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
+    "PATCH_REVIEWER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "ORCHESTRATOR_RECURSION_LIMIT": "100000",
     "CODE_MIGRATOR_RECURSION_LIMIT": "100000",
 }

@@ -73,15 +73,18 @@ Every image installs from the frozen PyPI proxy at the snapshot date 2026-10-01 
 mounted tree at test time, so a dependency the migration adds or bumps takes effect. certbot
 additionally installs under its own constraints file, `tools/requirements.txt`, as its CI does.
 
-**No per-agent limits.** The case study measures what the agents can do in a realistic setting, so
-`run.py` switches off the agents' output-token caps (`FIXER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`,
-`PATCH_REVIEWER_NUM_PREDICT`) and lifts their recursion limits out of reach
-(`run.CASE_STUDY_PROFILE`). A reasoning model needs this: with the fixer's default cap of 4,096
-tokens, Nemotron spent every call thinking and never wrote an edit. Each run stays bounded by the
-orchestrator's budget: at most 500 LLM calls over all agents (`MAX_LLM_CALLS=500` in the profile;
-the benchmark keeps the 100 of `pipeline.toml`) and 5 fixer rounds. The call cap is hard: the
-call that would exceed it stops the agent in the middle of its round and the run ends `llm_budget`.
-The resulting limits are frozen in `study.json` as `agent_limits` and `budget_limits`.
+**No per-agent limits, except a runaway guard.** The case study measures what the agents can do
+in a realistic setting, so `run.py` lifts the agents' recursion limits out of reach
+(`run.CASE_STUDY_PROFILE`). Their output caps (`FIXER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`,
+`PATCH_REVIEWER_NUM_PREDICT`) are raised from 4,096 to 32,768 tokens per call
+(`run.RUNAWAY_OUTPUT_TOKENS`). At 4,096 Nemotron spent every call thinking and never wrote an edit.
+Uncapped, one call in 317 looped in hidden reasoning up to the server's 65,536 tokens (8 minutes, empty
+answer), while every other call stayed under 14,670; 32,768 never cuts real work and stops such a
+loop in half the time. Each run stays bounded by the orchestrator's budget: at most 500 LLM calls
+over all agents (`MAX_LLM_CALLS=500` in the profile; the benchmark keeps the 100 of `pipeline.toml`)
+and 5 fixer rounds. The call cap is hard: the call that would exceed it stops the agent in the
+middle of its round and the run ends `llm_budget`. The resulting limits are frozen in `study.json`
+as `agent_limits` and `budget_limits`.
 
 **Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yandex,bing,duckduckgo,brave` (asked one
 at a time until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`. With the library's default, the
