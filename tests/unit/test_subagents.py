@@ -473,3 +473,41 @@ def test_invoke_migrator_collecting_messages_keeps_partial_on_recursion():
     messages = _invoke_migrator_collecting_messages(_FakeAgent(), "task", {})
     findings = collect_migrator_findings(messages)
     assert len(findings["essential_tool_outputs"]) == 1
+
+
+class _AgentEndingEmpty:
+    """First turn: one edit, then an empty reply (a reply cut off in hidden reasoning)."""
+
+    def __init__(self, empty_replies: int):
+        self.empty_replies = empty_replies
+        self.inputs: list[list] = []
+
+    def stream(self, inputs, _config, *, stream_mode=None):
+        history = [m if not isinstance(m, dict) else HumanMessage(content=m["content"]) for m in inputs["messages"]]
+        self.inputs.append(history)
+        call = len(self.inputs)
+        edit = _compute_diff_tool_message(f"cd{call}", f"app/f{call}.py")
+        reply = AIMessage(content="") if call <= self.empty_replies else AIMessage(content="done")
+        yield {"messages": history + [edit, reply]}
+
+
+def test_an_empty_reply_does_not_end_the_round(monkeypatch):
+    monkeypatch.setenv("FIXER_EMPTY_REPLY_RETRIES", "2")
+    agent = _AgentEndingEmpty(empty_replies=1)
+
+    messages = _invoke_migrator_collecting_messages(agent, "task", {})
+
+    assert len(agent.inputs) == 2
+    continued = agent.inputs[1]
+    assert "empty" in continued[-1].content and isinstance(continued[-1], HumanMessage)
+    assert not any(isinstance(m, AIMessage) and not m.content for m in continued)
+    assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 2
+
+
+def test_empty_replies_are_retried_a_bounded_number_of_times(monkeypatch):
+    monkeypatch.setenv("FIXER_EMPTY_REPLY_RETRIES", "2")
+    agent = _AgentEndingEmpty(empty_replies=10)
+
+    _invoke_migrator_collecting_messages(agent, "task", {})
+
+    assert len(agent.inputs) == 3

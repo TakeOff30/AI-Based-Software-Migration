@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from langgraph.errors import GraphRecursionError
@@ -26,6 +26,7 @@ from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
 from tools.staged_workspace import StagedWorkspace
 from utils.agent_utils import (
+    message_text,
     extract_first_json_object,
     invoke_with_provider_retry,
     make_chat_model,
@@ -132,19 +133,25 @@ def _build_fixer_migrator_agent(workspace: StagedWorkspace):
     )
 
 
-def _invoke_migrator_collecting_messages(
-    agent: Any,
-    user_message: str,
-    invoke_config: dict[str, Any],
-) -> list[BaseMessage]:
-    """Stream the agent's full message state so every ``compute_diff`` tool result is kept.
+EMPTY_REPLY_NUDGE = (
+    "Your last reply was empty: it was cut off before you wrote anything. Continue where you "
+    "stopped: make the remaining edits with compute_diff, or reply with a one-line summary if "
+    "every required edit is done."
+)
 
-    Using ``stream_mode="values"`` yields the cumulative conversation after each step, so
-    the final (often short) agent turn cannot drop earlier ``ToolMessage`` outputs, and a
-    recursion-limit stop still retains the last complete snapshot.
-    """
+
+def fixer_empty_reply_retries() -> int:
+    """Times a round continues after the migrator ends with an empty reply (``FIXER_EMPTY_REPLY_RETRIES``)."""
+    return max(0, int(os.getenv("FIXER_EMPTY_REPLY_RETRIES", "2")))
+
+
+def _ends_with_empty_reply(messages: list[BaseMessage]) -> bool:
+    last = messages[-1] if messages else None
+    return isinstance(last, AIMessage) and not last.tool_calls and not message_text(last).strip()
+
+
+def _stream_messages(agent: Any, inputs: dict[str, Any], invoke_config: dict[str, Any]) -> list[BaseMessage]:
     messages: list[BaseMessage] = []
-    inputs = {"messages": [{"role": "user", "content": user_message}]}
     try:
         for state in agent.stream(inputs, invoke_config, stream_mode="values"):
             if isinstance(state, dict) and state.get("messages"):
@@ -155,6 +162,33 @@ def _invoke_migrator_collecting_messages(
             len(messages),
             exc,
         )
+    return messages
+
+
+def _invoke_migrator_collecting_messages(
+    agent: Any,
+    user_message: str,
+    invoke_config: dict[str, Any],
+) -> list[BaseMessage]:
+    """Stream the agent's full message state so every ``compute_diff`` tool result is kept.
+
+    Using ``stream_mode="values"`` yields the cumulative conversation after each step, so
+    the final (often short) agent turn cannot drop earlier ``ToolMessage`` outputs, and a
+    recursion-limit stop still retains the last complete snapshot.
+
+    An empty final reply is not a decision to stop: a reasoning model can spend a whole call
+    thinking and be cut off at the output limit. The conversation then continues, without the
+    empty reply, a bounded number of times.
+    """
+    messages = _stream_messages(agent, {"messages": [{"role": "user", "content": user_message}]}, invoke_config)
+    for attempt in range(fixer_empty_reply_retries()):
+        if not _ends_with_empty_reply(messages):
+            break
+        logger.warning("fixer_migrator_agent ended with an empty reply; continuing (%d)", attempt + 1)
+        continued = _stream_messages(
+            agent, {"messages": [*messages[:-1], HumanMessage(content=EMPTY_REPLY_NUDGE)]}, invoke_config
+        )
+        messages = continued or messages
     return messages
 
 

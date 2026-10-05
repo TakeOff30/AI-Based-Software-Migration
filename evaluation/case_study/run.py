@@ -84,7 +84,7 @@ def _agent_limits() -> dict[str, int | None]:
     from graph.deep_orchestrator import max_resumes, orchestrator_recursion_limit, orchestrator_tool_call_repair_attempts
     from graph.subagents.patch_reviewer import patch_reviewer_num_predict
     from graph.subagents.web_search import web_search_num_predict
-    from graph.subgraphs.fixer_graph import fixer_num_predict, migrator_recursion_limit
+    from graph.subgraphs.fixer_graph import fixer_empty_reply_retries, fixer_num_predict, migrator_recursion_limit
 
     return {
         "fixer_num_predict": fixer_num_predict(),
@@ -92,6 +92,7 @@ def _agent_limits() -> dict[str, int | None]:
         "patch_reviewer_num_predict": patch_reviewer_num_predict(),
         "orchestrator_recursion_limit": orchestrator_recursion_limit(),
         "fixer_recursion_limit": migrator_recursion_limit(),
+        "fixer_empty_reply_retries": fixer_empty_reply_retries(),
         "orchestrator_max_resumes": max_resumes(),
         "tool_call_repair_attempts": orchestrator_tool_call_repair_attempts(),
     }
