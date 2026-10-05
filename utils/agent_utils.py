@@ -104,6 +104,9 @@ def _build_chat_ollama(
     kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
+    reasoning = ollama_reasoning()
+    if reasoning is not None:
+        kwargs["reasoning"] = reasoning
     return ChatOllama(**kwargs)
 
 
@@ -149,6 +152,24 @@ def is_timeout_like_elapsed(
     if timeout_seconds <= 0:
         return False
     return elapsed_seconds >= timeout_seconds * ratio
+
+
+def ollama_reasoning() -> bool | str | None:
+    """``OLLAMA_REASONING``: the ``think`` setting of Ollama chat models.
+
+    Unset keeps the model's default. ``true`` (or a level: ``low``, ``medium``, ``high``)
+    keeps the reasoning as ``reasoning_content`` and sends it back with the message on the
+    next call; unset, a thinking model still reasons but LangChain drops it, so every call
+    of an agent loop starts without its earlier reasoning.
+    """
+    raw = os.getenv("OLLAMA_REASONING", "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return raw
 
 
 def ollama_disable_streaming_for_agents() -> bool:

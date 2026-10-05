@@ -122,3 +122,18 @@ def test_redacted_message_files_stay_valid_json(tmp_path: Path) -> None:
     saved = json.loads((tmp_path / "run" / "messages" / "c1.json").read_text())
     assert saved["prompt"][0]["content"].startswith("OAuth1(\n    resource_owner_key=<redacted>")
     assert saved["headers"] == "Bearer <redacted>"
+
+
+def test_the_models_reasoning_is_saved_with_its_answer(tmp_path: Path) -> None:
+    import json
+
+    handler, _ = _handler(tmp_path)
+    llm = uuid4()
+    result = _llm_result()
+    result.generations[0][0].message.additional_kwargs["reasoning_content"] = "check the import first"
+    handler.on_chat_model_start({}, [[HumanMessage(content="go")]], run_id=llm, parent_run_id=None,
+                                metadata={"lc_agent_name": "fixer-agent"})
+    handler.on_llm_end(result, run_id=llm)
+
+    saved = json.loads((tmp_path / "run" / "messages" / f"{llm}.json").read_text())
+    assert saved["reasoning"] == "check the import first"

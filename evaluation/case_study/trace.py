@@ -247,6 +247,7 @@ class TraceCallbackHandler(BaseCallbackHandler):
                     "iteration": started.iteration,
                     "prompt": started.extra.get("prompt", []),
                     "response": text,
+                    "reasoning": (getattr(message, "additional_kwargs", None) or {}).get("reasoning_content"),
                     "tool_calls": tool_calls,
                 },
             )

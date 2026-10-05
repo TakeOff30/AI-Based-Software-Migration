@@ -19,7 +19,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from candidate_retrieval.snapshot import SnapshotMode
-from tools.search_backend import LiveDDGSBackend
 from utils.budget_tracker import load_budget_limits
 from utils.code_retrieval import load_code_retrieval_limits
 from utils.llm_config import load_llm_settings
@@ -66,6 +65,10 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
+    # Nemotron reasons before every answer. Unset, Ollama returns that reasoning in a field
+    # LangChain drops, so each call of the fixer's loop started without its earlier plan and
+    # re-read the same lines (api.py lines 1-20 six times in one round).
+    "OLLAMA_REASONING": "true",
     "FIXER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "WEB_SEARCH_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "PATCH_REVIEWER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
@@ -123,8 +126,7 @@ def build_study_config(
         budget_limits=asdict(load_budget_limits()),
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
-        web_search_backends=LiveDDGSBackend.configured_backends(),
-        web_search_min_interval_s=float(os.getenv(LiveDDGSBackend.MIN_INTERVAL_ENV, "0") or 0),
+        environment_profile=dict(CASE_STUDY_PROFILE),
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
         model_knowledge_cutoff=model_cutoff,

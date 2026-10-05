@@ -41,10 +41,9 @@ class StudyConfig(BaseModel):
     #: Output-token caps and recursion limits of the agents, read from the environment
     #: (`FIXER_NUM_PREDICT`, `ORCHESTRATOR_RECURSION_LIMIT`, ...). None = no cap.
     agent_limits: dict[str, int | None] = Field(default_factory=dict)
-    #: Search engines behind `web_search` (`WEB_SEARCH_BACKENDS`); "auto" = the library's choice.
-    web_search_backends: str = "auto"
-    #: Seconds between two search-engine requests (`WEB_SEARCH_MIN_INTERVAL_S`).
-    web_search_min_interval_s: float = 0.0
+    #: Environment variables the run CLI sets for every run (`run.CASE_STUDY_PROFILE`):
+    #: budget, output guard, search engines and pacing, reasoning mode.
+    environment_profile: dict[str, str] = Field(default_factory=dict)
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
     model_knowledge_cutoff: str | None = None
@@ -65,8 +64,7 @@ class StudyConfig(BaseModel):
             "budget_limits",
             "round_maxfail",
             "agent_limits",
-            "web_search_backends",
-            "web_search_min_interval_s",
+            "environment_profile",
             "code_retrieval_limits",
             "snapshot_id",
             "model_knowledge_cutoff",
