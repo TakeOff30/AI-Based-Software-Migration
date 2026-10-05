@@ -31,6 +31,7 @@ from utils.agent_utils import (
     invoke_with_provider_retry,
     make_chat_model,
 )
+from utils.agent_middleware import RepeatedFailingCallGuard
 from utils.budget_tracker import BudgetTracker
 
 #: Sampling temperature of the fixer's migrator agent; recorded by the case study.
@@ -129,6 +130,7 @@ def _build_fixer_migrator_agent(workspace: StagedWorkspace):
         ),
         tools=fixer_migrator_tools(workspace),
         system_prompt=fixer_migrator_system_prompt,
+        middleware=[RepeatedFailingCallGuard()],
         name="fixer_migrator_agent",
     )
 

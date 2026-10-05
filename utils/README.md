@@ -68,3 +68,20 @@ Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are w
 ## Optional LangSmith tracing
 
 Set `LANGCHAIN_TRACING_V2=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` (see `.env.example`). Deep Agents tags subagent runs with `ls_agent_type=subagent` automatically.
+
+## Agent middleware (`agent_middleware.py`)
+
+`RepeatedFailingCallGuard(max_failures=3)` is a LangChain `AgentMiddleware` for `create_agent`.
+After each model call it looks at the requested tool calls:
+
+```
+for call in last_ai_message.tool_calls:
+    if the same (name, args) already failed max_failures times:   # ToolMessage status error
+        answer every pending call with "Not run", add a "Stopped: ..." AI message
+        jump to end of the agent loop
+```
+
+The fixer uses it: with the recursion limit lifted, a model resending one failing call
+(73 times in one tweepy run) would otherwise run until the pipeline's call budget. What the
+agent did before the stop is kept.
+

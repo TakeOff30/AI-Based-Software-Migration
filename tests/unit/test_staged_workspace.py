@@ -101,3 +101,14 @@ def test_a_range_read_again_after_an_edit_is_resent(tmp_path):
     ws.compute_diff(str(path), "import requests", "import httpx")
 
     assert ws.read_file(str(path), 1, 3)["content"].startswith("import httpx")
+
+
+def test_an_unmatched_edit_points_at_the_closest_line(tmp_path):
+    """The fixer resent an edit 73 times whose old_string had backslash-escaped quotes."""
+    path = tmp_path / "auth.py"
+    path.write_text('class A:\n    def url(self):\n        """Get the authorization URL"""\n', encoding="utf-8")
+
+    result = StagedWorkspace().compute_diff(str(path), '        \\"\\"\\"Get the authorization URL', "x")
+
+    assert result["reason"] == "old_string_not_found"
+    assert result["closest_line"] == {"line": 3, "text": '        """Get the authorization URL"""'}

@@ -1,0 +1,85 @@
+"""An agent that resends a call that keeps failing is stopped instead of looping to the budget."""
+
+from __future__ import annotations
+
+import json
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from utils.agent_middleware import RepeatedFailingCallGuard
+
+EDIT = {"file_path": "auth.py", "old_string": '\\"\\"\\"Get', "new_string": '"""Get'}
+FAILED = json.dumps({"status": "error", "reason": "old_string_not_found"})
+
+
+def _attempt(n: int, args: dict, result: str) -> list:
+    call_id = f"c{n}"
+    return [
+        AIMessage(content="", tool_calls=[{"name": "compute_diff", "args": args, "id": call_id}]),
+        ToolMessage(content=result, tool_call_id=call_id, name="compute_diff"),
+    ]
+
+
+def _next_call(args: dict) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": "compute_diff", "args": args, "id": "next"}])
+
+
+def _after_model(messages: list) -> dict | None:
+    return RepeatedFailingCallGuard(max_failures=3).after_model({"messages": messages}, runtime=None)
+
+
+def test_the_loop_ends_when_a_call_that_failed_three_times_is_sent_again():
+    history = [HumanMessage(content="task")]
+    for n in range(3):
+        history += _attempt(n, EDIT, FAILED)
+
+    update = _after_model(history + [_next_call(EDIT)])
+
+    assert update["jump_to"] == "end"
+    answered = [m for m in update["messages"] if isinstance(m, ToolMessage)]
+    assert [m.tool_call_id for m in answered] == ["next"] and "failed 3 times" in answered[0].content
+    assert isinstance(update["messages"][-1], AIMessage) and update["messages"][-1].content
+
+
+def test_a_call_that_failed_fewer_times_or_succeeded_goes_ahead():
+    history = [HumanMessage(content="task")]
+    history += _attempt(0, EDIT, FAILED) + _attempt(1, EDIT, FAILED)
+    history += _attempt(2, EDIT, json.dumps({"status": "success"}))
+
+    assert _after_model(history + [_next_call(EDIT)]) is None
+
+
+def test_a_different_call_after_failures_goes_ahead():
+    history = [HumanMessage(content="task")]
+    for n in range(3):
+        history += _attempt(n, EDIT, FAILED)
+
+    assert _after_model(history + [_next_call({**EDIT, "old_string": '"""Get'})]) is None
+
+
+def test_the_guard_ends_a_real_agent_loop():
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.tools import tool
+
+    @tool
+    def compute_diff(file_path: str, old_string: str, new_string: str) -> dict:
+        """Always fails."""
+        return {"status": "error", "reason": "old_string_not_found"}
+
+    class LoopingModel(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    replies = iter(
+        AIMessage(content="", id=f"m{n}", tool_calls=[{"name": "compute_diff", "args": EDIT, "id": f"c{n}"}])
+        for n in range(50)
+    )
+    agent = create_agent(model=LoopingModel(messages=replies), tools=[compute_diff],
+                         middleware=[RepeatedFailingCallGuard(max_failures=3)])
+
+    result = agent.invoke({"messages": [HumanMessage(content="task")]}, {"recursion_limit": 100})
+
+    tool_runs = [m for m in result["messages"] if isinstance(m, ToolMessage) and "old_string_not_found" in m.content]
+    assert len(tool_runs) == 3
+    assert result["messages"][-1].content.startswith("Stopped")

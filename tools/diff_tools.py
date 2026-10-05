@@ -41,6 +41,22 @@ def _build_unified_diff(
     }
 
 
+def _closest_line(content: str, old_string: str, min_ratio: float = 0.6) -> dict[str, Any] | None:
+    """The line of ``content`` most similar to the first non-blank line of ``old_string``."""
+    target = next((line for line in old_string.splitlines() if line.strip()), "")
+    if not target:
+        return None
+    best: tuple[float, int, str] | None = None
+    for number, line in enumerate(content.splitlines(), start=1):
+        matcher = difflib.SequenceMatcher(None, target.strip(), line.strip())
+        if matcher.real_quick_ratio() < min_ratio or matcher.quick_ratio() < min_ratio:
+            continue
+        ratio = matcher.ratio()
+        if ratio >= min_ratio and (best is None or ratio > best[0]):
+            best = (ratio, number, line)
+    return None if best is None else {"line": best[1], "text": best[2]}
+
+
 def replace_once(
     content: str,
     file_path: str,
@@ -64,7 +80,12 @@ def replace_once(
     if occurrences == 0:
         if new_string in content:
             return error("already_applied", "old_string is absent and new_string is already present.")
-        return error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
+        result, _ = error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
+        closest = _closest_line(content, old_string)
+        if closest is not None:
+            result["closest_line"] = closest
+            result["message"] += " closest_line is the file line most like its first line; compare them character by character."
+        return result, None
     if occurrences > 1:
         return error("ambiguous_old_string", f"old_string appears {occurrences} times; include more context.")
 
