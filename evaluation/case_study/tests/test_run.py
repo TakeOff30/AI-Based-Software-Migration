@@ -22,4 +22,7 @@ def test_profile_raises_the_llm_call_budget_for_real_world_migrations(monkeypatc
     apply_agent_profile(env)
     monkeypatch.setenv("MAX_LLM_CALLS", env["MAX_LLM_CALLS"])
 
-    assert load_budget_limits().llm_calls_limit == 500
+    monkeypatch.setenv("MAX_FIXER_ITERATIONS", env["MAX_FIXER_ITERATIONS"])
+
+    limits = load_budget_limits()
+    assert (limits.llm_calls_limit, limits.fixer_iterations_limit) == (500, 20)

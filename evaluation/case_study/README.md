@@ -82,7 +82,8 @@ Uncapped, one call in 317 looped in hidden reasoning up to the server's 65,536 t
 answer), while every other call stayed under 14,670; 32,768 never cuts real work and stops such a
 loop in half the time. Each run stays bounded by the orchestrator's budget: at most 500 LLM calls
 over all agents (`MAX_LLM_CALLS=500` in the profile; the benchmark keeps the 100 of `pipeline.toml`)
-and 5 fixer rounds. The call cap is hard: the call that would exceed it stops the agent in the
+and 20 fixer rounds (`MAX_FIXER_ITERATIONS=20`; the benchmark keeps 5: on certbot a round covered about
+one of eight files). The call cap is hard: the call that would exceed it stops the agent in the
 middle of its round and the run ends `llm_budget`. The resulting limits are frozen in `study.json`
 as `agent_limits` and `budget_limits`.
 

@@ -61,6 +61,9 @@ RUNAWAY_OUTPUT_TOKENS = 32_768
 
 CASE_STUDY_PROFILE: dict[str, str] = {
     "MAX_LLM_CALLS": "500",
+    # The benchmark's 5 fixer rounds fit one-file tasks; on certbot (194 uses in 8 files) a
+    # round covered about one file. The call budget above stays the bound on cost.
+    "MAX_FIXER_ITERATIONS": "20",
     # Engines block a host that sends a burst of queries (2 of 3 searches failed in a tweepy
     # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",

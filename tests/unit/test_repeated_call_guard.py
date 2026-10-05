@@ -28,17 +28,30 @@ def _after_model(messages: list) -> dict | None:
     return RepeatedFailingCallGuard(max_failures=3).after_model({"messages": messages}, runtime=None)
 
 
-def test_the_loop_ends_when_a_call_that_failed_three_times_is_sent_again():
+def test_a_call_that_failed_three_times_is_blocked_and_the_agent_goes_on():
     history = [HumanMessage(content="task")]
     for n in range(3):
         history += _attempt(n, EDIT, FAILED)
 
     update = _after_model(history + [_next_call(EDIT)])
 
+    assert "jump_to" not in update
+    [blocked] = update["messages"]
+    assert isinstance(blocked, ToolMessage) and blocked.tool_call_id == "next"
+    assert "failed 3 times" in blocked.content and "next file" in blocked.content
+
+
+def test_the_loop_ends_when_a_blocked_call_is_sent_again():
+    history = [HumanMessage(content="task")]
+    for n in range(3):
+        history += _attempt(n, EDIT, FAILED)
+    history += [_next_call(EDIT), _after_model(history + [_next_call(EDIT)])["messages"][0]]
+
+    update = _after_model(history + [_next_call(EDIT).model_copy(update={"tool_calls": [
+        {"name": "compute_diff", "args": EDIT, "id": "again"}]})])
+
     assert update["jump_to"] == "end"
-    answered = [m for m in update["messages"] if isinstance(m, ToolMessage)]
-    assert [m.tool_call_id for m in answered] == ["next"] and "failed 3 times" in answered[0].content
-    assert isinstance(update["messages"][-1], AIMessage) and update["messages"][-1].content
+    assert isinstance(update["messages"][-1], AIMessage) and update["messages"][-1].content.startswith("Stopped")
 
 
 def test_a_call_that_failed_fewer_times_or_succeeded_goes_ahead():
@@ -81,5 +94,6 @@ def test_the_guard_ends_a_real_agent_loop():
     result = agent.invoke({"messages": [HumanMessage(content="task")]}, {"recursion_limit": 100})
 
     tool_runs = [m for m in result["messages"] if isinstance(m, ToolMessage) and "old_string_not_found" in m.content]
-    assert len(tool_runs) == 3
+    blocked = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.content.startswith("Not run")]
+    assert len(tool_runs) == 3 and len(blocked) == 2
     assert result["messages"][-1].content.startswith("Stopped")

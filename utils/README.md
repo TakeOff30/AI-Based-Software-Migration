@@ -77,11 +77,12 @@ After each model call it looks at the requested tool calls:
 ```
 for call in last_ai_message.tool_calls:
     if the same (name, args) already failed max_failures times:   # ToolMessage status error
-        answer every pending call with "Not run", add a "Stopped: ..." AI message
-        jump to end of the agent loop
+        if it was blocked before: answer "Not run", add "Stopped: ...", jump to end of the loop
+        else: answer "Not run ... change it or move on to the next file" and let the agent go on
 ```
 
 The fixer uses it: with the recursion limit lifted, a model resending one failing call
 (73 times in one tweepy run) would otherwise run until the pipeline's call budget. What the
-agent did before the stop is kept.
+agent did before the stop is kept. Blocking before stopping keeps the round going: on certbot, stopping at the first
+repeat left seven of eight files untouched.
 
