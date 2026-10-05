@@ -107,3 +107,18 @@ def test_errors_are_recorded_not_raised(tmp_path: Path) -> None:
     assert [r["ok"] for r in records] == [False, False]
     assert records[0]["error"].startswith("TimeoutError") and records[0]["tokens_total"] == 0
     assert records[1]["tool_name"] == "web_search"
+
+
+def test_redacted_message_files_stay_valid_json(tmp_path: Path) -> None:
+    """Redacting the serialized text let `key=` eat the escaped quote that closes a string."""
+    import json
+
+    from evaluation.case_study.trace import TraceRecorder
+
+    recorder = TraceRecorder(tmp_path / "run", run_id="r1")
+    code = 'OAuth1(\n    resource_owner_key=self.access_token,\n)"quoted"'
+    recorder.write_messages("c1", {"prompt": [{"content": code}], "headers": "Bearer abc.def"})
+
+    saved = json.loads((tmp_path / "run" / "messages" / "c1.json").read_text())
+    assert saved["prompt"][0]["content"].startswith("OAuth1(\n    resource_owner_key=<redacted>")
+    assert saved["headers"] == "Bearer <redacted>"

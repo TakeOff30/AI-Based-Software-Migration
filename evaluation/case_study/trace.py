@@ -30,7 +30,7 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
-from utils.log_redaction import redact
+from utils.log_redaction import redact_data
 
 TRACE_FILE = "trace.jsonl"
 MESSAGES_DIR = "messages"
@@ -62,7 +62,7 @@ class TraceRecorder:
 
     def write_messages(self, call_id: str, payload: dict[str, Any]) -> None:
         self._messages_dir.mkdir(parents=True, exist_ok=True)
-        text = redact(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
+        text = json.dumps(redact_data(payload), indent=2, default=str, ensure_ascii=False)
         (self._messages_dir / f"{call_id}.json").write_text(text, encoding="utf-8")
 
     def records(self) -> list[dict[str, Any]]:

@@ -27,7 +27,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 
 ## Log redaction (`log_redaction.py`)
 
-`redact(text)` blanks API keys, tokens and Bearer credentials. The case-study trace writes every saved prompt and response through it.
+`redact(text)` blanks API keys, tokens and Bearer credentials. `redact_data(value)` applies it to every string in a JSON-like value; the case-study trace redacts each saved prompt and response that way **before** serializing it, because a pattern applied to the serialized text can consume the backslash of an escaped quote and leave invalid JSON.
 
 ## Budget tracker (`budget_tracker.py`)
 
