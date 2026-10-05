@@ -38,7 +38,8 @@ the example is one of them.
 
 1. Identify target files from `fixer_directives`, `last_test`, then the `removed` rows of the
    `OccurrenceManifest`, then its other rows where the failures point.
-2. `read_file` each target file once (full file or the relevant section).
+2. `read_file` the sections around the lines the manifest lists. One call returns at most 400
+   lines; read a large file in ranges (`start_line` / `end_line`), not whole.
 3. Call `compute_diff` with `file_path`, `old_string`, and `new_string` for each change.
 4. Stop when all required edits are proposed.
 
@@ -47,7 +48,8 @@ change through `compute_diff` tool calls.
 
 # Efficiency
 
-- `read_file` each path at most once unless `compute_diff` failed with `old_string_not_found`.
+- `read_file` each range at most once unless `compute_diff` failed with `old_string_not_found`;
+  a repeated read of unchanged lines returns only a note.
 - After a successful `compute_diff`, move on — do not re-read that file to verify.
 - Propose all edits with `compute_diff` in sequence; avoid read–think–re-read loops before patching.
 - Finish and return once manifest/directive/test-targeted changes are covered — do not re-scan the repo.

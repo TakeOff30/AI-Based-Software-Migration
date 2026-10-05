@@ -20,8 +20,14 @@ from utils.agent_utils import tool_guard
 class StagedWorkspace:
     """Files the fixer edited this round, keyed by the path it used, with their staged content."""
 
+    #: Lines one `read_file` call returns. A whole 4,000-line module is ~34k tokens, and every
+    #: read stays in the agent's context for the rest of the round.
+    MAX_READ_LINES = 400
+
     def __init__(self) -> None:
         self._staged: dict[str, str] = {}
+        #: (path, first line, last line) -> the text last returned for that window.
+        self._last_reads: dict[tuple[str, int, int], str] = {}
         # The agent's tool node may run several tool calls of one turn in threads.
         self._lock = threading.Lock()
 
@@ -33,12 +39,34 @@ class StagedWorkspace:
 
     @tool_guard
     def read_file(self, file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
-        """Read a file as it is after your edits so far; ``start_line`` / ``end_line`` are 1-based inclusive."""
+        """Read a file as it is after your edits so far, at most 400 lines per call.
+
+        ``start_line`` / ``end_line`` are 1-based and inclusive; read a large file in ranges
+        around the lines the manifest lists.
+        """
         with self._lock:
             content = self._current(file_path)
-        if content is None:
-            return {"status": "error", "message": f"File not found: {file_path}"}
-        return read_lines(content, file_path, start_line, end_line)
+            if content is None:
+                return {"status": "error", "message": f"File not found: {file_path}"}
+            total = len(content.splitlines())
+            first = max(1, start_line or 1)
+            last = min(end_line or total, total, first + self.MAX_READ_LINES - 1)
+            result = read_lines(content, file_path, first, last)
+            window = (file_path, first, last)
+            if self._last_reads.get(window) == result["content"]:
+                return {
+                    "status": "success",
+                    "file_path": file_path,
+                    "returned_lines": result["returned_lines"],
+                    "note": "unchanged since your last read of these lines; use that read.",
+                }
+            self._last_reads[window] = result["content"]
+        if last < min(end_line or total, total):
+            result["note"] = (
+                f"File has {total} lines; returned {first}-{last}. Read other parts with "
+                "start_line/end_line around the lines the manifest lists."
+            )
+        return result
 
     @tool_guard
     def compute_diff(self, file_path: str, old_string: str, new_string: str) -> dict:
