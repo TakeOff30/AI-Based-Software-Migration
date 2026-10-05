@@ -24,7 +24,7 @@ from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subgraphs.fixer_state import FixerGraphState
 from models import OccurrenceManifest
 from system_prompts import fixer_migrator_system_prompt
-from tools import diff_tools, filesystem
+from tools.staged_workspace import StagedWorkspace
 from utils.agent_utils import (
     extract_first_json_object,
     invoke_with_provider_retry,
@@ -65,12 +65,9 @@ def _merge_invoke_config(
     return merged
 
 
-def fixer_migrator_tools() -> list[StructuredTool]:
-    """Fixer migrator: local file context and partial edits via compute_diff."""
-    return [
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(diff_tools.compute_diff),
-    ]
+def fixer_migrator_tools(workspace: StagedWorkspace) -> list[StructuredTool]:
+    """Fixer migrator: `read_file` and partial edits via `compute_diff` on a staged copy."""
+    return workspace.tools()
 
 
 def _extract_task_payload(message_text: str) -> dict[str, Any]:
@@ -123,13 +120,13 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
     }
 
 
-def _build_fixer_migrator_agent():
+def _build_fixer_migrator_agent(workspace: StagedWorkspace):
     return create_agent(
         model=make_chat_model(
             temperature=FIXER_TEMPERATURE,
             num_predict=fixer_num_predict(),
         ),
-        tools=fixer_migrator_tools(),
+        tools=fixer_migrator_tools(workspace),
         system_prompt=fixer_migrator_system_prompt,
         name="fixer_migrator_agent",
     )
@@ -177,6 +174,19 @@ def _render_manifest(state: FixerGraphState) -> str:
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
 
 
+def stage_recovered_inline_edits(workspace: StagedWorkspace, findings: dict[str, Any]) -> dict[str, str]:
+    """Stage the edits recovered from the final message (if any) and return all staged files."""
+    if findings.get("inline_edits_recovered"):
+        for output in findings.get("essential_tool_outputs") or []:
+            content = output.get("content") or {}
+            workspace.compute_diff(
+                str(content.get("file_path") or ""),
+                str(content.get("old_string") or ""),
+                str(content.get("new_string") or ""),
+            )
+    return workspace.changed_files()
+
+
 def propose_patches_node(
     state: FixerGraphState,
     config: RunnableConfig,
@@ -207,7 +217,8 @@ def propose_patches_node(
         "compute_diff outputs."
     )
 
-    agent = _build_fixer_migrator_agent()
+    workspace = StagedWorkspace()
+    agent = _build_fixer_migrator_agent(workspace)
     invoke_config = _merge_invoke_config(
         config,
         recursion_limit=migrator_recursion_limit(),
@@ -216,6 +227,7 @@ def propose_patches_node(
         lambda: _invoke_migrator_collecting_messages(agent, user_message, invoke_config)
     )
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
+    findings["staged_files"] = stage_recovered_inline_edits(workspace, findings)
     if state.get("fixer_directives") and not findings.get("essential_tool_outputs"):
         logger.warning(
             "fixer_migrator_agent returned no compute_diff outputs while fixer_directives were set."

@@ -41,6 +41,44 @@ def _build_unified_diff(
     }
 
 
+def replace_once(
+    content: str,
+    file_path: str,
+    old_string: str,
+    new_string: str,
+) -> tuple[dict[str, Any], str | None]:
+    """Replace the single occurrence of ``old_string`` in ``content``.
+
+    Returns the ``compute_diff`` result and the new content, or ``None`` when the
+    edit is rejected (``reason`` says why).
+    """
+
+    def error(reason: str, message: str) -> tuple[dict[str, Any], None]:
+        return {"status": "error", "reason": reason, "message": message, "file_path": file_path}, None
+
+    if not old_string or not new_string:
+        return error("invalid_args", "Both old_string and new_string are required for a partial edit.")
+    if old_string == new_string:
+        return error("no_change", "old_string and new_string are identical.")
+    occurrences = content.count(old_string)
+    if occurrences == 0:
+        if new_string in content:
+            return error("already_applied", "old_string is absent and new_string is already present.")
+        return error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
+    if occurrences > 1:
+        return error("ambiguous_old_string", f"old_string appears {occurrences} times; include more context.")
+
+    merged = content.replace(old_string, new_string, 1)
+    result = {
+        "status": "success",
+        "file_path": file_path,
+        "old_string": old_string,
+        "new_string": new_string,
+        **_build_unified_diff(content, merged, file_path),
+    }
+    return result, merged
+
+
 @tool_guard
 def compute_diff(
     file_path: str,
@@ -74,21 +112,6 @@ def compute_diff(
         }
 
     if partial:
-        if not old_string or not new_string:
-            return {
-                "status": "error",
-                "reason": "invalid_args",
-                "message": "Both old_string and new_string are required for a partial edit.",
-                "file_path": file_path,
-            }
-        if old_string == new_string:
-            return {
-                "status": "error",
-                "reason": "no_change",
-                "message": "old_string and new_string are identical.",
-                "file_path": file_path,
-            }
-
         path = Path(file_path)
         if not path.is_file():
             return {
@@ -96,40 +119,8 @@ def compute_diff(
                 "reason": "file_not_found",
                 "message": f"File not found: {file_path}",
             }
-
-        baseline = path.read_text(encoding="utf-8")
-        occurrences = baseline.count(old_string)
-        if occurrences == 0:
-            if new_string in baseline:
-                return {
-                    "status": "error",
-                    "reason": "already_applied",
-                    "message": "old_string is absent and new_string is already present.",
-                    "file_path": file_path,
-                }
-            return {
-                "status": "error",
-                "reason": "old_string_not_found",
-                "message": "old_string was not found. Re-read the file and match exactly.",
-                "file_path": file_path,
-            }
-        if occurrences > 1:
-            return {
-                "status": "error",
-                "reason": "ambiguous_old_string",
-                "message": f"old_string appears {occurrences} times; include more context.",
-                "file_path": file_path,
-            }
-
-        merged = baseline.replace(old_string, new_string, 1)
-        diff = _build_unified_diff(baseline, merged, file_path)
-        return {
-            "status": "success",
-            "file_path": file_path,
-            "old_string": old_string,
-            "new_string": new_string,
-            **diff,
-        }
+        result, _ = replace_once(path.read_text(encoding="utf-8"), file_path, old_string, new_string)
+        return result
 
     if not original_content and not modified_content:
         return {

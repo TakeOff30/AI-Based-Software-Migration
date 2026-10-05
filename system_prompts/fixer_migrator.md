@@ -54,8 +54,12 @@ change through `compute_diff` tool calls.
 
 # compute_diff
 
-- `old_string` must match the file on disk exactly (enough context to be unique).
-- If the tool returns `already_applied`, move on — do not retry the same edit.
+- Your edits are staged for this round: `read_file` shows a file with every edit you made to
+  it so far, and each `compute_diff` applies on top of the earlier ones. Several edits to one
+  file are fine; together they become that file's patch.
+- `old_string` must match the file as `read_file` returns it now, exactly (enough context to
+  be unique). Keep it to the lines you change plus a little context, not the whole file.
+- If the tool returns `already_applied`, the edit is already staged — move on, do not retry it.
 - Do not call `web_search` or `fetch_changelog`.
 
 # Constraints

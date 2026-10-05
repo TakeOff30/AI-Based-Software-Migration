@@ -21,3 +21,22 @@ Blocking network calls are capped so agents do not hang indefinitely:
 | `TOOL_CHANGELOG_MAX_BYTES` | 524288 | Max changelog HTML downloaded before parsing |
 
 On timeout, tools return `{"status": "error", "message": "..."}` via `@tool_guard` so the web-search agent can retry or continue.
+
+## Fixer working copy (`staged_workspace.py`)
+
+`StagedWorkspace` is created once per fixer round and gives the fixer its two tools,
+`read_file` and `compute_diff`. Edits are kept in memory; disk is not touched.
+
+```
+compute_diff(file, old, new):
+    content = staged[file] if file was edited this round else disk content
+    check old occurs exactly once in content        # diff_tools.replace_once
+    staged[file] = content with old replaced by new
+read_file(file)  -> staged[file] or disk content
+changed_files()  -> {file: staged content} for files that now differ from disk
+```
+
+So the fixer sees its own edits, a repeated edit returns `already_applied`, and edits that
+overlap combine. The fixer subgraph builds one patch per file from `changed_files()`.
+`diff_tools.compute_diff` keeps the stateless on-disk check; both share `replace_once`.
+

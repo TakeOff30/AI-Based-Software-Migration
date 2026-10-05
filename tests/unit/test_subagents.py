@@ -17,7 +17,8 @@ from graph.subagents.fixer import (
     build_fixer_task,
 )
 from graph.subagent_results import format_subagent_task_message
-from graph.subgraphs.fixer_graph import fixer_migrator_tools
+from graph.subgraphs.fixer_graph import fixer_migrator_tools, stage_recovered_inline_edits
+from tools.staged_workspace import StagedWorkspace
 from models import Blackboard, ProposedPatch, ProposedPatchBatch
 from tests.conftest import minimal_migration_spec
 
@@ -129,8 +130,17 @@ def test_parse_inline_migrator_edits_drops_invalid_on_disk(tmp_path):
         "inline_edits_recovered": 1,
         "compute_diff_tool_count": 0,
     }
-    batch = build_proposed_patch_batch(findings, wave_id=1)
-    assert batch.patches == []
+    assert stage_recovered_inline_edits(StagedWorkspace(), findings) == {}
+
+
+def test_recovered_inline_edits_are_staged(tmp_path):
+    target = tmp_path / "x.py"
+    target.write_text("import old\n", encoding="utf-8")
+    edits = [{"file_path": str(target), "old_string": "import old", "new_string": "import new"}]
+    messages = [AIMessage(content="Applied migrations:\n" + json.dumps(edits))]
+    findings = {"essential_tool_outputs": parse_inline_migrator_edits(messages), "inline_edits_recovered": 1}
+
+    assert stage_recovered_inline_edits(StagedWorkspace(), findings) == {str(target): "import new\n"}
 
 
 def test_apply_fixer_result_merges_proposed_batch():
@@ -155,7 +165,7 @@ def test_apply_fixer_result_merges_proposed_batch():
 
 
 def test_fixer_migrator_tools_exclude_web_and_changelog():
-    names = {t.name for t in fixer_migrator_tools()}
+    names = {t.name for t in fixer_migrator_tools(StagedWorkspace())}
     assert "read_file" in names
     assert "compute_diff" in names
     assert "web_search" not in names

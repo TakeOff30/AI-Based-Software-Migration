@@ -79,19 +79,23 @@ def read_file(
             "message": f"Not a file: {file_path}"
         }
         
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    return read_lines(path.read_text(encoding="utf-8", errors="replace"), str(path), start_line, end_line)
+
+
+def read_lines(text: str, file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
+    """The ``read_file`` result for ``text``; ``start_line`` / ``end_line`` are 1-based inclusive."""
+    lines = text.splitlines(keepends=True)
     total_lines = len(lines)
 
     start = (start_line - 1) if start_line else 0
     end = min(total_lines, end_line) if end_line else total_lines
-    
-    content = "".join(lines[start:end])
+
     return {
         "status": "success",
-        "content": content,
+        "content": "".join(lines[start:end]),
         "total_lines": total_lines,
         "returned_lines": f"{start + 1}-{end}",
-        "file_path": str(path),
+        "file_path": file_path,
     }
     
 @tool_guard

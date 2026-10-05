@@ -716,31 +716,16 @@ def test_build_proposed_patch_batch_empty_when_no_changes():
     assert batch.fixer_summary is None
 
 
-def test_build_proposed_patch_batch_merges_partial_edits(tmp_path: Path):
+def test_build_proposed_patch_batch_diffs_staged_files_against_disk(tmp_path: Path):
     path = tmp_path / "validator.py"
-    path.write_text(
-        "import pandas as pd\n\n"
-        "def df_iterator():\n"
-        "    return pd.read_csv('f', on_bad_lines='ignore')\n",
-        encoding="utf-8",
-    )
-    edit = {
-        "status": "success",
-        "file_path": str(path),
-        "old_string": "on_bad_lines='ignore'",
-        "new_string": "on_bad_lines='skip'",
-        "has_changes": True,
-    }
-    findings = {
-        "essential_tool_outputs": [
-            {"name": "compute_diff", "content": dict(edit)},
-            {"name": "compute_diff", "content": dict(edit)},
-        ]
-    }
-    batch = build_proposed_patch_batch(findings, wave_id=1)
+    path.write_text("import pandas as pd\nx = pd.read_csv('f', on_bad_lines='ignore')\n", encoding="utf-8")
+    staged = {str(path): "import pandas as pd\nx = pd.read_csv('f', on_bad_lines='skip')\n"}
+
+    batch = build_proposed_patch_batch({"staged_files": staged}, wave_id=1)
+
     assert len(batch.patches) == 1
-    assert "-                         on_bad_lines='ignore'" in batch.patches[0].unified_diff or "-    return pd.read_csv('f', on_bad_lines='ignore')" in batch.patches[0].unified_diff
-    assert "skip" in batch.patches[0].unified_diff
+    assert "-x = pd.read_csv('f', on_bad_lines='ignore')" in batch.patches[0].unified_diff
+    assert "+x = pd.read_csv('f', on_bad_lines='skip')" in batch.patches[0].unified_diff
 
 
 def test_build_proposed_patch_batch_carries_forward_api_mappings():

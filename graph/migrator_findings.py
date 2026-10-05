@@ -268,58 +268,6 @@ def _unified_diff_from_strings(
     return "".join(diff_lines)
 
 
-def _collect_partial_edits(
-    findings: dict[str, Any],
-) -> dict[str, list[tuple[str, str, str]]]:
-    """Map path key → ordered deduped list of (file_path, old_string, new_string)."""
-    by_path: dict[str, list[tuple[str, str, str]]] = {}
-    seen_edits: set[tuple[str, str, str]] = set()
-
-    for output in findings.get("essential_tool_outputs") or []:
-        content = output.get("content") or {}
-        if content.get("status") != "success":
-            continue
-        old_string = content.get("old_string")
-        new_string = content.get("new_string")
-        file_path = str(content.get("file_path") or "")
-        if not file_path or not old_string or not new_string:
-            continue
-
-        path_key = _normalize_path_key(file_path)
-        edit_key = (path_key, old_string, new_string)
-        if edit_key in seen_edits:
-            continue
-        seen_edits.add(edit_key)
-        by_path.setdefault(path_key, []).append((file_path, old_string, new_string))
-
-    return by_path
-
-
-def _merge_partial_edits_on_disk(
-    file_path: str,
-    edits: list[tuple[str, str, str]],
-) -> tuple[str | None, str | None]:
-    """Apply edits in order against disk; return (baseline, merged) or (None, None)."""
-    path = Path(file_path)
-    if not path.is_file():
-        return None, None
-
-    baseline = path.read_text(encoding="utf-8")
-    merged = baseline
-    for _, old_string, new_string in edits:
-        if old_string not in merged:
-            if new_string in merged:
-                continue
-            return None, None
-        if merged.count(old_string) > 1:
-            return None, None
-        merged = merged.replace(old_string, new_string, 1)
-
-    if merged == baseline:
-        return None, None
-    return baseline, merged
-
-
 def _collect_full_file_diffs(findings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Map path key → latest full-file compute_diff output (no old/new fields)."""
     by_path: dict[str, dict[str, Any]] = {}
@@ -346,20 +294,20 @@ def build_proposed_patch_batch(
     occurrence_manifest: dict[str, Any] | OccurrenceManifest | None = None,
     prior_proposed: dict[str, Any] | ProposedPatchBatch | None = None,
 ) -> ProposedPatchBatch:
-    """Build ``ProposedPatchBatch`` from ``compute_diff`` tool outputs."""
+    """Build ``ProposedPatchBatch`` from the fixer's staged files (``findings["staged_files"]``,
+    path → content after all its edits) and any full-file ``compute_diff`` outputs."""
     manifest = _parse_manifest(occurrence_manifest)
     prior = _parse_prior_proposed(prior_proposed)
     api_mappings = dict(prior.api_mappings) if prior else {}
 
     patches: list[ProposedPatch] = []
-    partial_by_path = _collect_partial_edits(findings)
+    staged = findings.get("staged_files") or {}
+    staged_keys = {_normalize_path_key(path) for path in staged}
     full_by_path = _collect_full_file_diffs(findings)
 
-    for path_key, edits in partial_by_path.items():
-        file_path = edits[0][0]
-        baseline, merged = _merge_partial_edits_on_disk(file_path, edits)
-        if baseline is None or merged is None:
-            continue
+    for file_path, merged in staged.items():
+        path = Path(file_path)
+        baseline = path.read_text(encoding="utf-8") if path.is_file() else ""
         unified_diff = _unified_diff_from_strings(baseline, merged, file_path)
         if not unified_diff.strip():
             continue
@@ -374,7 +322,7 @@ def build_proposed_patch_batch(
         )
 
     for path_key, content in full_by_path.items():
-        if path_key in partial_by_path:
+        if path_key in staged_keys:
             continue
         file_path = str(content["file_path"])
         unified_diff = str(content["unified_diff"] or content.get("diff") or "")
