@@ -69,13 +69,33 @@ class TestLiveDDGSBackend:
     def test_tolerates_missing_fields(self):
         assert self.search_with([{}]) == [SearchResult(title="", url="", snippet="")]
 
-    def test_queries_the_engines_named_in_the_environment(self, monkeypatch):
+    def test_tries_the_configured_engines_in_order_until_one_answers(self, monkeypatch):
+        """ddgs queries two engines at once and drops a slow one's answer when the other fails."""
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing,brave")
+        answers = {
+            "yandex": RuntimeError("No results found."),
+            "bing": [{"title": "Auth", "href": "https://www.python-httpx.org/advanced/authentication/", "body": "b"}],
+        }
+
+        def text(query, max_results, backend):
+            answer = answers[backend]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch("tools.search_backend.DDGS") as ddgs_cls:
+            ddgs_cls.return_value.text.side_effect = text
+            results = LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
+
+        assert [r.title for r in results] == ["Auth"]
+        assert [c.kwargs["backend"] for c in ddgs_cls.return_value.text.call_args_list] == ["yandex", "bing"]
+
+    def test_the_last_error_is_raised_when_no_engine_answers(self, monkeypatch):
         monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing")
         with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.text.return_value = []
-            LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
-
-        assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "yandex,bing"
+            ddgs_cls.return_value.text.side_effect = RuntimeError("No results found.")
+            with pytest.raises(RuntimeError):
+                LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
 
     def test_engines_default_to_the_library_choice(self, monkeypatch):
         monkeypatch.delenv("WEB_SEARCH_BACKENDS", raising=False)
@@ -289,3 +309,27 @@ class TestLiveDDGSBackendConcurrency:
                 list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(8)]))
 
         assert peak == 2
+
+
+def test_engine_requests_are_spaced_by_the_minimum_interval(monkeypatch):
+    """Engines block a host that sends a burst; one query every few seconds keeps answering."""
+    import time
+
+    monkeypatch.setenv("WEB_SEARCH_MIN_INTERVAL_S", "0.2")
+    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing")
+    starts: list[float] = []
+
+    def text(query, max_results, backend):
+        starts.append(time.monotonic())
+        if backend == "yandex":
+            raise RuntimeError("No results found.")
+        return [{"title": query, "href": "https://x", "body": ""}]
+
+    with patch("tools.search_backend.DDGS") as ddgs_cls:
+        ddgs_cls.return_value.text.side_effect = text
+        backend = LiveDDGSBackend()
+        backend.search("a", max_results=5)
+        backend.search("b", max_results=5)
+
+    gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+    assert len(starts) == 4 and min(gaps) >= 0.19

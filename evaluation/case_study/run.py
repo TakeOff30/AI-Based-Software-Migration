@@ -56,9 +56,10 @@ def _agent_temperatures() -> dict[str, float]:
 #: raised from the benchmark's 100 calls because a real migration touches far more sites.
 CASE_STUDY_PROFILE: dict[str, str] = {
     "MAX_LLM_CALLS": "500",
-    # Most engines rate-limited this host after a few queries (2 of 3 searches failed in a
-    # tweepy run); Yandex kept answering. The others stay as fallbacks, Wikipedia is left out.
+    # Engines block a host that sends a burst of queries (2 of 3 searches failed in a tweepy
+    # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
+    "WEB_SEARCH_MIN_INTERVAL_S": "4",
     "FIXER_NUM_PREDICT": "off",
     "WEB_SEARCH_NUM_PREDICT": "off",
     "PATCH_REVIEWER_NUM_PREDICT": "off",
@@ -116,6 +117,7 @@ def build_study_config(
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
         web_search_backends=LiveDDGSBackend.configured_backends(),
+        web_search_min_interval_s=float(os.getenv(LiveDDGSBackend.MIN_INTERVAL_ENV, "0") or 0),
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
         model_knowledge_cutoff=model_cutoff,

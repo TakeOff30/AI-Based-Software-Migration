@@ -83,10 +83,11 @@ the benchmark keeps the 100 of `pipeline.toml`) and 5 fixer rounds. The call cap
 call that would exceed it stops the agent in the middle of its round and the run ends `llm_budget`.
 The resulting limits are frozen in `study.json` as `agent_limits` and `budget_limits`.
 
-**Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yandex,bing,duckduckgo,brave`. With the
-library's default, most engines rate-limited this host after a few queries and two of three
-searches came back empty; Yandex kept answering with relevant pages. `study.json` records the list
-as `web_search_backends`.
+**Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yandex,bing,duckduckgo,brave` (asked one
+at a time until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`. With the library's default, the
+engines blocked this host after a burst of queries and two of three searches came back empty; at
+one query every 4 s Yandex and Bing answered every query. `study.json` records both
+(`web_search_backends`, `web_search_min_interval_s`).
 
 **Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`
 on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and able to

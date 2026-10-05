@@ -12,6 +12,7 @@ import hashlib
 import logging
 import os
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Protocol
@@ -77,16 +78,22 @@ class LiveDDGSBackend:
     #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
-    #: Comma-separated engines tried in order, e.g. "yandex,bing". "auto" lets the library
+    #: Comma-separated engines tried one at a time, e.g. "yandex,bing". "auto" lets the library
     #: pick: Wikipedia first, then engines at random. Engines that rate-limit the host
     #: answer "No results found", so a long run can need an explicit list.
     BACKENDS_ENV = "WEB_SEARCH_BACKENDS"
+    #: Seconds between two engine requests from this process; 0 = no pacing. Engines
+    #: block a host that sends a burst and keep answering at one query every few seconds.
+    MIN_INTERVAL_ENV = "WEB_SEARCH_MIN_INTERVAL_S"
 
     def __init__(
         self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
     ) -> None:
         self._timeout = timeout_seconds
         self._backends = self.configured_backends()
+        self._min_interval = float(os.getenv(self.MIN_INTERVAL_ENV, "0") or 0)
+        self._next_request_at = 0.0
+        self._pace_lock = threading.Lock()
         self._client: Any = None
         self._client_lock = threading.Lock()
         limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
@@ -105,7 +112,7 @@ class LiveDDGSBackend:
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         with self._gate:
-            hits = list(self._shared_client().text(query, max_results=max_results, backend=self._backends))
+            hits = self._first_answer(query, max_results)
         results = []
         for hit in hits:
             url = hit.get("href", "")
@@ -118,6 +125,35 @@ class LiveDDGSBackend:
                 )
             )
         return results
+
+    def _wait_for_turn(self) -> None:
+        if self._min_interval <= 0:
+            return
+        with self._pace_lock:
+            now = time.monotonic()
+            start = max(now, self._next_request_at)
+            self._next_request_at = start + self._min_interval
+        time.sleep(start - now)
+
+    def _first_answer(self, query: str, max_results: int) -> list[dict[str, Any]]:
+        """Ask the engines one at a time, in the configured order.
+
+        Handing ddgs the whole list makes it query two engines at once and return as soon
+        as one fails, which drops a slower engine's answer.
+        """
+        error: Exception | None = None
+        for engine in self._backends.split(","):
+            self._wait_for_turn()
+            try:
+                hits = list(self._shared_client().text(query, max_results=max_results, backend=engine.strip()))
+            except Exception as exc:  # noqa: BLE001 - next engine; the last error is raised below
+                error = exc
+                continue
+            if hits:
+                return hits
+        if error is not None:
+            raise error
+        return []
 
     def get_document(self, doc_id: str) -> str | None:
         return None

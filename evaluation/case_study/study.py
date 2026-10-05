@@ -43,6 +43,8 @@ class StudyConfig(BaseModel):
     agent_limits: dict[str, int | None] = Field(default_factory=dict)
     #: Search engines behind `web_search` (`WEB_SEARCH_BACKENDS`); "auto" = the library's choice.
     web_search_backends: str = "auto"
+    #: Seconds between two search-engine requests (`WEB_SEARCH_MIN_INTERVAL_S`).
+    web_search_min_interval_s: float = 0.0
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
     model_knowledge_cutoff: str | None = None
@@ -64,6 +66,7 @@ class StudyConfig(BaseModel):
             "round_maxfail",
             "agent_limits",
             "web_search_backends",
+            "web_search_min_interval_s",
             "code_retrieval_limits",
             "snapshot_id",
             "model_knowledge_cutoff",
