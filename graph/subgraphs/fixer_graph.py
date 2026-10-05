@@ -48,7 +48,7 @@ def fixer_num_predict() -> int | None:
     return int(raw)
 
 
-def _migrator_recursion_limit() -> int:
+def migrator_recursion_limit() -> int:
     return max(12, int(os.getenv("CODE_MIGRATOR_RECURSION_LIMIT", "40")))
 
 
@@ -210,7 +210,7 @@ def propose_patches_node(
     agent = _build_fixer_migrator_agent()
     invoke_config = _merge_invoke_config(
         config,
-        recursion_limit=_migrator_recursion_limit(),
+        recursion_limit=migrator_recursion_limit(),
     )
     messages = invoke_with_provider_retry(
         lambda: _invoke_migrator_collecting_messages(agent, user_message, invoke_config)

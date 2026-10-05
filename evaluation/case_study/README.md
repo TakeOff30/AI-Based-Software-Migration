@@ -42,7 +42,7 @@ not an axis.
 
 **Design.** One subject per tier is the target. Each subject runs 3 to 5 times. Held fixed for the
 whole study: model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
-(LLM calls, fixer rounds), the retry-round early stop, manifest caps, snapshot of external lookups,
+(LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot of external lookups,
 tier thresholds. The runner refuses to start when any of these differs from the
 frozen `study.json`.
 
@@ -72,6 +72,14 @@ decreasing" is checked against `reference_tests`: the passed tests on the untouc
 Every image installs from the frozen PyPI proxy at the snapshot date 2026-10-01 and reinstalls the
 mounted tree at test time, so a dependency the migration adds or bumps takes effect. certbot
 additionally installs under its own constraints file, `tools/requirements.txt`, as its CI does.
+
+**No per-agent limits.** The case study measures what the agents can do in a realistic setting, so
+`run.py` switches off the agents' output-token caps (`FIXER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`,
+`PATCH_REVIEWER_NUM_PREDICT`) and lifts their recursion limits out of reach
+(`run.UNLIMITED_AGENTS`). A reasoning model needs this: with the fixer's default cap of 4,096
+tokens, Nemotron spent every call thinking and never wrote an edit. Each run stays bounded by the
+orchestrator's `[budget]` in `pipeline.toml` (LLM calls and fixer rounds, counted over all agents).
+The resulting limits are frozen in `study.json` as `agent_limits`.
 
 **Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`
 on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and able to
@@ -383,7 +391,8 @@ evaluation/results/case_study/<study>/
     final_tests.txt          full output of the harness's oracle run
     manifest.json            what the code reviewer showed the agents, repo-relative
     agent.diff               git diff HEAD of the migrated tree
-    R_pre.csv  R_post.csv    CodeQL rows before and after; R_post = residual references
+    R_pre.csv  R_post.csv    CodeQL rows before and after; R_post = residual references CodeQL can see
+    R_dangling.csv           uses left under a removed import (Python); residual = R_post + R_dangling
     sbom_source.json  sbom_twin.json   Trivy CycloneDX SBOMs of both trees (when trivy is installed)
     outcome.json             scores of §3 plus the security delta
     error.txt                traceback, only when the harness or pipeline raised

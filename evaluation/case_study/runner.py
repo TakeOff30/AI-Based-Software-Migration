@@ -29,7 +29,7 @@ from models import MigrationSpec, PipelineOutcome
 from tools import execution, knowledge
 from tools.search_backend import LiveDDGSBackend, RecordedSearchBackend, set_search_backend
 
-from .measure import codeql_usage_rows, ecosystem_object, measure_subject, read_rows_csv, write_rows_csv
+from .measure import codeql_usage_rows, dangling_uses, ecosystem_object, measure_subject, read_rows_csv, write_rows_csv
 from .scoring import RunScores, UsageRow, score_run
 from .security import RiskScorer, generate_sbom, sbom_components, security_delta
 from .study import Journal
@@ -97,6 +97,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
         return "max_retries"
     if result.budget_exceeded == "llm_calls":
         return "llm_budget"
+    if "recursion limit" in (result.abort_reason or "").lower():
+        return "recursion_limit"
     return "pipeline_abort"
 
 
@@ -427,6 +429,11 @@ class CaseStudyRunner:
         except Exception as exc:
             record["r_post_error"] = f"{type(exc).__name__}: {exc}"
             self._journal.log("r_post_failed", run_id=record["run_id"], error=record["r_post_error"])
+        if subject.ecosystem == "pypi":
+            # CodeQL sees a use only through its import; uses left under a removed import are found here.
+            dangling = dangling_uses(source, target, {row.file for row in required_rows}, subject.migration.outgoing)
+            write_rows_csv(dangling, run_dir / "R_dangling.csv")
+            residual_rows = residual_rows + dangling
 
         twin_versions = self._sboms(source, target, run_dir, record)
         scores = score_run(

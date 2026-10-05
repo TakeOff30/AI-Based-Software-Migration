@@ -15,7 +15,7 @@ import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Iterable, Protocol
 
 from packaging.version import InvalidVersion, Version
 
@@ -31,6 +31,7 @@ from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, Ver
 from models.code_retriever.code_occurence import ApiStatus
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
+from utils.code_retrieval import import_name_for
 
 logger = logging.getLogger(__name__)
 
@@ -272,14 +273,33 @@ class ApiStatusAnnotator:
         self._surfaces = surfaces
         self._interpreter_judge = interpreter_judge
 
-    def annotate(self, manifest: OccurrenceManifest, sbom_diff: SBOMDiff) -> AnnotationResult:
-        """A copy of `manifest` with `api_status` set and a per-package note appended."""
+    def annotate(
+        self, manifest: OccurrenceManifest, sbom_diff: SBOMDiff, replaced: Iterable[str] = ()
+    ) -> AnnotationResult:
+        """A copy of `manifest` with `api_status` set and a per-package note appended.
+
+        Every use of a package that leaves the environment (removed in the SBOM diff) or
+        that a substitution replaces (`replaced`) is `removed`: all of it must go, whatever
+        its API surface says. Upgraded packages are judged against their two surfaces.
+        """
         rows = [occurrence.model_copy() for occurrence in manifest.occurrences]
         upgraded = {_canonical(name): (name, change) for name, change in sbom_diff.upgraded.items()}
         result = AnnotationResult(manifest=manifest)
         notes: list[str] = []
+        leaving = _leaving_packages(sbom_diff.removed, replaced)
+        handled: set[str] = set()
+        for occurrence in rows:
+            key = _root_key(occurrence.package_name)
+            if key in leaving:
+                name, _ = leaving[key]
+                occurrence.api_status = "removed"
+                result.counts.setdefault(name, Counter())["removed"] += 1
+                handled.add(_canonical(occurrence.package_name))
+        for name, reason in dict(leaving.values()).items():
+            if name in result.counts:
+                notes.append(f"{name}: {reason}, every use must go ({result.counts[name]['removed']} rows).")
         for canonical in sorted({_canonical(o.package_name) for o in rows}):
-            if canonical not in upgraded:
+            if canonical not in upgraded or canonical in handled:
                 continue
             package, change = upgraded[canonical]
             label = f"{package} {change.from_version} -> {change.to_version}"
@@ -327,6 +347,21 @@ class ApiStatusAnnotator:
         return "unknown"
 
 
+def _root_key(package: str) -> str:
+    """`OpenSSL.crypto` and `requests_oauthlib` meet `pyOpenSSL` and `requests-oauthlib`."""
+    return _canonical(package.split(".")[0])
+
+
+def _leaving_packages(removed: Iterable[str], replaced: Iterable[str]) -> dict[str, tuple[str, str]]:
+    """Root key -> (package, reason) for every package whose uses must all go."""
+    leaving: dict[str, tuple[str, str]] = {}
+    for names, reason in ((replaced, "replaced by the substitution"), (removed, "leaves the environment")):
+        for name in names:
+            for key in {_canonical(name), _canonical(import_name_for(name))}:
+                leaving.setdefault(key, (name, reason))
+    return leaving
+
+
 def _counts_note(label: str, counts: Counter) -> str:
     return f"{label}: removed {counts['removed']}, kept {counts['kept']}, unknown {counts['unknown']}."
 
@@ -346,7 +381,8 @@ def annotate_blackboard_manifest(
     try:
         surfaces = surfaces_for(spec.ecosystem, spec.python_version)
         judge = interpreter_judge or interpreter_judge_for(spec)
-        result = ApiStatusAnnotator(surfaces, judge).annotate(manifest, spec.sbom_diff)
+        replaced = spec.source_libraries if spec.migration_type == "substitution" else []
+        result = ApiStatusAnnotator(surfaces, judge).annotate(manifest, spec.sbom_diff, replaced)
     except Exception as exc:  # the manifest is still usable without status
         logger.warning("Manifest annotation failed; rows stay unknown: %s", exc)
         return None

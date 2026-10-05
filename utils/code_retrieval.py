@@ -36,6 +36,7 @@ IMPORT_NAME_OVERRIDES: dict[str, str] = {
     "protobuf": "google.protobuf",
     "pycryptodome": "Crypto",
     "pyjwt": "jwt",
+    "pyopenssl": "OpenSSL",
     "pyspellchecker": "spellchecker",
     "python-dateutil": "dateutil",
     "python-docx": "docx",

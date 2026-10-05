@@ -33,6 +33,9 @@ def test_termination_reason_labels():
     assert termination_reason(_outcome("abort", "fixer_iterations"), None, test_timed_out=False) == "max_retries"
     assert termination_reason(_outcome("abort", "llm_calls"), None, test_timed_out=False) == "llm_budget"
     assert termination_reason(_outcome("abort"), None, test_timed_out=False) == "pipeline_abort"
+    recursed = _outcome("abort")
+    recursed.outcome.abort_reason = "Orchestrator recursion limit reached: Recursion limit of 64 reached"
+    assert termination_reason(recursed, None, test_timed_out=False) == "recursion_limit"
     assert termination_reason(_outcome("abort"), None, test_timed_out=True) == "test_timeout"
     assert termination_reason(None, RuntimeError("Recursion limit of 48 reached"), test_timed_out=False) == "recursion_limit"
     assert termination_reason(None, TimeoutError("read timed out"), test_timed_out=False) == "llm_timeout"
@@ -239,3 +242,30 @@ def test_test_command_joins_the_subject_network(harness, tmp_path):
 
     assert command.startswith("docker run --rm --network host ")
     assert command.endswith('img sh -c "sh run.sh"')
+
+
+def test_uses_left_under_a_removed_import_count_as_residual(harness, monkeypatch):
+    subject, subject_path, settings, journal = harness
+    calls = {"n": 0}
+
+    def codeql_blind_after_the_import_is_gone(repo_root, ecosystem, prefixes, output_dir):
+        calls["n"] += 1
+        return [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")] if calls["n"] == 1 else []
+
+    def import_only_pipeline(spec, *, callbacks, on_update):
+        on_update("baseline_tests", {"blackboard": {"baseline": {"status": "failure", "passed": False, "raw_output_tail": ""}}})
+        target = Path(spec.target_repo_path)
+        (target / "pkg" / "client.py").write_text("import httpx\n\ndef fetch(u):\n    return requests.get(u)\n", encoding="utf-8")
+        return _outcome("abort")
+
+    monkeypatch.setattr(runner_module, "codeql_usage_rows", codeql_blind_after_the_import_is_gone)
+    settings.pipeline = import_only_pipeline
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+    run_dir = settings.study_dir / "cs_local" / "rep1"
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+
+    assert outcome["residual_refs"] == 1 and outcome["landed"] is False
+    assert "requests" in (run_dir / "R_dangling.csv").read_text()

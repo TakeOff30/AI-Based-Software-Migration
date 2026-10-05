@@ -224,7 +224,7 @@ that moves a major version. `R` is the union.
 | **Missed sites**        | sites of `R` whose span `A` does not touch, as a list                      | The main qualitative artifact per case                        |
 | **Off-target edits**    | lines of `A` outside every span of `R`, minus imports and manifest files   | Diagnostic for scope creep, not a penalty (§4.5)              |
 | **Manifest recall**     | sites of `R` whose span the manifest covers, over `\|R\|`                    | What the migrator was shown, against the *uncapped* `R`       |
-| **Residual references** | Re-run the query on the post-migration tree; every hit is a leftover      | Detects "tests pass but the migration is incomplete"          |
+| **Residual references** | Re-run the query on the post-migration tree, plus uses left under a removed import (`measure.dangling_uses`, Python); every hit is a leftover | Detects "tests pass but the migration is incomplete"          |
 
 All are implemented as pure functions in `evaluation/case_study/scoring.py` and computed from the
 saved files of a run only.
@@ -464,8 +464,9 @@ temperature 0 (Ouyang et al. 2025), so one run per cell carries no information. 
 affordable (§10 step 5).
 
 **Held fixed, enforced.** Model, provider, per-agent temperature (all four agents at 0.1),
-`max_retries`, the orchestrator's budget (LLM calls, fixer rounds), the retry-round early stop
-(`round_maxfail`), prompts (hashed), manifest caps, snapshot id, tier thresholds, pipeline git SHA.
+`max_retries`, the orchestrator's budget (LLM calls, fixer rounds), the agents' limits
+(`agent_limits`: output caps off and recursion limits lifted for the case study, so the budget is
+the only bound), the retry-round early stop (`round_maxfail`), prompts (hashed), manifest caps, snapshot id, tier thresholds, pipeline git SHA.
 
 **Tests pass = the harness's oracle run.** The pipeline's retry rounds stop after 25 failures, to
 save time on slow suites (ZenML: 12 minutes per full run). That shortened run is the pipeline's

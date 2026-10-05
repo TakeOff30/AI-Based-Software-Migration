@@ -205,9 +205,8 @@ def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
     result = run_deep_orchestrator_node(state)
     outcome = result["outcome"]
     assert outcome["status"] == "abort"
-    assert outcome["abort_reason"] == (
-        "Orchestrator finished without passing tests and approved patch review."
-    )
+    # The cause is kept: an evaluation must tell a recursion stop from the orchestrator giving up.
+    assert outcome["abort_reason"].startswith("Orchestrator recursion limit reached")
 
 
 def test_derive_migration_outcome_success():

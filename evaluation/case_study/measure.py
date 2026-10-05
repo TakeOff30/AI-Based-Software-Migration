@@ -6,6 +6,7 @@ numbers describe the repository rather than what fits in a prompt.
 
 from __future__ import annotations
 
+import ast
 import csv
 from pathlib import Path
 from typing import Iterable
@@ -50,6 +51,72 @@ def codeql_usage_rows(
     for root in selector.query_roots:
         raw.extend(row for row in analyzer.query([root], db_path, label=root) if selector.match(row, root))
     return rows_from_codeql(raw, repo_root, ecosystem)
+
+
+def _bound_to_outgoing(tree: ast.AST, prefixes: list[str]) -> set[str]:
+    """Names an import binds to the outgoing library (`requests`, `OAuth1Session`, `crypto`)."""
+    def outgoing(module: str) -> bool:
+        return any(module == p or module.startswith(p + ".") or p.startswith(module + ".") for p in prefixes)
+
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if outgoing(alias.name):
+                    names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                if outgoing(f"{node.module}.{alias.name}"):
+                    names.add(alias.asname or alias.name)
+    return names
+
+
+def _defined_names(tree: ast.AST) -> set[str]:
+    """Every name the module binds anywhere: imports, assignments, defs, parameters."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(a.asname or a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+    return names
+
+
+def _parse(path: Path) -> ast.AST | None:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
+def dangling_uses(source_root: Path, target_root: Path, files: Iterable[str], prefixes: Iterable[str]) -> list[UsageRow]:
+    """Uses of the outgoing library left behind after their import was removed.
+
+    CodeQL counts a use only through an import, so `requests.Session()` under a
+    removed `import requests` is invisible to the residual pass. Here the names the
+    original file imported from the outgoing library are looked up in the migrated
+    file: each load of such a name that nothing in the file defines any more is a
+    leftover. Python only; a migrated file that no longer parses is skipped (its tests fail).
+    """
+    prefixes = list(prefixes)
+    rows: list[UsageRow] = []
+    for file in sorted(set(files)):
+        before, after = _parse(source_root / file), _parse(target_root / file)
+        if before is None or after is None:
+            continue
+        dangling = _bound_to_outgoing(before, prefixes) - _defined_names(after)
+        for node in ast.walk(after):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in dangling:
+                rows.append(UsageRow(file=file, line_start=node.lineno, line_end=node.lineno, member=node.id))
+    return sorted(rows, key=lambda r: (r.file, r.line_start, r.member))
 
 
 def write_rows_csv(rows: Iterable[UsageRow], path: Path) -> None:

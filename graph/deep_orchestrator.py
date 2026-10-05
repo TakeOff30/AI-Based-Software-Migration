@@ -89,11 +89,11 @@ def _register_migration_harness() -> None:
     _HARNESS_REGISTERED = True
 
 
-def _orchestrator_recursion_limit() -> int:
+def orchestrator_recursion_limit() -> int:
     return max(24, int(os.getenv("ORCHESTRATOR_RECURSION_LIMIT", "64")))
 
 
-def _orchestrator_tool_call_repair_attempts() -> int:
+def orchestrator_tool_call_repair_attempts() -> int:
     """Extra orchestrator invoke retries after provider-side malformed tool-call errors."""
     return max(0, int(os.getenv("ORCHESTRATOR_TOOL_CALL_REPAIR_ATTEMPTS", "2")))
 
@@ -110,7 +110,7 @@ def _invoke_orchestrator_with_tool_call_repair(
     is the conversation so far, so a resumed run keeps its history.
     """
     messages = list(messages)
-    max_repairs = _orchestrator_tool_call_repair_attempts()
+    max_repairs = orchestrator_tool_call_repair_attempts()
     last_exc: Exception | None = None
 
     for attempt in range(max_repairs + 1):
@@ -163,7 +163,7 @@ def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
         "output_tail": tail[:800] if tail else None,
     }
 
-def _max_resumes() -> int:
+def max_resumes() -> int:
     """How often a run that stopped with work pending is nudged to continue."""
     return max(0, int(os.getenv("ORCHESTRATOR_MAX_RESUMES", "2")))
 
@@ -389,7 +389,7 @@ def run_deep_orchestrator_node(
     log_pipeline_section("deep_orchestrator", phase="start")
     log_write("  [deep_orchestrator] Starting migration orchestrator agent...")
     started_config: dict[str, Any] = {
-        "recursion_limit": _orchestrator_recursion_limit(),
+        "recursion_limit": orchestrator_recursion_limit(),
         "callbacks": callbacks,
         "metadata": {
             "run_name": "migration_orchestrator",
@@ -412,13 +412,13 @@ def run_deep_orchestrator_node(
             result = _invoke_orchestrator_with_tool_call_repair(agent, messages, started_config)
             messages = list(result.get("messages", []))
             sync_blackboard_from_messages(board, messages)
-            if derive_migration_outcome(board).status == "success" or resumes >= _max_resumes():
+            if derive_migration_outcome(board).status == "success" or resumes >= max_resumes():
                 break
             reason = pending_work(board)
             if reason is None or tracker.check_llm_budget():
                 break
             resumes += 1
-            log_write(f"  [deep_orchestrator] RESUME {resumes}/{_max_resumes()}: {reason}")
+            log_write(f"  [deep_orchestrator] RESUME {resumes}/{max_resumes()}: {reason}")
             messages.append(HumanMessage(content=build_resume_message(board, reason)))
         log_agent_invoke_end("migration_orchestrator", started_at, result)
     except BudgetExceeded as exc:
@@ -436,6 +436,8 @@ def run_deep_orchestrator_node(
         log_agent_invoke_error("migration_orchestrator", started_at, exc)
         run_budget_exhaustion_fallback(board, tracker)
         outcome = derive_migration_outcome(board)
+        if outcome.status != "success":
+            outcome = derive_migration_outcome(board, abort_reason=f"Orchestrator recursion limit reached: {exc}")
         log_write(format_budget_log_block(board, limits))
         return {
             "blackboard": board.model_dump(mode="json"),

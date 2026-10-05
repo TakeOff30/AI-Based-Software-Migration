@@ -12,6 +12,7 @@ import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import MutableMapping
 
 from dotenv import load_dotenv
 
@@ -48,6 +49,41 @@ def _agent_temperatures() -> dict[str, float]:
     }
 
 
+#: The case study measures what the agents can do in a realistic setting, so their
+#: per-call output caps are off and their recursion limits are out of reach. Each run
+#: stays bounded by the orchestrator's `[budget]` (LLM calls, fixer rounds).
+UNLIMITED_AGENTS: dict[str, str] = {
+    "FIXER_NUM_PREDICT": "off",
+    "WEB_SEARCH_NUM_PREDICT": "off",
+    "PATCH_REVIEWER_NUM_PREDICT": "off",
+    "ORCHESTRATOR_RECURSION_LIMIT": "100000",
+    "CODE_MIGRATOR_RECURSION_LIMIT": "100000",
+}
+
+
+def apply_agent_profile(env: MutableMapping[str, str]) -> None:
+    """Override the agents' limits in `env` with the case-study profile."""
+    env.update(UNLIMITED_AGENTS)
+
+
+def _agent_limits() -> dict[str, int | None]:
+    # Imported lazily: graph modules build LLM clients at import time.
+    from graph.deep_orchestrator import max_resumes, orchestrator_recursion_limit, orchestrator_tool_call_repair_attempts
+    from graph.subagents.patch_reviewer import patch_reviewer_num_predict
+    from graph.subagents.web_search import web_search_num_predict
+    from graph.subgraphs.fixer_graph import fixer_num_predict, migrator_recursion_limit
+
+    return {
+        "fixer_num_predict": fixer_num_predict(),
+        "web_search_num_predict": web_search_num_predict(),
+        "patch_reviewer_num_predict": patch_reviewer_num_predict(),
+        "orchestrator_recursion_limit": orchestrator_recursion_limit(),
+        "fixer_recursion_limit": migrator_recursion_limit(),
+        "orchestrator_max_resumes": max_resumes(),
+        "tool_call_repair_attempts": orchestrator_tool_call_repair_attempts(),
+    }
+
+
 def build_study_config(
     *,
     study_id: str,
@@ -71,6 +107,7 @@ def build_study_config(
         max_retries=max_retries,
         budget_limits=asdict(load_budget_limits()),
         round_maxfail=round_maxfail,
+        agent_limits=_agent_limits(),
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
         model_knowledge_cutoff=model_cutoff,
@@ -120,6 +157,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    apply_agent_profile(os.environ)
     subject_path = _subject_path(args.subject, args.subjects_dir)
     subject = Subject.load(subject_path)
     study_dir = args.results_root / args.study

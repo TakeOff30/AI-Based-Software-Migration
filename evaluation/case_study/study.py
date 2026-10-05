@@ -38,6 +38,9 @@ class StudyConfig(BaseModel):
     budget_limits: dict[str, int] = Field(default_factory=dict)
     #: Retry rounds stop after this many test failures; None runs the full suite every round.
     round_maxfail: int | None = None
+    #: Output-token caps and recursion limits of the agents, read from the environment
+    #: (`FIXER_NUM_PREDICT`, `ORCHESTRATOR_RECURSION_LIMIT`, ...). None = no cap.
+    agent_limits: dict[str, int | None] = Field(default_factory=dict)
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
     model_knowledge_cutoff: str | None = None
@@ -57,6 +60,7 @@ class StudyConfig(BaseModel):
             "max_retries",
             "budget_limits",
             "round_maxfail",
+            "agent_limits",
             "code_retrieval_limits",
             "snapshot_id",
             "model_knowledge_cutoff",
