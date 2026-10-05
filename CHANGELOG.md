@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Case-study tuning log
+
+Changes made while running the case-study subjects to make the harness fit real-world migrations. Each entry says what a run showed and what changed.
+
+- **The LLM-call budget is a hard cap.** tweepy smoke run 3 (Nemotron, no per-agent limits): `run.json` reported 100 LLM calls, the trace 204, and the run took 71 minutes and 26.3M tokens. `LlmCallBudgetHandler` raised `BudgetExceeded`, but LangChain swallows a callback's exception unless the handler sets `raise_error`; the cap was only checked between orchestrator tool calls, so a fixer round ran on past it. The handler now sets `raise_error = True`, and `run_fixer`, `run_web_search` and `run_patch_reviewer` re-raise `BudgetExceeded` instead of returning it as a subagent error. This also changes benchmark runs: a run that went past 100 calls before now stops at 100.
+- **Case-study budget: 500 LLM calls.** The run CLI sets `MAX_LLM_CALLS=500` (profile renamed `CASE_STUDY_PROFILE`); 100 calls ended the easy subject after two fixer rounds. The benchmark keeps 100.
+
 ### Added
 
 - **Residual references include uses left under a removed import.** CodeQL counts a use only through its import, so after an agent replaced `import requests` with `import httpx` but left `requests.Session()` in place, those uses vanished from the residual pass (tweepy smoke run: 17 counted, 26 real). `measure.dangling_uses` looks up, with the `ast` module, the names the original file imported from the outgoing library and reports every load of one the migrated file no longer defines; the runner adds them to `R_post` and writes them to `R_dangling.csv`.
@@ -10,7 +17,7 @@
 
 - **A recursion-limit stop says so.** The orchestrator caught `GraphRecursionError` and returned the generic "finished without passing tests"; `abort_reason` now starts with "Orchestrator recursion limit reached", and the case study labels the run `recursion_limit`.
 
-- **Case study: no per-agent limits, and the limits are recorded.** `evaluation/case_study/run.py` switches off the agents' output-token caps and lifts their recursion limits (`UNLIMITED_AGENTS`); runs stay bounded by the `[budget]` caps. With the fixer's default 4,096-token cap a reasoning model (Nemotron) spent every call thinking and never wrote an edit. `study.json` freezes the resulting `agent_limits`; the limit getters in the orchestrator and fixer are public for that.
+- **Case study: no per-agent limits, and the limits are recorded.** `evaluation/case_study/run.py` switches off the agents' output-token caps and lifts their recursion limits (`CASE_STUDY_PROFILE`); runs stay bounded by the `[budget]` caps. With the fixer's default 4,096-token cap a reasoning model (Nemotron) spent every call thinking and never wrote an edit. `study.json` freezes the resulting `agent_limits`; the limit getters in the orchestrator and fixer are public for that.
 
 - **Substitutions tell the orchestrator what replaces what.** `MigrationSpec.source_libraries` / `target_libraries` (lists; they replace the single, unused `source_library` / `target_library`) carry the developer's hand-picked bundles, e.g. `requests`, `requests-oauthlib` → `httpx`, `oauthlib`. For a substitution the orchestrator's first message states "Replace … with …." and a `migration_task` block with the added, removed and upgraded packages; before, it only got a flat list of changed package names. Version upgrades get the same message as before, so benchmark runs stay comparable.
 

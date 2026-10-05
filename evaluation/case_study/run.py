@@ -51,8 +51,10 @@ def _agent_temperatures() -> dict[str, float]:
 
 #: The case study measures what the agents can do in a realistic setting, so their
 #: per-call output caps are off and their recursion limits are out of reach. Each run
-#: stays bounded by the orchestrator's `[budget]` (LLM calls, fixer rounds).
-UNLIMITED_AGENTS: dict[str, str] = {
+#: stays bounded by the orchestrator's budget (LLM calls over all agents, fixer rounds),
+#: raised from the benchmark's 100 calls because a real migration touches far more sites.
+CASE_STUDY_PROFILE: dict[str, str] = {
+    "MAX_LLM_CALLS": "500",
     "FIXER_NUM_PREDICT": "off",
     "WEB_SEARCH_NUM_PREDICT": "off",
     "PATCH_REVIEWER_NUM_PREDICT": "off",
@@ -63,7 +65,7 @@ UNLIMITED_AGENTS: dict[str, str] = {
 
 def apply_agent_profile(env: MutableMapping[str, str]) -> None:
     """Override the agents' limits in `env` with the case-study profile."""
-    env.update(UNLIMITED_AGENTS)
+    env.update(CASE_STUDY_PROFILE)
 
 
 def _agent_limits() -> dict[str, int | None]:

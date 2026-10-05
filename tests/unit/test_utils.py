@@ -10,6 +10,7 @@ from utils.budget_tracker import (
     BudgetExceeded,
     BudgetLimits,
     BudgetTracker,
+    LlmCallBudgetHandler,
     build_budget_abort_outcome,
     format_budget_log_block,
     load_budget_limits,
@@ -45,6 +46,22 @@ def test_record_llm_calls_up_to_limit():
     with pytest.raises(BudgetExceeded) as exc:
         tracker.record_llm_call()
     assert exc.value.kind == "llm_calls"
+
+
+def test_budget_handler_stops_a_chat_model_at_the_cap():
+    """LangChain swallows callback errors unless the handler asks to raise them."""
+    from langchain_core.language_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits(llm_calls_limit=1, fixer_iterations_limit=5))
+    model = GenericFakeChatModel(messages=iter([AIMessage(content="a"), AIMessage(content="b")]))
+    config = {"callbacks": [LlmCallBudgetHandler(tracker)]}
+
+    model.invoke("first", config)
+    with pytest.raises(BudgetExceeded):
+        model.invoke("second", config)
+    assert board.llm_calls == 1
 
 
 def test_begin_fixer_iteration_up_to_limit():

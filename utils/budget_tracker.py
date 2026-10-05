@@ -112,7 +112,13 @@ class BudgetTracker:
 
 
 class LlmCallBudgetHandler(BaseCallbackHandler):
-    """Increment the blackboard LLM counter on each chat-model start."""
+    """Increment the blackboard LLM counter on each chat-model start.
+
+    ``raise_error`` makes LangChain propagate ``BudgetExceeded`` out of the model call;
+    otherwise it only logs it and the call goes ahead, so a subagent round never stops.
+    """
+
+    raise_error = True
 
     def __init__(self, tracker: BudgetTracker) -> None:
         self.tracker = tracker

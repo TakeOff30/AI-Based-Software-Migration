@@ -11,7 +11,7 @@ from models import Blackboard, CodeOccurrence, OccurrenceManifest, ProposedPatch
 from models.migration_executor import ExecutionReport, PatchResult
 from models.testing import TestRunSnapshot
 from system_prompts import orchestrator_system_prompt
-from utils.budget_tracker import BudgetTracker
+from utils.budget_tracker import BudgetExceeded, BudgetTracker
 
 from tests.conftest import minimal_migration_spec
 
@@ -191,3 +191,24 @@ def test_the_builder_wires_the_rescan(monkeypatch):
         "read_blackboard_status", "run_code_reviewer", "run_web_search",
         "run_fixer", "run_patch_reviewer",
     }
+
+
+@pytest.mark.parametrize(
+    "tool, delegate",
+    [("run_fixer", "invoke_fixer"), ("run_web_search", "invoke_web_search"), ("run_patch_reviewer", "invoke_patch_reviewer")],
+)
+def test_a_budget_stop_inside_a_subagent_ends_the_run_instead_of_becoming_a_tool_error(monkeypatch, tool, delegate):
+    board = Blackboard(spec=minimal_migration_spec())
+    board.proposed = ProposedPatchBatch(
+        wave_id=1,
+        patches=[ProposedPatch(file_path="a.py", unified_diff="", occurrence_ids=[], rationale="")],
+    )
+    tracker = BudgetTracker(board)
+    ctx = ot.OrchestratorToolContext(board=board, tracker=tracker)
+
+    def over_budget(*_args, **_kwargs):
+        raise BudgetExceeded("llm_calls", limits=tracker.limits, board=board)
+
+    monkeypatch.setattr(ot, delegate, over_budget)
+    with pytest.raises(BudgetExceeded):
+        getattr(ctx, tool)()

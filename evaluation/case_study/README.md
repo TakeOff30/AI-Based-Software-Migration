@@ -76,10 +76,12 @@ additionally installs under its own constraints file, `tools/requirements.txt`, 
 **No per-agent limits.** The case study measures what the agents can do in a realistic setting, so
 `run.py` switches off the agents' output-token caps (`FIXER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`,
 `PATCH_REVIEWER_NUM_PREDICT`) and lifts their recursion limits out of reach
-(`run.UNLIMITED_AGENTS`). A reasoning model needs this: with the fixer's default cap of 4,096
+(`run.CASE_STUDY_PROFILE`). A reasoning model needs this: with the fixer's default cap of 4,096
 tokens, Nemotron spent every call thinking and never wrote an edit. Each run stays bounded by the
-orchestrator's `[budget]` in `pipeline.toml` (LLM calls and fixer rounds, counted over all agents).
-The resulting limits are frozen in `study.json` as `agent_limits`.
+orchestrator's budget: at most 500 LLM calls over all agents (`MAX_LLM_CALLS=500` in the profile;
+the benchmark keeps the 100 of `pipeline.toml`) and 5 fixer rounds. The call cap is hard: the
+call that would exceed it stops the agent in the middle of its round and the run ends `llm_budget`.
+The resulting limits are frozen in `study.json` as `agent_limits` and `budget_limits`.
 
 **Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`
 on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and able to
