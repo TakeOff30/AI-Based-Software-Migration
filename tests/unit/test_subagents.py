@@ -511,3 +511,20 @@ def test_empty_replies_are_retried_a_bounded_number_of_times(monkeypatch):
     _invoke_migrator_collecting_messages(agent, "task", {})
 
     assert len(agent.inputs) == 3
+
+
+def test_the_fixer_task_carries_over_a_batch_that_was_not_applied():
+    from graph.subagents.fixer import build_fixer_task
+    from models.migration_executor import ExecutionReport
+
+    board = Blackboard(spec=minimal_migration_spec(), wave=1)
+    board.proposed = ProposedPatchBatch(
+        wave_id=1,
+        patches=[ProposedPatch(file_path="/t/app.py", unified_diff="@@ -1 +1 @@\n-a\n+b\n", occurrence_ids=[], rationale="")],
+    )
+
+    carried = json.loads(build_fixer_task(board))["carry_over"]
+    assert carried == [{"file_path": "/t/app.py", "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}]
+
+    board.last_apply = ExecutionReport(results=[], iteration=1)
+    assert json.loads(build_fixer_task(board))["carry_over"] == []

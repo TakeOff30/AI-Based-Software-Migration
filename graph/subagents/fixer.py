@@ -29,6 +29,14 @@ def _summarize_prior_proposed(batch: ProposedPatchBatch | None) -> dict[str, Any
     }
 
 
+def _unapplied_patches(board: Blackboard) -> list[dict[str, str]]:
+    """Patches of the current batch that were never applied (the reviewer asked for changes)."""
+    batch = board.proposed
+    if batch is None or (board.last_apply is not None and board.last_apply.iteration == batch.wave_id):
+        return []
+    return [{"file_path": patch.file_path, "unified_diff": patch.unified_diff} for patch in batch.patches]
+
+
 def build_fixer_compiled_subagent(
     budget_tracker: BudgetTracker | None = None,
 ) -> CompiledSubAgent:
@@ -63,6 +71,7 @@ def build_fixer_task(
         "occurrence_manifest": manifest_payload,
         "knowledge": knowledge_payload,
         "prior_proposed": prior_payload,
+        "carry_over": _unapplied_patches(board),
         "fixer_directives": board.fixer_directives,
         "last_test": last_test_payload,
         "wave_id": board.wave + 1,

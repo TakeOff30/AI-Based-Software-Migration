@@ -21,6 +21,8 @@ class FixerGraphState(TypedDict, total=False):
     occurrence_manifest: dict[str, Any] | None
     knowledge: list[dict[str, Any]]
     prior_proposed: dict[str, Any] | None
+    #: Patches of the previous batch that were not applied: staged before the round starts.
+    carry_over: list[dict[str, Any]]
     fixer_directives: str | None
     last_test: dict[str, Any] | None
     wave_id: int

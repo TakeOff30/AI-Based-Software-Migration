@@ -1,4 +1,4 @@
-"""Read which source lines a single-file unified diff changes."""
+"""Read which source lines a single-file unified diff changes, and apply one in memory."""
 
 from __future__ import annotations
 
@@ -42,3 +42,30 @@ def _hunks(diff: str) -> list[list[str]]:
         elif hunks and not line.startswith(("---", "+++")):
             hunks[-1].append(line)
     return hunks
+
+
+def apply_unified_diff(source: str, diff: str) -> str | None:
+    """``source`` with ``diff`` applied, or None when a context or removed line does not match."""
+    lines = source.splitlines(keepends=True)
+    out: list[str] = []
+    position = 0  # index in `lines` of the next line not yet copied
+    for line in diff.splitlines(keepends=True):
+        header = _RE_HUNK_HEADER.match(line)
+        if header:
+            start = max(int(header.group(1)) - 1, 0) if header.group(2) != "0" else int(header.group(1))
+            if start < position:
+                return None
+            out.extend(lines[position:start])
+            position = start
+        elif line.startswith(("---", "+++", "\\")):
+            continue
+        elif line.startswith(("-", " ")):
+            if position >= len(lines) or lines[position] != line[1:]:
+                return None
+            if line.startswith(" "):
+                out.append(lines[position])
+            position += 1
+        elif line.startswith("+"):
+            out.append(line[1:])
+    out.extend(lines[position:])
+    return "".join(out)

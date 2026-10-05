@@ -86,6 +86,11 @@ class StagedWorkspace:
                 self._staged[file_path] = merged
         return result
 
+    def stage(self, file_path: str, content: str) -> None:
+        """Start the round with ``content`` for ``file_path`` (e.g. an earlier round's edits)."""
+        with self._lock:
+            self._staged[file_path] = content
+
     def changed_files(self) -> dict[str, str]:
         """Staged content of every file that now differs from disk."""
         with self._lock:

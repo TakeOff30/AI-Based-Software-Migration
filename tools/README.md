@@ -39,7 +39,8 @@ changed_files()  -> {file: staged content} for files that now differ from disk
 ```
 
 So the fixer sees its own edits, a repeated edit returns `already_applied`, and edits that
-overlap combine. `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note
+overlap combine. `stage(file, content)` starts a round from given content: the fixer uses it for
+the patches of a batch the reviewer sent back. `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note
 to read other parts by range, and answers a repeated read of an unchanged window with a short
 note instead of the content again: whole reads of a 4,000-line module cost ~34k tokens each and
 stay in the agent's context. The fixer subgraph builds one patch per file from `changed_files()`.

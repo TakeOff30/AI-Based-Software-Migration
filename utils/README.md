@@ -86,3 +86,8 @@ The fixer uses it: with the recursion limit lifted, a model resending one failin
 agent did before the stop is kept. Blocking before stopping keeps the round going: on certbot, stopping at the first
 repeat left seven of eight files untouched.
 
+## Unified diffs (`unified_diff.py`)
+
+`changed_source_lines(diff)` lists the source lines a single-file diff changes. `apply_unified_diff(source, diff)`
+applies one in memory and returns None when a context or removed line does not match; the fixer
+uses it to stage the patches of a batch the reviewer sent back.

@@ -112,3 +112,46 @@ def test_an_unmatched_edit_points_at_the_closest_line(tmp_path):
 
     assert result["reason"] == "old_string_not_found"
     assert result["closest_line"] == {"line": 3, "text": '        """Get the authorization URL"""'}
+
+
+def test_a_rejected_batch_is_staged_again_for_the_next_round(tmp_path):
+    """After a `revise` the next round starts from its own earlier edits, not from scratch."""
+    from graph.subgraphs.fixer_graph import stage_carry_over
+
+    path = _file(tmp_path)
+    previous = StagedWorkspace()
+    previous.compute_diff(str(path), "import requests", "import httpx")
+    batch = build_proposed_patch_batch({"staged_files": previous.changed_files()}, wave_id=1)
+    carry_over = [{"file_path": p.file_path, "unified_diff": p.unified_diff} for p in batch.patches]
+
+    ws = StagedWorkspace()
+    assert stage_carry_over(ws, carry_over) == [str(path)]
+
+    assert ws.read_file(str(path))["content"].startswith("import httpx")
+    assert path.read_text(encoding="utf-8") == SOURCE
+
+
+def test_the_fixer_graph_turns_a_carried_over_batch_into_the_next_batch(tmp_path, monkeypatch):
+    """End to end through the compiled subgraph: task JSON -> staged copy -> ProposedPatchBatch."""
+    import json
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from graph.subgraphs import fixer_graph
+
+    path = _file(tmp_path)
+    previous = StagedWorkspace()
+    previous.compute_diff(str(path), "import requests", "import httpx")
+    [patch] = build_proposed_patch_batch({"staged_files": previous.changed_files()}, wave_id=1).patches
+
+    class _AgentThatStops:
+        def stream(self, inputs, _config, *, stream_mode=None):
+            yield {"messages": [HumanMessage(content="task"), AIMessage(content="nothing else to change")]}
+
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda workspace: _AgentThatStops())
+    task = {"migration_spec": {}, "wave_id": 2, "carry_over": [{"file_path": patch.file_path, "unified_diff": patch.unified_diff}]}
+
+    result = fixer_graph.compile_fixer_graph().invoke({"messages": [HumanMessage(content=json.dumps(task))]})
+
+    [carried] = result["structured_response"].patches
+    assert carried.file_path == str(path) and "+import httpx" in carried.unified_diff

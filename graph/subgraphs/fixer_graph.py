@@ -33,6 +33,7 @@ from utils.agent_utils import (
 )
 from utils.agent_middleware import RepeatedFailingCallGuard
 from utils.budget_tracker import BudgetTracker
+from utils.unified_diff import apply_unified_diff
 
 #: Sampling temperature of the fixer's migrator agent; recorded by the case study.
 FIXER_TEMPERATURE = 0.1
@@ -114,6 +115,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
         "occurrence_manifest": payload.get("occurrence_manifest"),
         "knowledge": payload.get("knowledge") or [],
         "prior_proposed": payload.get("prior_proposed"),
+        "carry_over": payload.get("carry_over") or [],
         "fixer_directives": payload.get("fixer_directives"),
         "last_test": payload.get("last_test"),
         "wave_id": int(payload.get("wave_id", 1)),
@@ -210,6 +212,26 @@ def _render_manifest(state: FixerGraphState) -> str:
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
 
 
+def stage_carry_over(workspace: StagedWorkspace, carry_over: list[dict[str, Any]] | None) -> list[str]:
+    """Stage the patches of a batch that was proposed but not applied; return the staged files.
+
+    After a `revise` the next round starts from those edits, so the fixer corrects them
+    instead of redoing the file. A patch that no longer applies to disk is left out.
+    """
+    staged: list[str] = []
+    for patch in carry_over or []:
+        path = Path(str(patch.get("file_path") or ""))
+        if not path.is_file():
+            continue
+        content = apply_unified_diff(path.read_text(encoding="utf-8"), str(patch.get("unified_diff") or ""))
+        if content is None:
+            logger.warning("carry-over patch for %s no longer applies; dropped", path)
+            continue
+        workspace.stage(str(path), content)
+        staged.append(str(path))
+    return staged
+
+
 def stage_recovered_inline_edits(workspace: StagedWorkspace, findings: dict[str, Any]) -> dict[str, str]:
     """Stage the edits recovered from the final message (if any) and return all staged files."""
     if findings.get("inline_edits_recovered"):
@@ -254,6 +276,13 @@ def propose_patches_node(
     )
 
     workspace = StagedWorkspace()
+    carried = stage_carry_over(workspace, state.get("carry_over"))
+    if carried:
+        user_message += (
+            "\n\nYour previous round's edits to these files were not applied (the reviewer asked "
+            "for changes). They are staged: read_file shows them. Fix what the reviewer asked "
+            "(fixer_directives) on top of them:\n" + "\n".join(carried)
+        )
     agent = _build_fixer_migrator_agent(workspace)
     invoke_config = _merge_invoke_config(
         config,
