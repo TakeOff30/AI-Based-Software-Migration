@@ -31,6 +31,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from utils.log_redaction import redact_data
+from utils.pipeline_callbacks import TEST_RUN_EVENT
 
 TRACE_FILE = "trace.jsonl"
 MESSAGES_DIR = "messages"
@@ -55,6 +56,9 @@ class TraceRecorder:
         self._messages_dir = run_dir / MESSAGES_DIR
         run_dir.mkdir(parents=True, exist_ok=True)
         self._trace_path.touch()
+
+    def write_test_round(self, number: int, output: str) -> None:
+        (self._trace_path.parent / f"test_round{number}.txt").write_text(output, encoding="utf-8")
 
     def record(self, record: dict[str, Any]) -> None:
         with self._trace_path.open("a", encoding="utf-8") as handle:
@@ -153,6 +157,9 @@ class TraceCallbackHandler(BaseCallbackHandler):
         self._node_runs: dict[UUID, str] = {}
         self._started: dict[UUID, _Started] = {}
         self.iteration = 0
+        self._test_rounds = 0
+        #: Full output of the test run the pipeline last reported (`TEST_RUN_EVENT`).
+        self._test_run_output: str | None = None
 
     # -- attribution helpers ------------------------------------------------
 
@@ -270,10 +277,17 @@ class TraceCallbackHandler(BaseCallbackHandler):
         if started is not None and extra.get("tool_name") == self._test_round_tool:
             self._record_test_round(output, started)
 
+    def on_custom_event(self, name, data, *, run_id, **kwargs):
+        if name == TEST_RUN_EVENT and isinstance(data, dict):
+            self._test_run_output = str(data.get("raw_output") or "")
+
     def _record_test_round(self, output: Any, started: _Started) -> None:
         validation = _tool_payload(output).get("validation") or {}
+        full_output, self._test_run_output = self._test_run_output, None
         if not validation.get("tests_ran"):
             return
+        self._test_rounds += 1
+        self._recorder.write_test_round(self._test_rounds, full_output or str(validation.get("output_tail") or ""))
         self._recorder.record(
             {
                 "kind": "test_round",

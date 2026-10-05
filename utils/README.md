@@ -19,7 +19,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS.log` (mirrored to stdout). 
 - Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 
-`build_pipeline_callbacks(budget_tracker=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
+`build_pipeline_callbacks(budget_tracker=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied. `emit_test_run(snapshot)` sends the output of a test run on the migrated tree as the custom event `TEST_RUN_EVENT` to the callbacks of the current run (and does nothing outside a run); `graph.utils.apply_approved_batch_and_run_tests` calls it after each round, so an evaluation can keep the whole output while the agents get a short tail. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
 
 ## Code retrieval (`code_retrieval.py`)
 

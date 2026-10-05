@@ -286,7 +286,8 @@ handler to the orchestrator node, which adds it to the callback list it passes t
 Each LLM or tool call is attributed to the agent that made it (`lc_agent_name`:
 `migration_orchestrator`, `web-search-agent`, `fixer-agent`, `patch-reviewer-agent`); `iteration`
 counts the orchestrator's `run_fixer` calls. The test result that `run_patch_reviewer` returns after
-an approved patch is recorded as a `test_round` record.
+an approved patch is recorded as a `test_round` record. The pipeline also reports the whole output of that test run as a
+LangChain custom event (`TEST_RUN_EVENT`); the trace handler writes it to `test_round<k>.txt`.
 
 **Who decides "tests pass".** The pipeline's own last test run may be shortened (see below) and is
 the pipeline's claim. After the pipeline stops, the harness runs the full suite once more on the
@@ -404,7 +405,7 @@ evaluation/results/case_study/<study>/
     messages/<call_id>.json  prompt and response of every LLM call, secrets redacted
     state_updates.jsonl      the two graph node updates (baseline_tests, deep_orchestrator)
     baseline_tests.txt       test output before migration (the pipeline keeps the tail)
-    test_round<k>.txt        test output of the k-th retry round (tail)
+    test_round<k>.txt        full test output of the k-th retry round (the agents get a short tail)
     final_tests.txt          full output of the harness's oracle run
     manifest.json            what the code reviewer showed the agents, repo-relative
     agent.diff               git diff HEAD of the migrated tree

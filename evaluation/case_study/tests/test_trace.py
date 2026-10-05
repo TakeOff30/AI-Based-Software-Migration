@@ -137,3 +137,19 @@ def test_the_models_reasoning_is_saved_with_its_answer(tmp_path: Path) -> None:
 
     saved = json.loads((tmp_path / "run" / "messages" / f"{llm}.json").read_text())
     assert saved["reasoning"] == "check the import first"
+
+
+def test_each_test_round_file_holds_the_full_output_the_pipeline_reported(tmp_path: Path) -> None:
+    """The tool result carries 1,500 characters; the pipeline sends the full run as an event."""
+    from utils.pipeline_callbacks import TEST_RUN_EVENT
+
+    handler, _ = _handler(tmp_path)
+    reviewer = uuid4()
+    full = "E   TypeError: Invalid \"auth\" argument\n" + "x\n" * 5000 + "25 failed"
+    payload = {"validation": {"tests_ran": True, "passed": False, "output_tail": "25 failed"}}
+    handler.on_tool_start({"name": "run_patch_reviewer"}, "{}", run_id=reviewer, parent_run_id=None,
+                          name="run_patch_reviewer")
+    handler.on_custom_event(TEST_RUN_EVENT, {"raw_output": full}, run_id=uuid4())
+    handler.on_tool_end(ToolMessage(content=json.dumps(payload), tool_call_id="c1"), run_id=reviewer)
+
+    assert (tmp_path / "run" / "test_round1.txt").read_text() == full

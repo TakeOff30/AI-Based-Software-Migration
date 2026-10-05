@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.callbacks.manager import dispatch_custom_event
 from langchain_core.outputs import LLMResult
+from langchain_core.runnables.config import var_child_runnable_config
 
 from utils.budget_tracker import BudgetTracker, LlmCallBudgetHandler
 from utils.event_logger import _preview, write
+
+if TYPE_CHECKING:
+    from models.testing import TestRunSnapshot
+
+#: Custom callback event with the output of a test run on the migrated tree. The agents get
+#: a short tail; an evaluation that wants the whole output listens for this event.
+TEST_RUN_EVENT = "migration_test_run"
 
 
 _GENERIC_RUN_NAMES = frozenset(
@@ -259,3 +268,10 @@ def build_pipeline_callbacks(
     if budget_tracker is not None:
         handlers.append(LlmCallBudgetHandler(budget_tracker))
     return handlers
+
+
+def emit_test_run(snapshot: TestRunSnapshot) -> None:
+    """Report a test run to the callbacks of the current run; outside a run nobody listens."""
+    if var_child_runnable_config.get() is None:
+        return
+    dispatch_custom_event(TEST_RUN_EVENT, {"raw_output": snapshot.raw_output_tail, "passed": snapshot.passed})

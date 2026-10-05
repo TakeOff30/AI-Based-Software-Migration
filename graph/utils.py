@@ -11,6 +11,7 @@ from models.testing import TestFailure, TestRunSnapshot
 from models.input_layer import MigrationSpec
 from tools import diff_tools, execution, write_tools
 from utils.budget_tracker import BudgetTracker
+from utils.pipeline_callbacks import emit_test_run
 
 _TEST_TAIL_LINES = 2500
 _REPORT_RAW_MAX_LINES = 150
@@ -356,6 +357,7 @@ def apply_approved_batch_and_run_tests(
     rescan_payload = _rescan_patched_tree(board, rescan) if rescan and apply_payload["applied"] else None
 
     snapshot = run_migration_tests(board)
+    emit_test_run(snapshot)
     if not snapshot.passed:
         board.fixer_directives = format_test_failures_as_directives(snapshot)
 

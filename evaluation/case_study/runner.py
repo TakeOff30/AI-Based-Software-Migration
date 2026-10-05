@@ -357,7 +357,7 @@ class CaseStudyRunner:
         record["pipeline_tests_passed"] = result.tests_passed if result else None
         record["llm_calls"] = result.llm_calls if result else None
 
-        self._write_test_outputs(run_dir, updates, rounds)
+        self._write_baseline_output(run_dir, updates)
         if target is not None:
             oracle = self._oracle_run(subject, target, image, run_dir, record)
             self._write_post_run_artifacts(subject, source, target, run_dir, updates, required_rows, record, outcome, oracle)
@@ -393,11 +393,9 @@ class CaseStudyRunner:
         return run_pipeline
 
     @staticmethod
-    def _write_test_outputs(run_dir: Path, updates: StateUpdateWriter, rounds: list[dict[str, Any]]) -> None:
-        """Baseline output, and one file per test round (the pipeline keeps the tail of each run)."""
+    def _write_baseline_output(run_dir: Path, updates: StateUpdateWriter) -> None:
+        """The trace handler writes one `test_round<k>.txt` per round as it happens."""
         (run_dir / "baseline_tests.txt").write_text(updates.baseline_output, encoding="utf-8")
-        for number, test_round in enumerate(rounds, start=1):
-            (run_dir / f"test_round{number}.txt").write_text(str(test_round.get("output_tail") or ""), encoding="utf-8")
 
     def _write_post_run_artifacts(
         self,
