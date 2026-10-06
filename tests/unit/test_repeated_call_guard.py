@@ -200,3 +200,30 @@ def test_openrouter_sdk_failures_are_retryable():
     assert is_retryable_model_error(errors.OpenRouterError("busy", httpx.Response(429, request=request)))
     assert is_retryable_model_error(errors.NoResponseError("no response"))
     assert not is_retryable_model_error(errors.OpenRouterError("bad", httpx.Response(400, request=request)))
+
+
+def test_a_reply_the_provider_marks_as_error_is_retried():
+    """OpenRouter answered failed Gemini calls with an empty message and finish_reason 'error'."""
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from utils.agent_middleware import TransientModelRetry
+
+    failed = AIMessage(content="", response_metadata={"finish_reason": "error"})
+    model = GenericFakeChatModel(messages=iter([failed, AIMessage(content="done")]))
+    agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
+
+    assert agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content == "done"
+
+
+def test_a_provider_error_reply_that_persists_ends_the_loop_with_its_reason():
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from utils.agent_middleware import TransientModelRetry
+
+    failed = AIMessage(content="", response_metadata={"finish_reason": "error"})
+    model = GenericFakeChatModel(messages=iter([failed] * 3))
+    agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
+
+    assert "finish_reason 'error'" in agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content

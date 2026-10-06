@@ -18,7 +18,7 @@ def is_retryable_model_error(exc: Exception) -> bool:
     """
     from utils.agent_utils import is_transient_provider_error
 
-    if isinstance(exc, httpx.TransportError):
+    if isinstance(exc, (httpx.TransportError, ProviderErrorReply)):
         return True
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and (status == 429 or status >= 500):
@@ -26,11 +26,23 @@ def is_retryable_model_error(exc: Exception) -> bool:
     return type(exc).__name__ in ("APITimeoutError", "APIConnectionError", "NoResponseError") or is_transient_provider_error(exc)
 
 
+class ProviderErrorReply(Exception):
+    """The provider answered with finish_reason 'error' instead of raising (OpenRouter + Gemini)."""
+
+
+def _raise_on_error_reply(response: Any) -> Any:
+    messages = getattr(response, "result", None) or [response]
+    if any(isinstance(m, AIMessage) and m.response_metadata.get("finish_reason") == "error" for m in messages):
+        raise ProviderErrorReply("the provider returned an empty reply with finish_reason 'error'")
+    return response
+
+
 class TransientModelRetry(AgentMiddleware):
     """Retry a model call that failed on the provider's side; let every other error through.
 
     ```
-    try the call; on a retryable error wait (initial_delay, doubling) and try again
+    try the call; on a retryable error, or a reply the provider marks finish_reason 'error',
+    wait (initial_delay, doubling) and try again
     still failing after max_retries  -> answer with an AI message naming the error (ends the loop),
                                         or raise with on_exhausted="raise" (the orchestrator: a
                                         provider that stays down must fail the run)
@@ -61,7 +73,7 @@ class TransientModelRetry(AgentMiddleware):
         delay = self.initial_delay
         for attempt in range(self.max_retries + 1):
             try:
-                return handler(request)
+                return _raise_on_error_reply(handler(request))
             except Exception as exc:
                 if not is_retryable_model_error(exc):
                     raise
