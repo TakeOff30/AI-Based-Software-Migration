@@ -1727,8 +1727,7 @@ def test_web_search_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatc
         invoke_web_search(board, BudgetTracker(board, BudgetLimits()))
 
     assert captured.get("response_format") is None
-    answer = next(t for t in captured["tools"] if t.name == "ResearchDigest")
-    assert answer.return_direct
+    assert any(t.name == "ResearchDigest" for t in captured["tools"])
 
 
 def test_patch_reviewer_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatch):
@@ -1745,10 +1744,10 @@ def test_patch_reviewer_agent_finishes_by_calling_an_unforced_answer_tool(monkey
         invoke_patch_reviewer(board, BudgetTracker(board, BudgetLimits()))
 
     assert captured.get("response_format") is None
-    assert any(t.name == "PatchReview" and t.return_direct for t in captured["tools"])
+    assert any(t.name == "PatchReview" for t in captured["tools"])
 
 
-def test_an_answer_tool_call_ends_the_run_with_the_parsed_answer():
+def test_an_answer_tool_call_is_the_run_s_answer_despite_a_closing_remark():
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
@@ -1760,7 +1759,7 @@ def test_an_answer_tool_call_ends_the_run_with_the_parsed_answer():
             return self
 
     replies = iter([AIMessage(content="", tool_calls=[
-        {"name": "ResearchDigest", "args": _DIGEST, "id": "call-1"}])])
+        {"name": "ResearchDigest", "args": _DIGEST, "id": "call-1"}]), AIMessage(content="done")])
     agent = create_agent(model=_Model(messages=replies), tools=[_answer_tool(ResearchDigest)])
 
     digest = _invoke_agent_with_structured_repair(
@@ -1772,3 +1771,45 @@ def test_an_answer_tool_call_ends_the_run_with_the_parsed_answer():
     )
 
     assert digest.summary == "searched numpy 2.0 notes"
+
+
+def test_an_invalid_answer_goes_back_to_the_model_and_its_corrected_answer_is_kept():
+    """gpt-oss gave `new_api` as a list; with the run ending on any answer-tool call the error
+    never reached the model and the handoff was lost."""
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from graph.orchestrator_delegate import _answer_tool
+    from models import ResearchDigest
+
+    calls = []
+
+    class _Model(GenericFakeChatModel):
+        def bind_tools(self, *_args, **_kwargs):
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            calls.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    invalid = {"notes": [{"package_name": "numpy", "old_api": "numpy.float", "new_api": ["float", "numpy.float64"],
+                          "breaking_change": "removed", "source": "release notes", "confidence": "high"}],
+               "summary": "numpy.float removed"}
+    replies = iter([
+        AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": invalid, "id": "call-1"}]),
+        AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": _DIGEST, "id": "call-2"}]),
+        AIMessage(content="done"),
+    ])
+    agent = create_agent(model=_Model(messages=replies), tools=[_answer_tool(ResearchDigest)])
+
+    digest = _invoke_agent_with_structured_repair(
+        agent,
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    error_reply = calls[1][-1]
+    assert isinstance(error_reply, ToolMessage) and error_reply.status == "error"

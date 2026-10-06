@@ -80,38 +80,49 @@ def _invoke_config(
 
 
 def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
-    """The agent's final answer as an ordinary tool named after *schema*; calling it ends the run.
+    """The agent's final answer as an ordinary tool named after *schema*.
 
     Not LangChain's ToolStrategy: that forces a tool call on every turn (tool_choice="any"),
     which gpt-oss's OpenRouter providers answer with an empty error. Provider-native output
-    came back as Markdown. An unforced call carries its arguments as JSON.
+    came back as Markdown. An unforced call carries its arguments as JSON. The run does not end
+    on the call (return_direct would end it on a validation error too, before the model could
+    correct its answer); the validated answer is the tool result's artifact.
     """
 
-    def submit(**answer: Any) -> str:
-        return schema.model_validate(answer).model_dump_json()
+    def submit(**answer: Any) -> tuple[str, BaseModel]:
+        return (
+            f"{schema.__name__} recorded. Your work is done: reply with the word done.",
+            schema.model_validate(answer),
+        )
 
     return StructuredTool.from_function(
         func=submit,
         name=schema.__name__,
-        description=f"Submit your final {schema.__name__}. Calling it ends your work.",
+        description=f"Submit your final {schema.__name__}. Call it once, when your work is done.",
         args_schema=schema,
-        return_direct=True,
+        response_format="content_and_artifact",
     )
 
 
+_ANSWER_TOOL_NAMES = (ResearchDigest.__name__, PatchReview.__name__)
+
+
 def _structured_from_agent_result(result: dict[str, Any]) -> Any:
-    """Return structured agent output: the answer tool's result, else the last AI text."""
+    """Return structured agent output: the last accepted answer-tool call, else the last AI text."""
     structured = result.get("structured_response")
     if structured is not None:
         return structured
     messages = result.get("messages") or []
     for message in reversed(messages):
-        if isinstance(message, ToolMessage):
-            # The answer tool returns its validated JSON; other tool results are not answers.
-            if message.name in (ResearchDigest.__name__, PatchReview.__name__) and message.status != "error":
-                return message.content
-            continue
-        if isinstance(message, HumanMessage):
+        if (
+            isinstance(message, ToolMessage)
+            and message.name in _ANSWER_TOOL_NAMES
+            and message.status != "error"
+            and isinstance(message.artifact, BaseModel)
+        ):
+            return message.artifact
+    for message in reversed(messages):
+        if isinstance(message, (ToolMessage, HumanMessage)):
             continue
         if isinstance(message, AIMessage):
             content = message.content
