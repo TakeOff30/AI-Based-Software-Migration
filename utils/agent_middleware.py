@@ -165,3 +165,26 @@ class RepeatedFailingCallGuard(AgentMiddleware):
 
     def _answer(self, call: dict[str, Any], hint: str) -> ToolMessage:
         return ToolMessage(content=self._blocked + hint, tool_call_id=call["id"], name=call.get("name"), status="error")
+
+
+def _tool_name(tool: Any) -> str | None:
+    if isinstance(tool, dict):
+        return tool.get("name") or (tool.get("function") or {}).get("name")
+    return getattr(tool, "name", None)
+
+
+class OfferedTools(AgentMiddleware):
+    """Offer the model only the named tools on every call.
+
+    `create_deep_agent` always adds its own tools (filesystem, `execute`, `task`,
+    `write_todos`) and has no switch to leave them out. The orchestrator's prompt forbids
+    them, yet their presence made Gemini 2.5 Flash-Lite send malformed tool calls in 7 of 8
+    turns; with only the orchestrator's own tools, 0 of 8.
+    """
+
+    def __init__(self, names: set[str]) -> None:
+        super().__init__()
+        self.names = frozenset(names)
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return handler(request.override(tools=[t for t in request.tools if _tool_name(t) in self.names]))

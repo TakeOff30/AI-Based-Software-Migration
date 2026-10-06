@@ -227,3 +227,36 @@ def test_a_provider_error_reply_that_persists_ends_the_loop_with_its_reason():
     agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
 
     assert "finish_reason 'error'" in agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content
+
+
+def test_the_model_is_offered_only_the_allowed_tools():
+    """Gemini sent malformed calls in 7 of 8 orchestrator turns while the unused Deep Agents
+    tools (filesystem, execute, task, write_todos) were offered; 0 of 8 with only the run_* tools."""
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.tools import tool
+
+    from utils.agent_middleware import OfferedTools
+
+    offered: list[list[str]] = []
+
+    class Recorder(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            offered.append([getattr(t, "name", None) or t["function"]["name"] for t in tools])
+            return self
+
+    @tool
+    def run_fixer(orchestrator_instructions: str) -> str:
+        """Run the fixer."""
+        return "ok"
+
+    @tool
+    def ls(path: str) -> str:
+        """List files."""
+        return ""
+
+    agent = create_agent(model=Recorder(messages=iter([AIMessage(content="done")])), tools=[run_fixer, ls],
+                         middleware=[OfferedTools({"run_fixer"})])
+    agent.invoke({"messages": [HumanMessage(content="task")]})
+
+    assert offered == [["run_fixer"]]

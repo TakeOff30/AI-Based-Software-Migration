@@ -110,3 +110,9 @@ any other error, e.g. BudgetExceeded -> raise
 LangChain's `ModelRetryMiddleware` is not used: with `on_failure="continue"` it also turns
 errors it does not retry into a reply, which would swallow the budget stop.
 
+`OfferedTools(names)` passes only the named tools to the model on every call
+(`request.override(tools=...)`). The orchestrator uses it: `create_deep_agent` always adds its
+own tools (filesystem, `execute`, `task`, `write_todos`) and cannot leave them out. The
+orchestrator prompt forbids them, yet with them offered Gemini 2.5 Flash-Lite sent malformed tool
+calls in 7 of 8 turns (0 of 8 with only the `run_*` tools and `read_blackboard_status`).
+

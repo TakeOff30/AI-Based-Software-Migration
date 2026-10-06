@@ -26,7 +26,7 @@ from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
-from utils.agent_middleware import TransientModelRetry
+from utils.agent_middleware import OfferedTools, TransientModelRetry
 from utils.agent_utils import (
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
@@ -348,12 +348,15 @@ def build_orchestrator_agent(
         build_fixer_compiled_subagent(tracker),
         build_patch_reviewer_subagent(),
     ]
+    tools = build_orchestrator_tools(board, tracker, callbacks=callbacks)
     return create_deep_agent(
         model=model,
-        tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
+        tools=tools,
         system_prompt=orchestrator_system_prompt,
         subagents=subagents,
-        middleware=[TransientModelRetry(on_exhausted="raise")],
+        # The Deep Agents tools (filesystem, execute, task, write_todos) are never offered:
+        # the prompt forbids them and their presence broke Gemini's tool calls.
+        middleware=[TransientModelRetry(on_exhausted="raise"), OfferedTools({tool.name for tool in tools})],
         name="migration_orchestrator",
     )
 

@@ -235,3 +235,23 @@ def test_a_revise_review_lands_its_approved_files_and_reports_the_tests(monkeypa
     assert seen["rescan"] is sentinel
     assert result["validation"]["applied_files"] == ["app.py"]
     assert result["failure_kind"] == "collection" and result["next_action"] == "run_fixer"
+
+
+def test_the_orchestrator_model_sees_only_the_run_tools(monkeypatch):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from graph import deep_orchestrator as do
+
+    offered: list[set[str]] = []
+
+    class Recorder(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            offered.append({getattr(t, "name", None) or t["function"]["name"] for t in tools})
+            return self
+
+    monkeypatch.setattr(do, "make_chat_model", lambda **_: Recorder(messages=iter([AIMessage(content="done")])))
+    board = Blackboard(spec=minimal_migration_spec())
+    do.build_orchestrator_agent(board, BudgetTracker(board)).invoke({"messages": [HumanMessage(content="go")]})
+
+    assert offered == [{"read_blackboard_status", "run_code_reviewer", "run_web_search", "run_fixer", "run_patch_reviewer"}]
