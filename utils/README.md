@@ -58,7 +58,9 @@ When fixer iterations are exhausted with patch review still at `revise`, `graph/
 - `make_chat_model()` — builds ChatOllama or ChatOpenAI from `load_llm_settings()`; optional per-call token cap (`num_predict` / `max_tokens`)
 - `make_chat_ollama()` — deprecated alias for `make_chat_model()`
 - `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
-- Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`, `OLLAMA_REASONING` (`true`/`false`/a level; unset = model default. With a thinking model left unset, Ollama returns the reasoning in a field LangChain drops, so an agent loop loses it between calls; `true` keeps it in `additional_kwargs['reasoning_content']` and sends it back)
+- Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
+- `LLM_REASONING` (Ollama and OpenRouter): `true`/`false`/a level (`low`, `medium`, `high`); unset = provider default. A thinking model left unset still reasons, but the client drops the reasoning, so an agent loop loses it between calls. Set, it is kept in `additional_kwargs['reasoning_content']` and sent back. Ollama gets it as `ChatOllama.reasoning`; OpenRouter as the `reasoning` request parameter (`openrouter_reasoning`: `{"enabled": …}` or `{"effort": level}`)
+- OpenRouter is built with `ChatOpenRouter` (`langchain-openrouter`), not `ChatOpenAI`: `ChatOpenAI` ignores OpenRouter's `reasoning` / `reasoning_details` fields. vLLM stays on `ChatOpenAI`. The timeout is passed in milliseconds, as the OpenRouter SDK expects
 - Patch reviewer token cap — `PATCH_REVIEWER_NUM_PREDICT` (default 2048; set `none`/`off` to disable)
 - Fixer token cap — `FIXER_NUM_PREDICT` (default 4096; set `none`/`off` to disable)
 - Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream

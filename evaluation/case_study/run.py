@@ -68,10 +68,10 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
-    # Nemotron reasons before every answer. Unset, Ollama returns that reasoning in a field
-    # LangChain drops, so each call of the fixer's loop started without its earlier plan and
-    # re-read the same lines (api.py lines 1-20 six times in one round).
-    "OLLAMA_REASONING": "true",
+    # Nemotron reasons before every answer. Unset, the client drops that reasoning, so each
+    # call of the fixer's loop started without its earlier plan and re-read the same lines
+    # (api.py lines 1-20 six times in one round). Applies to Ollama and OpenRouter.
+    "LLM_REASONING": "true",
     # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
     # up to 32k output tokens a real call can take 4-5 minutes.
     "LLM_TIMEOUT": "600",

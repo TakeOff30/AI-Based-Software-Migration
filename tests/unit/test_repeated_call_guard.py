@@ -188,3 +188,15 @@ def test_the_orchestrator_raises_once_retries_are_exhausted():
                          middleware=[TransientModelRetry(initial_delay=0, on_exhausted="raise")])
     with pytest.raises(httpx.ConnectError):
         agent.invoke({"messages": [HumanMessage(content="task")]})
+
+
+def test_openrouter_sdk_failures_are_retryable():
+    import httpx
+    from openrouter import errors
+
+    from utils.agent_middleware import is_retryable_model_error
+
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    assert is_retryable_model_error(errors.OpenRouterError("busy", httpx.Response(429, request=request)))
+    assert is_retryable_model_error(errors.NoResponseError("no response"))
+    assert not is_retryable_model_error(errors.OpenRouterError("bad", httpx.Response(400, request=request)))

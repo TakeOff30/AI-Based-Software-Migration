@@ -23,7 +23,7 @@ def is_retryable_model_error(exc: Exception) -> bool:
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and (status == 429 or status >= 500):
         return True
-    return type(exc).__name__ in ("APITimeoutError", "APIConnectionError") or is_transient_provider_error(exc)
+    return type(exc).__name__ in ("APITimeoutError", "APIConnectionError", "NoResponseError") or is_transient_provider_error(exc)
 
 
 class TransientModelRetry(AgentMiddleware):

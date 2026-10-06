@@ -75,6 +75,8 @@ def make_chat_model(
     settings = load_llm_settings()
     if settings.provider == "ollama":
         return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
+    if settings.provider == "openrouter":
+        return _build_chat_openrouter(settings, temperature=temperature, num_predict=num_predict)
     return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
 
 
@@ -104,10 +106,37 @@ def _build_chat_ollama(
     kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
-    reasoning = ollama_reasoning()
+    reasoning = llm_reasoning()
     if reasoning is not None:
         kwargs["reasoning"] = reasoning
     return ChatOllama(**kwargs)
+
+
+def _build_chat_openrouter(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> BaseChatModel:
+    """OpenRouter through its own LangChain client.
+
+    `ChatOpenAI` drops OpenRouter's `reasoning` / `reasoning_details` response fields, so a
+    reasoning model lost its reasoning between calls; `ChatOpenRouter` keeps them in
+    `additional_kwargs` and sends them back.
+    """
+    from langchain_openrouter import ChatOpenRouter
+
+    kwargs: dict[str, Any] = {
+        "model": settings.model,
+        "temperature": temperature,
+        "base_url": settings.base_url,
+        "api_key": settings.api_key,
+        "timeout": int(settings.timeout_seconds * 1000),
+        "reasoning": openrouter_reasoning(llm_reasoning()),
+    }
+    if num_predict is not None:
+        kwargs["max_tokens"] = num_predict
+    return ChatOpenRouter(**kwargs)
 
 
 def _build_chat_openai(
@@ -154,15 +183,15 @@ def is_timeout_like_elapsed(
     return elapsed_seconds >= timeout_seconds * ratio
 
 
-def ollama_reasoning() -> bool | str | None:
-    """``OLLAMA_REASONING``: the ``think`` setting of Ollama chat models.
+def llm_reasoning() -> bool | str | None:
+    """``LLM_REASONING``: whether a reasoning model's reasoning is kept, for every provider.
 
-    Unset keeps the model's default. ``true`` (or a level: ``low``, ``medium``, ``high``)
+    Unset keeps the provider's default. ``true`` (or a level: ``low``, ``medium``, ``high``)
     keeps the reasoning as ``reasoning_content`` and sends it back with the message on the
-    next call; unset, a thinking model still reasons but LangChain drops it, so every call
-    of an agent loop starts without its earlier reasoning.
+    next call. Left unset, a thinking model still reasons but the client drops it, so every
+    call of an agent loop starts without its earlier reasoning.
     """
-    raw = os.getenv("OLLAMA_REASONING", "").strip().lower()
+    raw = os.getenv("LLM_REASONING", "").strip().lower()
     if not raw:
         return None
     if raw in ("1", "true", "yes", "on"):
@@ -170,6 +199,15 @@ def ollama_reasoning() -> bool | str | None:
     if raw in ("0", "false", "no", "off"):
         return False
     return raw
+
+
+def openrouter_reasoning(setting: bool | str | None) -> dict[str, Any] | None:
+    """The ``reasoning`` request parameter of OpenRouter for an ``LLM_REASONING`` setting."""
+    if setting is None:
+        return None
+    if isinstance(setting, bool):
+        return {"enabled": setting}
+    return {"effort": setting}
 
 
 def ollama_disable_streaming_for_agents() -> bool:

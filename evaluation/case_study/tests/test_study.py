@@ -52,7 +52,7 @@ def test_budget_and_round_early_stop_are_held_fixed(tmp_path: Path) -> None:
     with pytest.raises(StudyConfigMismatch) as excinfo:
         freeze_or_verify(tmp_path, _config(budget_limits={"llm_calls_limit": 50, "fixer_iterations_limit": 5}, round_maxfail=10,
                                            agent_limits={"fixer_num_predict": 16384},
-                                           environment_profile={"OLLAMA_REASONING": "true"}))
+                                           environment_profile={"LLM_REASONING": "true"}))
 
     message = str(excinfo.value)
     assert "budget_limits" in message and "round_maxfail" in message and "agent_limits" in message
