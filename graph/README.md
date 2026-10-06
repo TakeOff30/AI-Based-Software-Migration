@@ -72,3 +72,5 @@ outcome = final.get("outcome")
 ```
 
 **Structured answers.** The web-search agent (`ResearchDigest`) and the patch reviewer (`PatchReview`) are built with `response_format=ToolStrategy(...)`: the final answer is one more tool call, so the agent can search or read first on every provider. Left to LangChain, a model whose profile allows native structured output (OpenRouter's Nemotron) is asked for JSON on every call, and the web-search agent answered with empty notes without searching; Ollama models got the tool strategy.
+
+**Partial apply after `revise`.** `run_patch_reviewer` calls `utils.apply_approved_part_and_run_tests` on a `revise` review: the patches of files the reviewer approved are applied, the tree is re-scanned and the tests run; the sent-back patches stay `board.proposed` and are carried into the next fixer round (`subagents/fixer._unapplied_patches` now decides per file from `last_apply`). The fixer directives keep the reviewer's instructions next to the test failures. Without it a large substitution never applied anything: every partial batch had some file the reviewer rightly sent back.

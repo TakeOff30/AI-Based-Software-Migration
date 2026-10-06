@@ -26,7 +26,7 @@ from graph.pipeline_errors import (
     build_subagent_error_response,
     subagent_error_from_exception,
 )
-from graph.utils import apply_approved_batch_and_run_tests
+from graph.utils import apply_approved_batch_and_run_tests, apply_approved_part_and_run_tests
 from models import Blackboard
 from models.patching import PatchReview
 from utils.budget_tracker import BudgetExceeded, BudgetTracker
@@ -216,27 +216,33 @@ class OrchestratorToolContext:
 
         batch_decision = result.get("batch_decision")
         if batch_decision == "approve":
-            validation = apply_approved_batch_and_run_tests(self.board, self.rescan)
-            result["validation"] = validation
-            result["next_action"] = validation.get("next_action")
-            if validation.get("tests_ran"):
-                for key in (
-                    "passed",
-                    "total_tests",
-                    "failed_tests",
-                    "collection_errors",
-                    "failure_kind",
-                    "summary",
-                    "output_tail",
-                ):
-                    if key in validation:
-                        result[key] = validation[key]
+            self._report_validation(result, apply_approved_batch_and_run_tests(self.board, self.rescan))
         elif batch_decision == "revise":
+            partial = apply_approved_part_and_run_tests(self.board, self.rescan)
+            if partial is not None:
+                self._report_validation(result, partial)
             result["next_action"] = "run_fixer"
         else:
             result["next_action"] = None
 
         return result
+
+    @staticmethod
+    def _report_validation(result: dict[str, Any], validation: dict[str, Any]) -> None:
+        result["validation"] = validation
+        result["next_action"] = validation.get("next_action")
+        if validation.get("tests_ran"):
+            for key in (
+                "passed",
+                "total_tests",
+                "failed_tests",
+                "collection_errors",
+                "failure_kind",
+                "summary",
+                "output_tail",
+            ):
+                if key in validation:
+                    result[key] = validation[key]
 
 
 def build_orchestrator_tools(

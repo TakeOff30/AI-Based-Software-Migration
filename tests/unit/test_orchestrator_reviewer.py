@@ -212,3 +212,26 @@ def test_a_budget_stop_inside_a_subagent_ends_the_run_instead_of_becoming_a_tool
     monkeypatch.setattr(ot, delegate, over_budget)
     with pytest.raises(BudgetExceeded):
         getattr(ctx, tool)()
+
+
+def test_a_revise_review_lands_its_approved_files_and_reports_the_tests(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec(), proposed=ProposedPatchBatch(
+        patches=[ProposedPatch(file_path="app.py", unified_diff="d", occurrence_ids=[], rationale="r")],
+        wave_id=1,
+    ))
+    seen = {}
+
+    def fake_partial(b, rescan):
+        seen["rescan"] = rescan
+        return {"status": "ok", "tests_ran": True, "next_action": "run_fixer", "passed": False,
+                "failure_kind": "collection", "applied_files": ["app.py"], "sent_back_files": ["lib.py"]}
+
+    monkeypatch.setattr(ot, "invoke_patch_reviewer", lambda *a, **k: {"batch_decision": "revise"})
+    monkeypatch.setattr(ot, "apply_approved_part_and_run_tests", fake_partial)
+    sentinel = lambda b: {"status": "ok", "remaining_removed": 3}
+
+    result = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=sentinel).run_patch_reviewer()
+
+    assert seen["rescan"] is sentinel
+    assert result["validation"]["applied_files"] == ["app.py"]
+    assert result["failure_kind"] == "collection" and result["next_action"] == "run_fixer"

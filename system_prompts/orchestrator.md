@@ -93,7 +93,9 @@ Expected linear flow (adapt when tool errors require a different next step):
    baseline failures
 4. After fixer returns patches, call `run_patch_reviewer(...)` — this reviews, and on approval
    automatically applies the patches, re-scans the patched tree and runs tests before returning
-5. If review returns `revise`: `run_fixer(...)` again (respect fixer iteration budget)
+5. If review returns `revise`: the files it approved are already applied, re-scanned and tested
+   (`validation`, with `applied_files` and `sent_back_files`); `run_fixer(...)` again for the rest,
+   with the reviewer's instructions and the test failures (respect fixer iteration budget)
 6. If `run_patch_reviewer` reports apply or test failure: `run_fixer(...)` with the returned
    `next_action` and failure context
 7. If tests pass but `validation.rescan.remaining_removed > 0`: those uses are untested code

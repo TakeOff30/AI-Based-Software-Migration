@@ -324,6 +324,8 @@ def _format_apply_errors_as_directives(errors: list[dict[str, str]]) -> str:
 def apply_approved_batch_and_run_tests(
     board: Blackboard,
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None,
+    *,
+    allow_revise: bool = False,
 ) -> dict[str, Any]:
     """
     Apply the current approved ProposedPatchBatch, then run migration tests when apply succeeds.
@@ -336,7 +338,7 @@ def apply_approved_batch_and_run_tests(
     response for the orchestrator with apply stats, optional test results, and ``next_action``.
     """
     try:
-        report = apply_proposed_batch(board)
+        report = apply_proposed_batch(board, allow_revise=allow_revise)
     except ValueError as exc:
         return {"status": "error", "message": str(exc), "next_action": None}
 
@@ -371,6 +373,59 @@ def apply_approved_batch_and_run_tests(
         response["rescan"] = rescan_payload
         if snapshot.passed and (rescan_payload.get("remaining_removed") or 0):
             response["next_action"] = "run_fixer"
+    return response
+
+
+def _same_file(patch_path: str, review_path: str) -> bool:
+    patch, review = Path(patch_path).as_posix(), Path(review_path).as_posix()
+    return patch == review or patch.endswith("/" + review.lstrip("/"))
+
+
+def split_reviewed_patches(board: Blackboard) -> tuple[list[ProposedPatch], list[ProposedPatch]]:
+    """(approved, sent back) patches of the last review, matched to its items by file.
+
+    A patch the review does not name, or names as `revise`, is sent back.
+    """
+    review = board.last_review
+    patches = list(board.proposed.patches) if board.proposed else []
+    if review is None:
+        return [], patches
+    approved_files = [item.file_path for item in review.items if item.decision == "approve"]
+    revised_files = [item.file_path for item in review.items if item.decision == "revise"]
+    approved = [
+        patch for patch in patches
+        if any(_same_file(patch.file_path, f) for f in approved_files)
+        and not any(_same_file(patch.file_path, f) for f in revised_files)
+    ]
+    return approved, [patch for patch in patches if patch not in approved]
+
+
+def apply_approved_part_and_run_tests(
+    board: Blackboard,
+    rescan: Callable[[Blackboard], dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """After a `revise` review, apply the files it approved and test; None when it approved none.
+
+    Without this a large substitution never lands anything: every partial batch has some
+    file the reviewer rightly sends back. The sent-back patches stay the proposed batch (the
+    next fixer round starts from them) and the directives keep the reviewer's instructions
+    next to any test failures.
+    """
+    if board.proposed is None or board.last_review is None or board.last_review.batch_decision != "revise":
+        return None
+    approved, sent_back = split_reviewed_patches(board)
+    if not approved:
+        return None
+    batch = board.proposed
+    review_directives = board.fixer_directives
+    board.proposed = batch.model_copy(update={"patches": approved})
+    response = apply_approved_batch_and_run_tests(board, rescan, allow_revise=True)
+    board.proposed = batch.model_copy(update={"patches": sent_back})
+    later = board.fixer_directives if board.fixer_directives != review_directives else None
+    board.fixer_directives = "\n\n".join(part for part in (review_directives, later) if part) or None
+    response["applied_files"] = [patch.file_path for patch in approved]
+    response["sent_back_files"] = [patch.file_path for patch in sent_back]
+    response["next_action"] = "run_fixer"
     return response
 
 

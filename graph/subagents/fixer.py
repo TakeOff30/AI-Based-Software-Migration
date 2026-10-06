@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from deepagents.middleware.subagents import CompiledSubAgent
@@ -30,11 +31,18 @@ def _summarize_prior_proposed(batch: ProposedPatchBatch | None) -> dict[str, Any
 
 
 def _unapplied_patches(board: Blackboard) -> list[dict[str, str]]:
-    """Patches of the current batch that were never applied (the reviewer asked for changes)."""
+    """Patches of the current batch not applied: the reviewer sent them back."""
     batch = board.proposed
-    if batch is None or (board.last_apply is not None and board.last_apply.iteration == batch.wave_id):
+    if batch is None:
         return []
-    return [{"file_path": patch.file_path, "unified_diff": patch.unified_diff} for patch in batch.patches]
+    applied: set[Path] = set()
+    if board.last_apply is not None and board.last_apply.iteration == batch.wave_id:
+        applied = {Path(r.file_path).resolve() for r in board.last_apply.results if r.status == "applied" and r.file_path}
+    return [
+        {"file_path": patch.file_path, "unified_diff": patch.unified_diff}
+        for patch in batch.patches
+        if Path(patch.file_path).resolve() not in applied
+    ]
 
 
 def build_fixer_compiled_subagent(
