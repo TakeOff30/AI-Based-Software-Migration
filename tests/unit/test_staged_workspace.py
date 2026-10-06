@@ -155,3 +155,26 @@ def test_the_fixer_graph_turns_a_carried_over_batch_into_the_next_batch(tmp_path
 
     [carried] = result["structured_response"].patches
     assert carried.file_path == str(path) and "+import httpx" in carried.unified_diff
+
+
+def test_an_unmatched_block_points_at_the_first_line_that_differs(tmp_path):
+    """Whole-block edits failed with no hint where the copy went wrong."""
+    path = tmp_path / "util.py"
+    path.write_text("def a():\n    x = 1\n    y = 2\n    return x + y\n", encoding="utf-8")
+
+    result = StagedWorkspace().compute_diff(str(path), "def a():\n    x = 1\n    y = 3\n    return x + y\n", "def a():\n    return 3\n")
+
+    assert result["reason"] == "old_string_not_found"
+    assert result["first_difference"] == {"line": 3, "file_has": "    y = 2", "old_string_has": "    y = 3"}
+
+
+def test_an_edit_spanning_too_many_lines_is_refused_with_the_reason(tmp_path):
+    """Nemotron sent whole 650-line files as old_string; six of six failed to match."""
+    path = tmp_path / "big.py"
+    text = "".join(f"line {i}\n" for i in range(1, 200))
+    path.write_text(text, encoding="utf-8")
+
+    result = StagedWorkspace().compute_diff(str(path), text, text.replace("line 5\n", "line five\n"))
+
+    assert result["reason"] == "old_string_too_long"
+    assert str(StagedWorkspace.MAX_EDIT_LINES) in result["message"]

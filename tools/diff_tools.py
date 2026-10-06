@@ -41,6 +41,32 @@ def _build_unified_diff(
     }
 
 
+def _first_difference(content: str, old_string: str) -> dict[str, Any] | None:
+    """Where a multi-line ``old_string`` that starts like the file stops matching it."""
+    wanted = old_string.splitlines()
+    lines = content.splitlines()
+    if len(wanted) < 2:
+        return None
+    best: tuple[int, int] | None = None  # (lines matched, start index)
+    for start, line in enumerate(lines):
+        if line != wanted[0]:
+            continue
+        matched = 0
+        while matched < len(wanted) and start + matched < len(lines) and lines[start + matched] == wanted[matched]:
+            matched += 1
+        if best is None or matched > best[0]:
+            best = (matched, start)
+    if best is None or best[0] >= len(wanted):
+        return None
+    matched, start = best
+    index = start + matched
+    return {
+        "line": index + 1,
+        "file_has": lines[index] if index < len(lines) else "<end of file>",
+        "old_string_has": wanted[matched],
+    }
+
+
 def _closest_line(content: str, old_string: str, min_ratio: float = 0.6) -> dict[str, Any] | None:
     """The line of ``content`` most similar to the first non-blank line of ``old_string``."""
     target = next((line for line in old_string.splitlines() if line.strip()), "")
@@ -81,8 +107,12 @@ def replace_once(
         if new_string in content:
             return error("already_applied", "old_string is absent and new_string is already present.")
         result, _ = error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
-        closest = _closest_line(content, old_string)
-        if closest is not None:
+        difference = _first_difference(content, old_string)
+        closest = None if difference else _closest_line(content, old_string)
+        if difference is not None:
+            result["first_difference"] = difference
+            result["message"] += " first_difference is the first line where old_string stops matching the file."
+        elif closest is not None:
             result["closest_line"] = closest
             result["message"] += " closest_line is the file line most like its first line; compare them character by character."
         return result, None
