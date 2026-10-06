@@ -76,6 +76,8 @@ class StagedWorkspace:
     def compute_diff(self, file_path: str, old_string: str, new_string: str) -> dict:
         """Replace the single occurrence of ``old_string`` with ``new_string`` in ``file_path``.
 
+        An empty ``new_string`` deletes ``old_string``.
+
         The edit applies on top of your earlier edits, and ``read_file`` shows it afterwards.
         ``old_string`` must match the file as ``read_file`` returns it now; prefer one edit per
         change. Returns the diff of this edit, or ``reason`` on error: ``file_not_found``,

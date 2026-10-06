@@ -98,13 +98,13 @@ def replace_once(
     def error(reason: str, message: str) -> tuple[dict[str, Any], None]:
         return {"status": "error", "reason": reason, "message": message, "file_path": file_path}, None
 
-    if not old_string or not new_string:
-        return error("invalid_args", "Both old_string and new_string are required for a partial edit.")
+    if not old_string:
+        return error("invalid_args", "old_string is required; an empty new_string deletes it.")
     if old_string == new_string:
         return error("no_change", "old_string and new_string are identical.")
     occurrences = content.count(old_string)
     if occurrences == 0:
-        if new_string in content:
+        if new_string and new_string in content:
             return error("already_applied", "old_string is absent and new_string is already present.")
         result, _ = error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
         difference = _first_difference(content, old_string)

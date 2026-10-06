@@ -62,6 +62,7 @@ change through `compute_diff` tool calls.
 - `old_string` must match the file as `read_file` returns it now, exactly (enough context to
   be unique). Prefer the lines you change plus a little context, one `compute_diff` per
   change; a long `old_string` must be copied exactly, and never rewrite a whole file in one call.
+- To delete lines, pass them as `old_string` and an empty `new_string`.
 - If the tool returns `already_applied`, the edit is already staged — move on, do not retry it.
 - If it returns `old_string_not_found` with `first_difference`, that line of your
   `old_string` differs from the file: fix that line and send the edit again.

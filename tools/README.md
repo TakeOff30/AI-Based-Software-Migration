@@ -45,7 +45,7 @@ the patches of a batch the reviewer sent back. `read_file` returns at most `MAX_
 to read other parts by range, and answers a repeated read of an unchanged window with a short
 note instead of the content again: whole reads of a 4,000-line module cost ~34k tokens each and
 stay in the agent's context. The fixer subgraph builds one patch per file from `changed_files()`.
-`diff_tools.compute_diff` keeps the stateless on-disk check; both share `replace_once`. When a multi-line `old_string` starts like the file but stops matching, `replace_once` adds
+`diff_tools.compute_diff` keeps the stateless on-disk check; both share `replace_once`. An empty `new_string` deletes `old_string`. When a multi-line `old_string` starts like the file but stops matching, `replace_once` adds
 `first_difference` (the line number, the file's line and the `old_string` line). Otherwise, when
 `old_string` is not found, it adds `closest_line`: the
 file line most like the first line of `old_string` (difflib ratio ≥ 0.6), so the agent can see

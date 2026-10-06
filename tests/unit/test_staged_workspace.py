@@ -188,3 +188,12 @@ def test_a_large_edit_that_does_not_match_is_told_to_edit_in_pieces(tmp_path):
 
     assert result["reason"] == "old_string_not_found" and result["first_difference"]["line"] == 150
     assert str(StagedWorkspace.LARGE_EDIT_LINES) in result["message"]
+
+
+def test_an_empty_new_string_deletes_the_old_one(tmp_path):
+    """Gemini removed `import requests` with an empty new_string, which was rejected as invalid."""
+    path = _file(tmp_path)
+    ws = StagedWorkspace()
+
+    assert ws.compute_diff(str(path), "import requests\n", "")["status"] == "success"
+    assert ws.read_file(str(path))["content"].startswith("\n\ndef get(url):")
