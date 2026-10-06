@@ -1698,3 +1698,77 @@ def test_structured_repair_reads_json_wrapped_in_prose_from_the_repair_reply():
 
     assert digest.summary == "searched numpy 2.0 notes"
     assert len(calls) == 2
+
+
+class _AgentBuilt(Exception):
+    pass
+
+
+def _capture_agent_kwargs(monkeypatch) -> dict:
+    captured = {}
+
+    def _create_agent(**kwargs):
+        captured.update(kwargs)
+        raise _AgentBuilt
+
+    monkeypatch.setattr("graph.orchestrator_delegate.create_agent", _create_agent)
+    monkeypatch.setattr("graph.orchestrator_delegate.make_chat_model", lambda **_kwargs: object())
+    return captured
+
+
+def test_web_search_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatch):
+    """Provider-native output came back as Markdown, and a forced output tool (tool_choice="any")
+    was answered with an empty error by gpt-oss's OpenRouter providers; an ordinary tool is not."""
+    from graph.orchestrator_delegate import invoke_web_search
+
+    captured = _capture_agent_kwargs(monkeypatch)
+    board = Blackboard(spec=minimal_migration_spec())
+    with pytest.raises(_AgentBuilt):
+        invoke_web_search(board, BudgetTracker(board, BudgetLimits()))
+
+    assert captured.get("response_format") is None
+    answer = next(t for t in captured["tools"] if t.name == "ResearchDigest")
+    assert answer.return_direct
+
+
+def test_patch_reviewer_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatch):
+    from graph.orchestrator_delegate import invoke_patch_reviewer
+
+    captured = _capture_agent_kwargs(monkeypatch)
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(wave_id=1, patches=[ProposedPatch(
+            file_path="app/x.py", unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
+            occurrence_ids=["app/x.py:1"], rationale="fix")]),
+    )
+    with pytest.raises(_AgentBuilt):
+        invoke_patch_reviewer(board, BudgetTracker(board, BudgetLimits()))
+
+    assert captured.get("response_format") is None
+    assert any(t.name == "PatchReview" and t.return_direct for t in captured["tools"])
+
+
+def test_an_answer_tool_call_ends_the_run_with_the_parsed_answer():
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from graph.orchestrator_delegate import _answer_tool
+    from models import ResearchDigest
+
+    class _Model(GenericFakeChatModel):
+        def bind_tools(self, *_args, **_kwargs):
+            return self
+
+    replies = iter([AIMessage(content="", tool_calls=[
+        {"name": "ResearchDigest", "args": _DIGEST, "id": "call-1"}])])
+    agent = create_agent(model=_Model(messages=replies), tools=[_answer_tool(ResearchDigest)])
+
+    digest = _invoke_agent_with_structured_repair(
+        agent,
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"

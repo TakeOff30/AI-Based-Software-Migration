@@ -8,6 +8,7 @@ from typing import Any, TypeVar
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ValidationError
 
 from graph.subagents.fixer import (
@@ -78,14 +79,37 @@ def _invoke_config(
     return config
 
 
+def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
+    """The agent's final answer as an ordinary tool named after *schema*; calling it ends the run.
+
+    Not LangChain's ToolStrategy: that forces a tool call on every turn (tool_choice="any"),
+    which gpt-oss's OpenRouter providers answer with an empty error. Provider-native output
+    came back as Markdown. An unforced call carries its arguments as JSON.
+    """
+
+    def submit(**answer: Any) -> str:
+        return schema.model_validate(answer).model_dump_json()
+
+    return StructuredTool.from_function(
+        func=submit,
+        name=schema.__name__,
+        description=f"Submit your final {schema.__name__}. Calling it ends your work.",
+        args_schema=schema,
+        return_direct=True,
+    )
+
+
 def _structured_from_agent_result(result: dict[str, Any]) -> Any:
-    """Return structured agent output; ignore tool/human messages."""
+    """Return structured agent output: the answer tool's result, else the last AI text."""
     structured = result.get("structured_response")
     if structured is not None:
         return structured
     messages = result.get("messages") or []
     for message in reversed(messages):
         if isinstance(message, ToolMessage):
+            # The answer tool returns its validated JSON; other tool results are not answers.
+            if message.name in (ResearchDigest.__name__, PatchReview.__name__) and message.status != "error":
+                return message.content
             continue
         if isinstance(message, HumanMessage):
             continue
@@ -124,8 +148,8 @@ def _repair_message(schema: type[BaseModel], error: str) -> HumanMessage:
         content=(
             f"Your previous response could not be parsed as valid {schema.__name__} JSON.\n"
             f"Validation error:\n{error}\n\n"
-            "Reply with exactly one JSON object matching the schema. "
-            "No markdown fences or prose."
+            f"Call the `{schema.__name__}` tool with your answer as its arguments. "
+            "No markdown or prose."
         )
     )
 
@@ -136,13 +160,11 @@ _STRUCTURED_REPAIR_RECURSION_LIMIT = 6
 
 
 def _budget_spent_message(schema: type[BaseModel], partial_hint: str | None) -> HumanMessage:
-    # Worded for both structured-output strategies: under ToolStrategy the answer is a call to
-    # the schema-named tool, under provider-native output it is a plain JSON reply (no such tool).
     hint = f" {partial_hint}" if partial_hint else ""
     return HumanMessage(
         content=(
-            f"Your tool budget is spent. Give your final {schema.__name__} answer now with what "
-            f"you have found so far; do not call any research or file tool. Empty lists are "
+            f"Your tool budget is spent. Call the `{schema.__name__}` tool now with what you have "
+            f"found so far; do not call any research or file tool. Empty lists are "
             f"acceptable.{hint}"
         )
     )
@@ -246,9 +268,8 @@ def invoke_web_search(
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     agent = create_agent(
         model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
-        tools=web_search_tools(WebSearchToolContext()),
+        tools=[*web_search_tools(WebSearchToolContext()), _answer_tool(ResearchDigest)],
         system_prompt=web_search_system_prompt,
-        response_format=ResearchDigest,
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
@@ -355,9 +376,8 @@ def invoke_patch_reviewer(
             temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
-        tools=patch_reviewer_tools(board.spec.target_repo_path),
+        tools=[*patch_reviewer_tools(board.spec.target_repo_path), _answer_tool(PatchReview)],
         system_prompt=patch_reviewer_system_prompt,
-        response_format=PatchReview,
         name=PATCH_REVIEWER_AGENT_NAME,
     )
     config = _invoke_config(

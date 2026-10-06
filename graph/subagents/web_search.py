@@ -80,7 +80,7 @@ class WebSearchToolContext:
     def _stop(self, status: str, reason: str) -> dict[str, Any]:
         return {
             "status": status,
-            "message": f"{reason} Do not call more tools: write the ResearchDigest now with the notes you have.",
+            "message": f"{reason} Do not search or read more: call the ResearchDigest tool now with the notes you have.",
         }
 
     def _take_page(self) -> dict[str, Any] | None:

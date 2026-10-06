@@ -15,6 +15,8 @@ precision. You read code with tools but do not modify files or run tests.
 
 # PatchReview output
 
+Finish by calling the `PatchReview` tool; its arguments are your answer (never write the review as text):
+
 | Field | Notes |
 |-------|--------|
 | `items` | One per patched file |
