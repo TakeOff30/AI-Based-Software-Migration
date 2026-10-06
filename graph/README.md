@@ -70,3 +70,5 @@ board = Blackboard(spec=spec)
 final = orchestrator_workflow.invoke({"blackboard": board.model_dump(mode="json")})
 outcome = final.get("outcome")
 ```
+
+**Structured answers.** The web-search agent (`ResearchDigest`) and the patch reviewer (`PatchReview`) are built with `response_format=ToolStrategy(...)`: the final answer is one more tool call, so the agent can search or read first on every provider. Left to LangChain, a model whose profile allows native structured output (OpenRouter's Nemotron) is asked for JSON on every call, and the web-search agent answered with empty notes without searching; Ollama models got the tool strategy.

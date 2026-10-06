@@ -6,6 +6,7 @@ import os
 from typing import Any, TypeVar
 
 from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ValidationError
@@ -193,7 +194,7 @@ def invoke_web_search(
         model=make_chat_model(temperature=WEB_SEARCH_TEMPERATURE, num_predict=web_search_num_predict()),
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
-        response_format=ResearchDigest,
+        response_format=ToolStrategy(ResearchDigest),
         middleware=[TransientModelRetry()],
         name=WEB_SEARCH_AGENT_NAME,
     )
@@ -299,7 +300,7 @@ def invoke_patch_reviewer(
         ),
         tools=patch_reviewer_tools(),
         system_prompt=patch_reviewer_system_prompt,
-        response_format=PatchReview,
+        response_format=ToolStrategy(PatchReview),
         middleware=[TransientModelRetry()],
         name=PATCH_REVIEWER_AGENT_NAME,
     )
