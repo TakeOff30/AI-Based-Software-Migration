@@ -9,7 +9,7 @@ Two properties shape the design:
   run performs no network I/O at all and prints the same candidates byte for byte.
 - **No LLM by default.** Candidates come from data records: OSV advisory ranges, the
   co-migration prior and Libraries.io. Every substitute cites the record behind it.
-  Ordering is a deterministic formula over security metrics.
+  Ordering is deterministic: API fit first, then a formula over security metrics.
 
 ## LLM discovery is disabled by default
 
@@ -64,6 +64,14 @@ The pipeline does not guarantee safety. It reports measured columns.
    Python matches `API::moduleImport`; Java matches calls into the artifact's own
    packages, which are read from its jar because coordinates do not imply package
    names (`org.apache.httpcomponents:httpclient` ships `org.apache.http`).
+   `Ecosystem.used_members` turns the rows into the member list the gate measures
+   coverage against. For PyPI it keeps only rows whose `apiPath` is an attribute
+   chain from the library's own import (`moduleImport("yaml").getMember("safe_load")`).
+   The query also reaches returned values, subclasses, annotated instances and other
+   libraries' nodes, which put `dict.get` under PyYAML and pydantic model fields
+   under FastAPI (51 members, 17 of them FastAPI's). Instance methods such as
+   `FastAPI().include_router` are dropped with them. Flask < 1.0's `flask.ext.*`
+   namespace is a plain attribute chain, so extension members still count as Flask's.
 2. **Candidate providers** (`providers.py`). Each implements `CandidateProvider` from
    `pipeline.py` and returns candidates plus the `Evidence` they cite:
 
@@ -89,11 +97,18 @@ The pipeline does not guarantee safety. It reports measured columns.
    its kind and label; sources and evidence are unioned.
 5. **Analogical gate (no LLM)** — drops `UNRELATED`, uncited, yanked and typosquat
    candidates, and anything below `min_coverage`. Coverage is measured against the
-   candidate's real API surface (griffe for PyPI, `javap` for Maven). A proposed API
-   mapping is *verified* against that surface, so an invented target is rejected.
+   candidate's real API surface (griffe for PyPI, `javap` for Maven), leaving out
+   copies of other libraries the candidate ships under a `vendor` or `vendored`
+   package (dynaconf bundles ruamel.yaml and scored 1.0 against PyYAML through it).
+   A proposed API mapping is *verified* against that surface, so an invented target
+   is rejected.
    The co-migration prior is recorded here as `prior_support`.
-6. **Security ranking (no LLM)** — columns are min-max normalised, flipped where
-   larger means safer, and weighted. Ties break on coverage, then prior, then name.
+6. **Ranking (no LLM)** — candidates are grouped into coverage bands of 0.1, best fit
+   first, so a library that cannot replace the source never wins on security alone.
+   A version candidate whose surface could not be extracted counts as a full fit: it
+   is the source library itself. Inside a band, security columns are min-max
+   normalised, flipped where larger means safer, and weighted. Ties break on exact
+   coverage, then prior, then name.
 
 `CandidateRetrievalPipeline.trace()` returns every stage's output, dropped candidates
 and their drop reasons included; `run()` returns the top `k` and the evidence they cite.

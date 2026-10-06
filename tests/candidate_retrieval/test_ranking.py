@@ -232,6 +232,38 @@ class TestSecurityScore:
 
         assert [c.ref.name for c in ranked] == ["zzz", "aaa"]
 
+    def test_a_better_fit_outranks_a_safer_candidate(self):
+        """numpy matched PyYAML's `load` and `dump` by name and won on popularity alone."""
+        popular = candidate("numpy", features=CandidateFeatures(dependents=168192))
+        fitting = candidate("ruamel-yaml", features=CandidateFeatures(dependents=7516))
+        popular.gate.api_coverage = 0.2
+        fitting.gate.api_coverage = 0.9
+
+        ranked = SecurityScorer().rank([popular, fitting])
+
+        assert [c.ref.name for c in ranked] == ["ruamel-yaml", "numpy"]
+
+    def test_within_a_coverage_band_the_safer_candidate_wins(self):
+        safer = candidate("safer", features=CandidateFeatures(vd_cvss=0.0))
+        riskier = candidate("riskier", features=CandidateFeatures(vd_cvss=9.8))
+        safer.gate.api_coverage = 0.91
+        riskier.gate.api_coverage = 0.99
+
+        ranked = SecurityScorer().rank([riskier, safer])
+
+        assert [c.ref.name for c in ranked] == ["safer", "riskier"]
+
+    def test_an_unmeasured_version_candidate_ranks_as_a_full_fit(self):
+        """PyYAML 5.4's surface cannot be built, but it is the same library as the source."""
+        upgrade = candidate("pyyaml", kind="version", evidence=(), version="5.4")
+        upgrade.gate.api_coverage_measured = False
+        substitute = candidate("ruamel-yaml")
+        substitute.gate.api_coverage = 0.9
+
+        ranked = SecurityScorer().rank([substitute, upgrade])
+
+        assert [c.ref.name for c in ranked] == ["pyyaml", "ruamel-yaml"]
+
     def test_weights_change_the_order(self):
         heavy_deps = candidate(
             "heavy", features=CandidateFeatures(vd_cvss=1.0, transitive_count=100)

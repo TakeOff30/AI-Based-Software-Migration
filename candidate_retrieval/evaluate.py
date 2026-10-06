@@ -293,7 +293,7 @@ def usage_members(
     except (subprocess.CalledProcessError, ValueError, OSError) as exc:
         logger.error("CodeQL failed on %s: %s", repo, exc)
         rows, status = [], "error"
-    members = sorted({row["memberName"] for row in rows if row.get("memberName")})
+    members = ecosystem.used_members(rows, ref)
     info = {
         "status": status,
         "rows": len(rows),

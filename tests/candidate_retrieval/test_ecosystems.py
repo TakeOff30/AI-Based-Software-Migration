@@ -51,6 +51,53 @@ class TestPyPICodePrefixes:
         ]
 
 
+def usage_row(member: str, api_path: str | None = None) -> dict[str, str]:
+    row = {"filePath": "app.py", "startLine": "1", "endLine": "1", "memberName": member}
+    if api_path is not None:
+        row["apiPath"] = api_path
+    return row
+
+
+class TestUsedMembers:
+    def test_pypi_keeps_attribute_chains_from_the_librarys_own_import(self):
+        rows = [
+            usage_row("safe_load", 'moduleImport("yaml").getMember("safe_load")'),
+            usage_row("SafeConstructor", 'moduleImport("yaml").getMember("constructor").getMember("SafeConstructor")'),
+            usage_row("safe_load", 'moduleImport("yaml").getMember("safe_load")'),
+        ]
+
+        members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "pyyaml", "3.12"))
+
+        assert members == ["SafeConstructor", "safe_load"]
+
+    @pytest.mark.parametrize(
+        "member,api_path",
+        [
+            # a method of the dict that yaml.load returned
+            ("get", 'moduleImport("yaml").getMember("load").getReturn().getMember("get")'),
+            # a field of the app's own pydantic model, reached while walking from fastapi
+            ("password", 'moduleImport("pydantic").getMember("BaseModel").getASubclass().getAnnotatedInstance().getMember("password")'),
+            ("custom", 'moduleImport("yaml").getMember("YAMLObject").getASubclass().getMember("custom")'),
+        ],
+    )
+    def test_pypi_drops_members_that_are_not_the_librarys_api(self, member, api_path):
+        members = PyPIEcosystem().used_members(
+            [usage_row(member, api_path)], PackageRef("pypi", "pyyaml", "3.12")
+        )
+
+        assert members == []
+
+    def test_maven_rows_carry_no_api_path_and_are_all_kept(self):
+        """The Java query already matches only calls into the artifact's own packages."""
+        rows = [usage_row("execute"), usage_row("HttpClients.createDefault")]
+
+        members = MavenEcosystem(class_lister=StubClassLister([])).used_members(
+            rows, PackageRef("maven", "org.apache.httpcomponents:httpclient", "4.5.13")
+        )
+
+        assert members == ["HttpClients.createDefault", "execute"]
+
+
 class TestPackageRoots:
     def test_collapses_subpackages_under_their_ancestor(self):
         entries = [

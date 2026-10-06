@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 from packaging.version import InvalidVersion, Version
@@ -81,6 +82,19 @@ class PyPIEcosystem(Ecosystem):
 
     def purl_path(self, ref: PackageRef) -> str:
         return self.canonical(ref.name)
+
+    def used_members(self, rows: list[dict[str, str]], ref: PackageRef) -> list[str]:
+        """Only members reached by attribute access from the library's own import.
+
+        The query also follows returned values, subclasses and annotated instances, so
+        `yaml.load(f).get` and a pydantic model's `password` field would otherwise count
+        as the library's API. Instance methods (`FastAPI().include_router`) go too.
+        """
+        roots = "|".join(re.escape(prefix) for prefix in self.code_prefixes(ref))
+        attribute_chain = re.compile(rf'moduleImport\("(?:{roots})"\)(?:\.getMember\("[^"]+"\))+')
+        return super().used_members(
+            [row for row in rows if attribute_chain.fullmatch(row.get("apiPath") or "")], ref
+        )
 
     def codeql_query(self, prefixes: list[str]) -> str:
         roots = ", ".join(f'"{prefix}"' for prefix in validated_prefixes(prefixes))

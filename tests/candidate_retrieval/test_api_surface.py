@@ -59,6 +59,19 @@ class TestCoverage:
     def test_an_empty_surface_covers_nothing(self):
         assert coverage(["read_csv"], {}) == 0.0
 
+    def test_a_vendored_copy_of_another_library_is_not_the_candidates_api(self):
+        """dynaconf ships ruamel.yaml under `dynaconf.vendor`, which made it a 1.0 match for PyYAML."""
+        surface = {
+            path: ApiObject(path, "function")
+            for path in (
+                "dynaconf.vendor.ruamel.yaml.main.safe_load",
+                "botocore.vendored.requests.get",
+                "dynaconf.DataDict.get",
+            )
+        }
+
+        assert coverage(["safe_load", "get"], surface) == 0.5
+
 
 class TestVerifyMapping:
     def test_keeps_targets_that_exist(self):

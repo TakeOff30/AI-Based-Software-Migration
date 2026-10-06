@@ -110,6 +110,10 @@ class Ecosystem(ABC):
         nearest fixed release is a comparison rather than a judgement.
         """
 
+    def used_members(self, rows: list[dict[str, str]], ref: PackageRef) -> list[str]:
+        """The distinct members of `ref`'s own API that the CodeQL usage rows name."""
+        return sorted({row["memberName"] for row in rows if row.get("memberName")})
+
     def codeql_pack_dir(self) -> Path:
         return CODEQL_PACK_ROOT / self.codeql_language
 

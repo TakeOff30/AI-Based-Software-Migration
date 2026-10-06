@@ -52,6 +52,14 @@ def _as_payload(surface: dict[str, ApiObject]) -> dict:
     }
 
 
+#: Packages that ship a copy of another library under these names (`dynaconf.vendor.ruamel`).
+_VENDORED_SEGMENTS = frozenset({"vendor", "vendored"})
+
+
+def _own_paths(surface: dict[str, ApiObject]) -> list[str]:
+    return [path for path in surface if _VENDORED_SEGMENTS.isdisjoint(path.split("."))]
+
+
 def matches(member: str, path: str) -> bool:
     """Whether a CodeQL member name refers to `path`.
 
@@ -62,10 +70,10 @@ def matches(member: str, path: str) -> bool:
 
 
 def coverage(members: list[str], surface: dict[str, ApiObject]) -> float:
-    """Share of the source's used API members that exist in `surface`."""
+    """Share of the source's used API members that the candidate itself exposes."""
     if not members:
         return 0.0
-    paths = list(surface)
+    paths = _own_paths(surface)
     covered = sum(1 for member in set(members) if any(matches(member, p) for p in paths))
     return covered / len(set(members))
 
@@ -74,11 +82,12 @@ def verify_mapping(
     mapping: dict[str, str],
     surface: dict[str, ApiObject],
 ) -> dict[str, str]:
-    """Keep only proposed targets that really exist in the candidate's API."""
+    """Keep only proposed targets that really exist in the candidate's own API."""
+    paths = _own_paths(surface)
     return {
         member: target
         for member, target in mapping.items()
-        if target in surface or any(matches(target, path) for path in surface)
+        if any(matches(target, path) for path in paths)
     }
 
 

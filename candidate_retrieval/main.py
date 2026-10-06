@@ -303,7 +303,7 @@ def main() -> int:
         ecosystem,
         store,
         prior=_load_prior(args),
-        source_members=[row["memberName"] for row in codeql_rows if row.get("memberName")],
+        source_members=ecosystem.used_members(codeql_rows, ref),
         config=ranking_config,
         extra_providers=[llm] if llm else None,
     )
