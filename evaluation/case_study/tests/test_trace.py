@@ -153,3 +153,20 @@ def test_each_test_round_file_holds_the_full_output_the_pipeline_reported(tmp_pa
     handler.on_tool_end(ToolMessage(content=json.dumps(payload), tool_call_id="c1"), run_id=reviewer)
 
     assert (tmp_path / "run" / "test_round1.txt").read_text() == full
+
+
+def test_saved_prompts_keep_the_tool_call_links(tmp_path: Path) -> None:
+    """A saved conversation must replay: an AI turn keeps its tool calls, a tool result its call id."""
+    import json
+
+    handler, _ = _handler(tmp_path)
+    llm = uuid4()
+    call = {"name": "web_search", "args": {"query": "httpx auth"}, "id": "c1", "type": "tool_call"}
+    history = [HumanMessage(content="go"), AIMessage(content="", tool_calls=[call]),
+               ToolMessage(content="{}", tool_call_id="c1", name="web_search")]
+    handler.on_chat_model_start({}, [history], run_id=llm, parent_run_id=None, metadata={"lc_agent_name": "web-search-agent"})
+    handler.on_llm_end(_llm_result(), run_id=llm)
+
+    prompt = json.loads((tmp_path / "run" / "messages" / f"{llm}.json").read_text())["prompt"]
+    assert prompt[1]["tool_calls"][0]["id"] == "c1" and prompt[1]["tool_calls"][0]["args"] == {"query": "httpx auth"}
+    assert prompt[2]["tool_call_id"] == "c1" and prompt[2]["name"] == "web_search"

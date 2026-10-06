@@ -415,7 +415,8 @@ evaluation/results/case_study/<study>/
                              abort_reason, budget_exceeded, llm_calls, pipeline_tests_passed,
                              oracle_wall_time_s, oracle_timed_out, error
     trace.jsonl              llm_call / tool_call / node_span / test_round records
-    messages/<call_id>.json  prompt and response of every LLM call, secrets redacted
+    messages/<call_id>.json  prompt (with tool calls and tool call ids, so it replays), response,
+                             reasoning and tool calls of every LLM call, secrets redacted
     state_updates.jsonl      the two graph node updates (baseline_tests, deep_orchestrator)
     baseline_tests.txt       test output before migration (the pipeline keeps the tail)
     test_round<k>.txt        full test output of the k-th retry round (the agents get a short tail)

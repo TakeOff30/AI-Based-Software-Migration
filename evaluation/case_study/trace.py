@@ -135,6 +135,17 @@ def _tool_payload(output: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _prompt_entry(message: Any) -> dict[str, Any]:
+    """One message as saved: with the links (tool calls, tool call id) a replay needs."""
+    entry: dict[str, Any] = {"type": getattr(message, "type", type(message).__name__), "content": getattr(message, "content", str(message))}
+    if getattr(message, "tool_calls", None):
+        entry["tool_calls"] = message.tool_calls
+    if getattr(message, "tool_call_id", None):
+        entry["tool_call_id"] = message.tool_call_id
+        entry["name"] = getattr(message, "name", None)
+    return entry
+
+
 class TraceCallbackHandler(BaseCallbackHandler):
     """Turns LangChain callback events into `llm_call`, `tool_call` and `node_span` records."""
 
@@ -231,11 +242,7 @@ class TraceCallbackHandler(BaseCallbackHandler):
     # -- LLM calls --------------------------------------------------------------
 
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, tags=None, metadata=None, **kwargs):
-        prompt = [
-            {"type": getattr(m, "type", type(m).__name__), "content": getattr(m, "content", str(m))}
-            for batch in messages
-            for m in batch
-        ]
+        prompt = [_prompt_entry(m) for batch in messages for m in batch]
         self._start("llm_call", run_id, parent_run_id, metadata, prompt=prompt)
 
     def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, tags=None, metadata=None, **kwargs):
