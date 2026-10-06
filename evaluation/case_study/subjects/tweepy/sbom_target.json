@@ -1,18 +1,45 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "tweepy",
+      "version": "4.17.0",
+      "bom-ref": "pkg:pypi/tweepy@4.17.0"
+    }
+  },
   "components": [
     {
       "type": "library",
       "name": "httpx",
       "version": "0.28.1",
-      "purl": "pkg:pypi/httpx@0.28.1"
+      "purl": "pkg:pypi/httpx@0.28.1",
+      "bom-ref": "pkg:pypi/httpx@0.28.1"
     },
     {
       "type": "library",
       "name": "oauthlib",
       "version": "3.3.1",
-      "purl": "pkg:pypi/oauthlib@3.3.1"
+      "purl": "pkg:pypi/oauthlib@3.3.1",
+      "bom-ref": "pkg:pypi/oauthlib@3.3.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:pypi/tweepy@4.17.0",
+      "dependsOn": [
+        "pkg:pypi/httpx@0.28.1",
+        "pkg:pypi/oauthlib@3.3.1"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/httpx@0.28.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/oauthlib@3.3.1",
+      "dependsOn": []
     }
   ]
 }

@@ -122,7 +122,9 @@ goes through `requests-oauthlib` (OAuth 1 and OAuth 2). The `asynchronous/` pack
 
 **The migration.** Replace `requests` and `requests-oauthlib` with `httpx` and `oauthlib` in
 `tweepy/`. `oauthlib` is already a dependency and does the OAuth work; `requests-oauthlib` was only
-the glue to `requests`. The async client (`tweepy/asynchronous/`) already signs requests with
+the glue to `requests`. The SBOM pair records this: in the source `oauthlib` is reached only through
+`requests-oauthlib`, in the target tweepy depends on it directly, so the diff lists it as `promoted`
+and the agents are told to use it. The async client (`tweepy/asynchronous/`) already signs requests with
 `oauthlib.oauth1.Client.sign` and sends them with aiohttp, which is the pattern to follow. Base commit `c1978d6` (2026-07-02). Upstream
 never did this migration.
 

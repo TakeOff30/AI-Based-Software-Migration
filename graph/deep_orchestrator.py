@@ -219,6 +219,7 @@ def _substitution_task(spec) -> dict[str, Any]:
             "replace": list(spec.source_libraries),
             "with": list(spec.target_libraries),
             "added": dict(diff.added),
+            "now_direct": dict(diff.promoted),
             "removed": dict(diff.removed),
             "upgraded": {name: f"{c.from_version} -> {c.to_version}" for name, c in diff.upgraded.items()},
         }

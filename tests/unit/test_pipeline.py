@@ -175,6 +175,7 @@ def test_substitution_tells_the_orchestrator_what_replaces_what():
         "replace": ["requests", "requests-oauthlib"],
         "with": ["httpx", "oauthlib"],
         "added": {"httpx": "0.28.1"},
+        "now_direct": {},
         "removed": {"requests": "2.34.2", "requests-oauthlib": "2.0.0"},
         "upgraded": {},
     }
