@@ -68,10 +68,6 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
     "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
-    # Nemotron reasons before every answer. Unset, the client drops that reasoning, so each
-    # call of the fixer's loop started without its earlier plan and re-read the same lines
-    # (api.py lines 1-20 six times in one round). Applies to Ollama and OpenRouter.
-    "LLM_REASONING": "true",
     # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
     # up to 32k output tokens a real call can take 4-5 minutes.
     "LLM_TIMEOUT": "600",
@@ -85,9 +81,21 @@ CASE_STUDY_PROFILE: dict[str, str] = {
 }
 
 
-def apply_agent_profile(env: MutableMapping[str, str]) -> None:
-    """Override the agents' limits in `env` with the case-study profile."""
+#: `--reasoning` -> `LLM_REASONING`. A per-model choice, so not in the fixed profile: Nemotron
+#: reasons before every answer and, unless the client keeps that reasoning, each call of the
+#: fixer's loop started without its plan (api.py lines 1-20 read six times in one round); with
+#: reasoning on, Gemini 2.5 Flash-Lite sent malformed tool calls (5 of 16 calls, 0 of 16 off).
+REASONING_SETTINGS = {"on": "true", "off": "false", "default": None}
+
+
+def apply_agent_profile(env: MutableMapping[str, str], *, reasoning: str = "default") -> None:
+    """Override the agents' limits in `env` with the case-study profile and the reasoning choice."""
     env.update(CASE_STUDY_PROFILE)
+    setting = REASONING_SETTINGS[reasoning]
+    if setting is None:
+        env.pop("LLM_REASONING", None)
+    else:
+        env["LLM_REASONING"] = setting
 
 
 def _agent_limits() -> dict[str, int | None]:
@@ -123,6 +131,7 @@ def build_study_config(
     round_maxfail: int | None,
     model_cutoff: str | None,
     price_list: str | None,
+    reasoning: str = "default",
 ) -> StudyConfig:
     sha, dirty = git_state(REPO_ROOT)
     llm = load_llm_settings()
@@ -138,6 +147,7 @@ def build_study_config(
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
         environment_profile=dict(CASE_STUDY_PROFILE),
+        llm_reasoning=reasoning,
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
         model_knowledge_cutoff=model_cutoff,
@@ -181,13 +191,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--files-medium-max", type=int, default=TierThresholds().files_medium_max)
     parser.add_argument("--r-easy-max", type=int, default=TierThresholds().r_easy_max)
     parser.add_argument("--r-medium-max", type=int, default=TierThresholds().r_medium_max)
+    parser.add_argument(
+        "--reasoning",
+        choices=sorted(REASONING_SETTINGS),
+        default="default",
+        help="Keep the model's reasoning between calls (on), disable it (off), or use the provider default",
+    )
     parser.add_argument("--allow-dirty", action="store_true", help="Run with uncommitted pipeline changes (recorded)")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    apply_agent_profile(os.environ)
+    apply_agent_profile(os.environ, reasoning=args.reasoning)
     subject_path = _subject_path(args.subject, args.subjects_dir)
     subject = Subject.load(subject_path)
     study_dir = args.results_root / args.study
@@ -209,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         round_maxfail=args.round_maxfail or None,
         model_cutoff=args.model_cutoff,
         price_list=args.price_list,
+        reasoning=args.reasoning,
     )
     if current.pipeline_dirty and not args.allow_dirty and not args.measure_only:
         print("The pipeline working tree has uncommitted changes. Commit them, or pass --allow-dirty.", file=sys.stderr)

@@ -44,6 +44,8 @@ class StudyConfig(BaseModel):
     #: Environment variables the run CLI sets for every run (`run.CASE_STUDY_PROFILE`):
     #: budget, output guard, search engines and pacing, reasoning mode.
     environment_profile: dict[str, str] = Field(default_factory=dict)
+    #: `--reasoning`: on, off, or the provider default (`LLM_REASONING`).
+    llm_reasoning: str = "default"
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
     model_knowledge_cutoff: str | None = None
@@ -65,6 +67,7 @@ class StudyConfig(BaseModel):
             "round_maxfail",
             "agent_limits",
             "environment_profile",
+            "llm_reasoning",
             "code_retrieval_limits",
             "snapshot_id",
             "model_knowledge_cutoff",

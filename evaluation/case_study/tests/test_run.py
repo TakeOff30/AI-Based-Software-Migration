@@ -38,3 +38,16 @@ def test_profile_lifts_the_recursion_limit_of_every_agent(monkeypatch):
         monkeypatch.setenv(key, value)
 
     assert web_search_recursion_limit() >= 10_000 and patch_reviewer_recursion_limit() >= 10_000
+
+
+def test_reasoning_is_chosen_per_run_not_fixed_in_the_profile():
+    """Nemotron needs its reasoning kept; with reasoning on, Gemini 2.5 Flash-Lite sent malformed tool calls."""
+    assert "LLM_REASONING" not in CASE_STUDY_PROFILE
+
+    on, off, default = {}, {}, {"LLM_REASONING": "true"}
+    apply_agent_profile(on, reasoning="on")
+    apply_agent_profile(off, reasoning="off")
+    apply_agent_profile(default, reasoning="default")
+
+    assert on["LLM_REASONING"] == "true" and off["LLM_REASONING"] == "false"
+    assert "LLM_REASONING" not in default

@@ -92,12 +92,14 @@ at a time until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`. With the library
 engines blocked this host after a burst of queries and two of three searches came back empty; at
 one query every 4 s Yandex and Bing answered every query.
 
-**Reasoning kept across calls.** The profile sets `LLM_REASONING=true`. Nemotron reasons before
-every answer; unset, the client drops that reasoning (Ollama returns it in a field `ChatOllama`
-ignores, OpenRouter in fields `ChatOpenAI` ignores), so every call of the fixer's loop started
-without its earlier plan and re-read the same lines. With it, the reasoning is sent back with each
-message and saved in `messages/<call_id>.json` as `reasoning`. On OpenRouter the pipeline uses
-`ChatOpenRouter` (`langchain-openrouter`) for this.
+**Reasoning, chosen per run.** `--reasoning on|off|default` sets `LLM_REASONING` and is recorded in
+`study.json` as `llm_reasoning`. It is not part of the fixed profile because the right choice depends
+on the model. Nemotron reasons before every answer; unless the client keeps that reasoning (`on`),
+each call of the fixer's loop started without its plan and re-read the same lines, so Nemotron runs
+use `--reasoning on`. With reasoning on, Gemini 2.5 Flash-Lite sent malformed tool calls
+(`MALFORMED_FUNCTION_CALL`, 5 of 16 calls; 0 of 16 without), so Gemini runs use `default`. Kept
+reasoning is saved in `messages/<call_id>.json` as `reasoning`; on OpenRouter the pipeline uses
+`ChatOpenRouter` (`langchain-openrouter`) for it.
 
 **Timeouts and retries.** The profile sets `LLM_TIMEOUT=600`: the 180 s of `pipeline.toml` cut
 off a certbot fixer call, and with long reasoning and up to 32k output tokens a call can take 4-5
