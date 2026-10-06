@@ -352,7 +352,7 @@ def build_orchestrator_agent(
         tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
         system_prompt=orchestrator_system_prompt,
         subagents=subagents,
-        middleware=[TransientModelRetry()],
+        middleware=[TransientModelRetry(on_exhausted="raise")],
         name="migration_orchestrator",
     )
 

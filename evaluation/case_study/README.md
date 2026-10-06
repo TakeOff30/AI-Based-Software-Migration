@@ -425,8 +425,9 @@ evaluation/results/case_study/<study>/
 
 `termination_reason` is one of `success`, `pipeline_abort` (the orchestrator stopped on its own),
 `max_retries` (fixer budget used up), `llm_budget` (LLM-call budget used up), `recursion_limit`,
-`test_timeout`, `llm_timeout`, `harness_error`, `infra_fail`. The first five are pipeline outcomes.
-The last four are infrastructure and are rerun. An `oracle_timeout` in the journal means the
+`test_timeout`, `llm_timeout`, `llm_unavailable` (the model provider kept failing or refused the call,
+e.g. a used-up quota), `harness_error`, `infra_fail`. The first five are pipeline outcomes.
+The last five are infrastructure and are rerun. An `oracle_timeout` in the journal means the
 harness's final test run hit `test_timeout_s`; it is also infrastructure and is rerun.
 
 ## 8. Operating rules

@@ -161,3 +161,30 @@ def test_a_budget_stop_inside_a_model_call_is_not_turned_into_a_reply():
     agent = create_agent(model=OverBudget(messages=iter([])), tools=[], middleware=[TransientModelRetry(initial_delay=0)])
     with pytest.raises(BudgetExceeded):
         agent.invoke({"messages": [HumanMessage(content="task")]})
+
+
+def test_an_ollama_internal_server_error_without_status_is_retryable():
+    import ollama
+
+    from utils.agent_middleware import is_retryable_model_error
+
+    assert is_retryable_model_error(ollama.ResponseError("Internal Server Error (ref: 6006b831)", -1))
+
+
+def test_the_orchestrator_raises_once_retries_are_exhausted():
+    """A provider that stays down must fail the run, not end it as a pipeline decision."""
+    import httpx
+    import pytest
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from utils.agent_middleware import TransientModelRetry
+
+    class DeadModel(GenericFakeChatModel):
+        def _generate(self, *args, **kwargs):
+            raise httpx.ConnectError("refused")
+
+    agent = create_agent(model=DeadModel(messages=iter([])), tools=[],
+                         middleware=[TransientModelRetry(initial_delay=0, on_exhausted="raise")])
+    with pytest.raises(httpx.ConnectError):
+        agent.invoke({"messages": [HumanMessage(content="task")]})

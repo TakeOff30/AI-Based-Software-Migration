@@ -76,6 +76,13 @@ def _git(args: list[str], cwd: Path) -> str:
 # --- classification ---------------------------------------------------------------
 
 
+def _provider_failure(error: BaseException) -> bool:
+    """The model provider refused or failed the call (quota, overload, network): rerun the run."""
+    from utils.agent_middleware import is_retryable_model_error
+
+    return isinstance(error, Exception) and (is_retryable_model_error(error) or type(error).__name__ == "ResponseError")
+
+
 def termination_reason(outcome: PipelineOutcome | None, error: BaseException | None, *, test_timed_out: bool) -> str:
     """One fixed label per run for why it stopped; decides the 'stopped early' codebook entries."""
     if error is not None:
@@ -85,6 +92,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
             return "recursion_limit"
         if "timeout" in name.lower() or "timed out" in text:
             return "llm_timeout"
+        if _provider_failure(error):
+            return "llm_unavailable"
         return "harness_error"
     if test_timed_out:
         return "test_timeout"

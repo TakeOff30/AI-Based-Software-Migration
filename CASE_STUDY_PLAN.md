@@ -297,8 +297,8 @@ residual reference a leftover and a completeness failure. The scorer applies thi
 - **Termination reason**, one fixed label per run, recorded by the runner: `success`,
   `pipeline_abort` (the orchestrator stopped on its own), `max_retries` (fixer budget used up),
   `llm_budget` (LLM-call budget used up), `recursion_limit`, `test_timeout`, `llm_timeout`,
-  `harness_error`, `infra_fail`. The first five are pipeline outcomes; the last four are
-  infrastructure and are rerun (§10).
+  `llm_unavailable` (model provider kept failing or refused), `harness_error`, `infra_fail`. The
+  first five are pipeline outcomes; the last five are infrastructure and are rerun (§10).
 - **Convergence vs. oscillation.** One failure signature per retry round from the `test_round`
   records of the trace: does the failing-test set shrink, or repeat; is the same patch emitted twice.
   Retry rounds stop after 25 failures (§8), so a round's failing set is a sample when more than 25
@@ -549,7 +549,7 @@ TimeMachine-bench operate, and it is what makes the cost curves attributable to 
   cells are rerun.
 - **Infrastructure failures are rerun, pipeline failures are not.** Infrastructure means: Docker
   or network errors, a harness bug, a host timeout (`termination_reason ∈ {test_timeout,
-  llm_timeout, harness_error, infra_fail}`). "The pipeline did not manage to migrate" is never
+  llm_timeout, llm_unavailable, harness_error, infra_fail}`). "The pipeline did not manage to migrate" is never
   infrastructure. Reruns go through `--rerun REASON`, which writes the journal line.
 - **Study journal** `journal.jsonl`: one line per event, with timestamp, subject, what happened,
   what was done, why. This is the chain of evidence a reader can follow from raw files to each

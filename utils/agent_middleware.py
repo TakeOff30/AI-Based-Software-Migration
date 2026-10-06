@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import httpx
 from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_config
@@ -31,7 +31,9 @@ class TransientModelRetry(AgentMiddleware):
 
     ```
     try the call; on a retryable error wait (initial_delay, doubling) and try again
-    still failing after max_retries  -> answer with an AI message naming the error (ends the loop)
+    still failing after max_retries  -> answer with an AI message naming the error (ends the loop),
+                                        or raise with on_exhausted="raise" (the orchestrator: a
+                                        provider that stays down must fail the run)
     any other error (BudgetExceeded) -> raise
     ```
 
@@ -41,8 +43,16 @@ class TransientModelRetry(AgentMiddleware):
     swallow the budget stop.
     """
 
-    def __init__(self, *, max_retries: int = 2, initial_delay: float = 5.0, max_delay: float = 60.0) -> None:
+    def __init__(
+        self,
+        *,
+        max_retries: int = 2,
+        initial_delay: float = 5.0,
+        max_delay: float = 60.0,
+        on_exhausted: Literal["reply", "raise"] = "reply",
+    ) -> None:
         super().__init__()
+        self.on_exhausted = on_exhausted
         self.max_retries = max_retries
         self.initial_delay = initial_delay
         self.max_delay = max_delay
@@ -56,6 +66,8 @@ class TransientModelRetry(AgentMiddleware):
                 if not is_retryable_model_error(exc):
                     raise
                 if attempt == self.max_retries:
+                    if self.on_exhausted == "raise":
+                        raise
                     return ModelResponse(result=[AIMessage(
                         content=f"Model call failed after {attempt + 1} attempts: {type(exc).__name__}: {exc}"
                     )])

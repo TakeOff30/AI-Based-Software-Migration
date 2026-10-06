@@ -98,6 +98,8 @@ uses it to stage the patches of a batch the reviewer sent back.
 try the call; on a retryable error (is_retryable_model_error: transport error, timeout,
     429, 5xx, OpenRouter relay errors) wait and try again, doubling the wait
 still failing after max_retries -> reply with an AI message naming the error (the loop ends)
+    (on_exhausted="raise" re-raises instead; the orchestrator uses it so a provider
+     that stays down fails the run)
 any other error, e.g. BudgetExceeded -> raise
 ```
 

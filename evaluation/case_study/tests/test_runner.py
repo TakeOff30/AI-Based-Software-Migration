@@ -39,6 +39,10 @@ def test_termination_reason_labels():
     assert termination_reason(_outcome("abort"), None, test_timed_out=True) == "test_timeout"
     assert termination_reason(None, RuntimeError("Recursion limit of 48 reached"), test_timed_out=False) == "recursion_limit"
     assert termination_reason(None, TimeoutError("read timed out"), test_timed_out=False) == "llm_timeout"
+    import ollama
+
+    quota = ollama.ResponseError("You reached the Free usage limit", 429)
+    assert termination_reason(None, quota, test_timed_out=False) == "llm_unavailable"
     assert termination_reason(None, ValueError("x"), test_timed_out=False) == "harness_error"
     assert termination_reason(PipelineOutcome(outcome=None), None, test_timed_out=False) == "harness_error"
 

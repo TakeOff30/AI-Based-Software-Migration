@@ -346,6 +346,7 @@ _TRANSIENT_PROVIDER_MARKERS = (
     "A Timeout Occurred",            # OpenRouter 504 gateway timeout
     "'code': 504",
     "'code': 502",
+    "Internal Server Error",         # Ollama cloud error sent inside the stream (status -1)
 )
 _RETRY_BACKOFF_SECONDS = (5, 20)
 
