@@ -20,9 +20,10 @@ from utils.agent_utils import tool_guard
 class StagedWorkspace:
     """Files the fixer edited this round, keyed by the path it used, with their staged content."""
 
-    #: Lines an `old_string` may span. Asked to rewrite whole files, Nemotron sent 650-line
-    #: old_strings that never matched exactly: six of six failed, at ~12k output tokens each.
-    MAX_EDIT_LINES = 60
+    #: Above this many lines a failed edit is told to go in pieces. Nemotron sent whole
+    #: 650-line files as old_string and none matched (six of six, ~12k output tokens each);
+    #: Gemini sends whole functions that do match, so size alone is no reason to refuse.
+    LARGE_EDIT_LINES = 60
     #: Lines one `read_file` call returns. A whole 4,000-line module is ~34k tokens, and every
     #: read stays in the agent's context for the rest of the round.
     MAX_READ_LINES = 400
@@ -76,22 +77,11 @@ class StagedWorkspace:
         """Replace the single occurrence of ``old_string`` with ``new_string`` in ``file_path``.
 
         The edit applies on top of your earlier edits, and ``read_file`` shows it afterwards.
-        ``old_string`` must match the file as ``read_file`` returns it now and span at most 60
-        lines: one edit per change. Returns the diff of this edit, or ``reason`` on error:
-        ``file_not_found``, ``old_string_not_found``, ``old_string_too_long``,
-        ``already_applied``, ``ambiguous_old_string``, ``no_change``, ``invalid_args``.
+        ``old_string`` must match the file as ``read_file`` returns it now; prefer one edit per
+        change. Returns the diff of this edit, or ``reason`` on error: ``file_not_found``,
+        ``old_string_not_found``, ``already_applied``, ``ambiguous_old_string``, ``no_change``,
+        ``invalid_args``.
         """
-        span = old_string.count("\n") + 1
-        if span > self.MAX_EDIT_LINES:
-            return {
-                "status": "error",
-                "reason": "old_string_too_long",
-                "message": (
-                    f"old_string spans {span} lines; at most {self.MAX_EDIT_LINES} are accepted. Make one "
-                    "compute_diff per change, with the lines you change and a little context."
-                ),
-                "file_path": file_path,
-            }
         with self._lock:
             content = self._current(file_path)
             if content is None:
@@ -99,6 +89,12 @@ class StagedWorkspace:
             result, merged = replace_once(content, file_path, old_string, new_string)
             if merged is not None:
                 self._staged[file_path] = merged
+        span = old_string.count("\n") + 1
+        if result.get("reason") == "old_string_not_found" and span > self.LARGE_EDIT_LINES:
+            result["message"] += (
+                f" old_string spans {span} lines: copying that many exactly is error-prone. Make one "
+                f"compute_diff per change, at most {self.LARGE_EDIT_LINES} lines each."
+            )
         return result
 
     def stage(self, file_path: str, content: str) -> None:

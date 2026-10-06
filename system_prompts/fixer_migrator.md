@@ -60,8 +60,8 @@ change through `compute_diff` tool calls.
   it so far, and each `compute_diff` applies on top of the earlier ones. Several edits to one
   file are fine; together they become that file's patch.
 - `old_string` must match the file as `read_file` returns it now, exactly (enough context to
-  be unique). Keep it to the lines you change plus a little context: at most 60 lines, one
-  `compute_diff` per change. Never rewrite a whole file in one call.
+  be unique). Prefer the lines you change plus a little context, one `compute_diff` per
+  change; a long `old_string` must be copied exactly, and never rewrite a whole file in one call.
 - If the tool returns `already_applied`, the edit is already staged — move on, do not retry it.
 - If it returns `old_string_not_found` with `first_difference`, that line of your
   `old_string` differs from the file: fix that line and send the edit again.

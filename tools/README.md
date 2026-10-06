@@ -39,8 +39,8 @@ changed_files()  -> {file: staged content} for files that now differ from disk
 ```
 
 So the fixer sees its own edits, a repeated edit returns `already_applied`, and edits that
-overlap combine. The fixer's `compute_diff` refuses an `old_string` of more than `MAX_EDIT_LINES` (60) lines with
-`old_string_too_long`. `stage(file, content)` starts a round from given content: the fixer uses it for
+overlap combine. When an `old_string` of more than `LARGE_EDIT_LINES` (60) lines does not match, the error also
+tells the fixer to edit in pieces; a long `old_string` that matches is applied. `stage(file, content)` starts a round from given content: the fixer uses it for
 the patches of a batch the reviewer sent back. `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note
 to read other parts by range, and answers a repeated read of an unchanged window with a short
 note instead of the content again: whole reads of a 4,000-line module cost ~34k tokens each and

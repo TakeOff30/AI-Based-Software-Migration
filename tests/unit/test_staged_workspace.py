@@ -168,13 +168,23 @@ def test_an_unmatched_block_points_at_the_first_line_that_differs(tmp_path):
     assert result["first_difference"] == {"line": 3, "file_has": "    y = 2", "old_string_has": "    y = 3"}
 
 
-def test_an_edit_spanning_too_many_lines_is_refused_with_the_reason(tmp_path):
+def test_a_large_edit_that_matches_is_applied(tmp_path):
+    """Gemini sends whole functions as one edit; refusing them by size lost 12 of 17 edits."""
+    path = tmp_path / "big.py"
+    text = "".join(f"line {i}\n" for i in range(1, 200))
+    path.write_text(text, encoding="utf-8")
+    ws = StagedWorkspace()
+
+    assert ws.compute_diff(str(path), text, text.replace("line 5\n", "line five\n"))["status"] == "success"
+
+
+def test_a_large_edit_that_does_not_match_is_told_to_edit_in_pieces(tmp_path):
     """Nemotron sent whole 650-line files as old_string; six of six failed to match."""
     path = tmp_path / "big.py"
     text = "".join(f"line {i}\n" for i in range(1, 200))
     path.write_text(text, encoding="utf-8")
 
-    result = StagedWorkspace().compute_diff(str(path), text, text.replace("line 5\n", "line five\n"))
+    result = StagedWorkspace().compute_diff(str(path), text.replace("line 150", "line 15O"), "x\n")
 
-    assert result["reason"] == "old_string_too_long"
-    assert str(StagedWorkspace.MAX_EDIT_LINES) in result["message"]
+    assert result["reason"] == "old_string_not_found" and result["first_difference"]["line"] == 150
+    assert str(StagedWorkspace.LARGE_EDIT_LINES) in result["message"]
