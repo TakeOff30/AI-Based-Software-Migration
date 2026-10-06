@@ -80,6 +80,8 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     "PATCH_REVIEWER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "ORCHESTRATOR_RECURSION_LIMIT": "100000",
     "CODE_MIGRATOR_RECURSION_LIMIT": "100000",
+    "WEB_SEARCH_RECURSION_LIMIT": "100000",
+    "PATCH_REVIEWER_RECURSION_LIMIT": "100000",
 }
 
 
@@ -91,6 +93,7 @@ def apply_agent_profile(env: MutableMapping[str, str]) -> None:
 def _agent_limits() -> dict[str, int | None]:
     # Imported lazily: graph modules build LLM clients at import time.
     from graph.deep_orchestrator import max_resumes, orchestrator_recursion_limit, orchestrator_tool_call_repair_attempts
+    from graph.orchestrator_delegate import patch_reviewer_recursion_limit, web_search_recursion_limit
     from graph.subagents.patch_reviewer import patch_reviewer_num_predict
     from graph.subagents.web_search import web_search_num_predict
     from graph.subgraphs.fixer_graph import fixer_empty_reply_retries, fixer_num_predict, migrator_recursion_limit
@@ -101,6 +104,8 @@ def _agent_limits() -> dict[str, int | None]:
         "patch_reviewer_num_predict": patch_reviewer_num_predict(),
         "orchestrator_recursion_limit": orchestrator_recursion_limit(),
         "fixer_recursion_limit": migrator_recursion_limit(),
+        "web_search_recursion_limit": web_search_recursion_limit(),
+        "patch_reviewer_recursion_limit": patch_reviewer_recursion_limit(),
         "fixer_empty_reply_retries": fixer_empty_reply_retries(),
         "orchestrator_max_resumes": max_resumes(),
         "tool_call_repair_attempts": orchestrator_tool_call_repair_attempts(),

@@ -74,7 +74,7 @@ mounted tree at test time, so a dependency the migration adds or bumps takes eff
 additionally installs under its own constraints file, `tools/requirements.txt`, as its CI does.
 
 **No per-agent limits, except a runaway guard.** The case study measures what the agents can do
-in a realistic setting, so `run.py` lifts the agents' recursion limits out of reach
+in a realistic setting, so `run.py` lifts the recursion limits of all four agents out of reach
 (`run.CASE_STUDY_PROFILE`). Their output caps (`FIXER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`,
 `PATCH_REVIEWER_NUM_PREDICT`) are raised from 4,096 to 32,768 tokens per call
 (`run.RUNAWAY_OUTPUT_TOKENS`). At 4,096 Nemotron spent every call thinking and never wrote an edit.

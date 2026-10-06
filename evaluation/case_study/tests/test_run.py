@@ -26,3 +26,15 @@ def test_profile_raises_the_llm_call_budget_for_real_world_migrations(monkeypatc
 
     limits = load_budget_limits()
     assert (limits.llm_calls_limit, limits.fixer_iterations_limit) == (500, 20)
+
+
+def test_profile_lifts_the_recursion_limit_of_every_agent(monkeypatch):
+    """A certbot web search died at the 32-step limit the profile had left in place."""
+    from graph.orchestrator_delegate import patch_reviewer_recursion_limit, web_search_recursion_limit
+
+    env: dict[str, str] = {}
+    apply_agent_profile(env)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    assert web_search_recursion_limit() >= 10_000 and patch_reviewer_recursion_limit() >= 10_000

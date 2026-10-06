@@ -54,6 +54,14 @@ def _recursion_limit(env_key: str, default: int) -> int:
     return max(12, int(os.getenv(env_key, str(default))))
 
 
+def web_search_recursion_limit() -> int:
+    return _recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 32)
+
+
+def patch_reviewer_recursion_limit() -> int:
+    return _recursion_limit("PATCH_REVIEWER_RECURSION_LIMIT", 16)
+
+
 def _invoke_config(
     tracker: BudgetTracker,
     *,
@@ -191,7 +199,7 @@ def invoke_web_search(
     )
     config = _invoke_config(
         tracker,
-        recursion_limit=_recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 32),
+        recursion_limit=web_search_recursion_limit(),
         agent_name=WEB_SEARCH_AGENT_NAME,
         callbacks=callbacks,
     )
@@ -297,7 +305,7 @@ def invoke_patch_reviewer(
     )
     config = _invoke_config(
         tracker,
-        recursion_limit=_recursion_limit("PATCH_REVIEWER_RECURSION_LIMIT", 16),
+        recursion_limit=patch_reviewer_recursion_limit(),
         agent_name=PATCH_REVIEWER_AGENT_NAME,
         callbacks=callbacks,
     )
