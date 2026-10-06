@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from langchain.agents.structured_output import ToolStrategy
 from langchain_core.tools import StructuredTool
 
 from graph.blackboard_utils import merge_patch_review
@@ -47,7 +46,7 @@ def build_patch_reviewer_subagent(repo_root: Path | str) -> dict[str, Any]:
         ),
         "system_prompt": patch_reviewer_system_prompt,
         "tools": patch_reviewer_tools(repo_root),
-        "response_format": ToolStrategy(PatchReview),
+        "response_format": PatchReview,
     }
 
 

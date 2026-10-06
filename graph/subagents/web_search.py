@@ -8,7 +8,6 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain.agents.structured_output import ToolStrategy
 from langchain_core.tools import StructuredTool
 
 from graph.blackboard_utils import merge_research
@@ -173,7 +172,7 @@ def build_web_search_subagent() -> dict[str, Any]:
         ),
         "system_prompt": web_search_system_prompt,
         "tools": web_search_tools(WebSearchToolContext()),
-        "response_format": ToolStrategy(ResearchDigest),
+        "response_format": ResearchDigest,
     }
 
 

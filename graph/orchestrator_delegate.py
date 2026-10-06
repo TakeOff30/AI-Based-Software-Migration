@@ -6,7 +6,6 @@ import os
 from typing import Any, TypeVar
 
 from langchain.agents import create_agent
-from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, ValidationError
@@ -249,9 +248,7 @@ def invoke_web_search(
         model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
         tools=web_search_tools(WebSearchToolContext()),
         system_prompt=web_search_system_prompt,
-        # A call to a schema-named tool, not provider-native JSON: gpt-oss answered the native
-        # format in Markdown, while its tool-call arguments are JSON.
-        response_format=ToolStrategy(ResearchDigest),
+        response_format=ResearchDigest,
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
@@ -360,7 +357,7 @@ def invoke_patch_reviewer(
         ),
         tools=patch_reviewer_tools(board.spec.target_repo_path),
         system_prompt=patch_reviewer_system_prompt,
-        response_format=ToolStrategy(PatchReview),
+        response_format=PatchReview,
         name=PATCH_REVIEWER_AGENT_NAME,
     )
     config = _invoke_config(
