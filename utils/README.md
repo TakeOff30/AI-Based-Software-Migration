@@ -91,3 +91,16 @@ repeat left seven of eight files untouched.
 `changed_source_lines(diff)` lists the source lines a single-file diff changes. `apply_unified_diff(source, diff)`
 applies one in memory and returns None when a context or removed line does not match; the fixer
 uses it to stage the patches of a batch the reviewer sent back.
+
+`TransientModelRetry(max_retries=2, initial_delay=5)` wraps every model call of the four agents:
+
+```
+try the call; on a retryable error (is_retryable_model_error: transport error, timeout,
+    429, 5xx, OpenRouter relay errors) wait and try again, doubling the wait
+still failing after max_retries -> reply with an AI message naming the error (the loop ends)
+any other error, e.g. BudgetExceeded -> raise
+```
+
+LangChain's `ModelRetryMiddleware` is not used: with `on_failure="continue"` it also turns
+errors it does not retry into a reply, which would swallow the budget stop.
+

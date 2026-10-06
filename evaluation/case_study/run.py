@@ -72,6 +72,9 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # LangChain drops, so each call of the fixer's loop started without its earlier plan and
     # re-read the same lines (api.py lines 1-20 six times in one round).
     "OLLAMA_REASONING": "true",
+    # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
+    # up to 32k output tokens a real call can take 4-5 minutes.
+    "LLM_TIMEOUT": "600",
     "FIXER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "WEB_SEARCH_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "PATCH_REVIEWER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),

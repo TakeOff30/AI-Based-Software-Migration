@@ -97,3 +97,67 @@ def test_the_guard_ends_a_real_agent_loop():
     blocked = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.content.startswith("Not run")]
     assert len(tool_runs) == 3 and len(blocked) == 2
     assert result["messages"][-1].content.startswith("Stopped")
+
+
+def test_transient_model_errors_are_retryable_and_budget_stops_are_not():
+    import httpx
+    import ollama
+
+    from utils.agent_middleware import is_retryable_model_error
+    from utils.budget_tracker import BudgetExceeded, BudgetLimits
+    from models import Blackboard
+    from tests.conftest import minimal_migration_spec
+
+    assert is_retryable_model_error(httpx.ReadTimeout("timed out"))
+    assert is_retryable_model_error(ollama.ResponseError("busy", 503))
+    assert is_retryable_model_error(ollama.ResponseError("slow down", 429))
+    assert not is_retryable_model_error(ollama.ResponseError("bad request", 400))
+    assert not is_retryable_model_error(ValueError("bad tool args"))
+    board = Blackboard(spec=minimal_migration_spec())
+    assert not is_retryable_model_error(BudgetExceeded("llm_calls", limits=BudgetLimits(), board=board))
+
+
+def test_a_model_call_that_times_out_is_retried_and_a_lasting_failure_ends_the_loop_quietly():
+    import httpx
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from utils.agent_middleware import TransientModelRetry
+
+    class FlakyModel(GenericFakeChatModel):
+        failures: int = 0
+
+        def _generate(self, *args, **kwargs):
+            if self.failures:
+                self.failures -= 1
+                raise httpx.ReadTimeout("timed out")
+            return super()._generate(*args, **kwargs)
+
+    def run(failures: int):
+        model = FlakyModel(messages=iter([AIMessage(content="done")]), failures=failures)
+        agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
+        return agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1]
+
+    assert run(failures=1).content == "done"
+    assert "ReadTimeout" in run(failures=10).content
+
+
+def test_a_budget_stop_inside_a_model_call_is_not_turned_into_a_reply():
+    import pytest
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from models import Blackboard
+    from tests.conftest import minimal_migration_spec
+    from utils.agent_middleware import TransientModelRetry
+    from utils.budget_tracker import BudgetExceeded, BudgetLimits
+
+    board = Blackboard(spec=minimal_migration_spec())
+
+    class OverBudget(GenericFakeChatModel):
+        def _generate(self, *args, **kwargs):
+            raise BudgetExceeded("llm_calls", limits=BudgetLimits(), board=board)
+
+    agent = create_agent(model=OverBudget(messages=iter([])), tools=[], middleware=[TransientModelRetry(initial_delay=0)])
+    with pytest.raises(BudgetExceeded):
+        agent.invoke({"messages": [HumanMessage(content="task")]})

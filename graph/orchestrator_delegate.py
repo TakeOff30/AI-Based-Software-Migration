@@ -39,6 +39,7 @@ from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
+from utils.agent_middleware import TransientModelRetry
 from utils.agent_utils import invoke_with_provider_retry, make_chat_model
 from utils.budget_tracker import BudgetTracker
 
@@ -185,6 +186,7 @@ def invoke_web_search(
         tools=web_search_tools(),
         system_prompt=web_search_system_prompt,
         response_format=ResearchDigest,
+        middleware=[TransientModelRetry()],
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
@@ -290,6 +292,7 @@ def invoke_patch_reviewer(
         tools=patch_reviewer_tools(),
         system_prompt=patch_reviewer_system_prompt,
         response_format=PatchReview,
+        middleware=[TransientModelRetry()],
         name=PATCH_REVIEWER_AGENT_NAME,
     )
     config = _invoke_config(

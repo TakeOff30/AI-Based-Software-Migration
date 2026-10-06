@@ -3,10 +3,65 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+import time
+from typing import Any, Callable
 
-from langchain.agents.middleware import AgentMiddleware, hook_config
+import httpx
+from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_config
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+
+
+def is_retryable_model_error(exc: Exception) -> bool:
+    """Network failures, timeouts, rate limits and server errors of the model provider.
+
+    A budget stop (`BudgetExceeded`) or a bad request is never retried.
+    """
+    from utils.agent_utils import is_transient_provider_error
+
+    if isinstance(exc, httpx.TransportError):
+        return True
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and (status == 429 or status >= 500):
+        return True
+    return type(exc).__name__ in ("APITimeoutError", "APIConnectionError") or is_transient_provider_error(exc)
+
+
+class TransientModelRetry(AgentMiddleware):
+    """Retry a model call that failed on the provider's side; let every other error through.
+
+    ```
+    try the call; on a retryable error wait (initial_delay, doubling) and try again
+    still failing after max_retries  -> answer with an AI message naming the error (ends the loop)
+    any other error (BudgetExceeded) -> raise
+    ```
+
+    Ending quietly keeps the agent's work: a certbot fixer round lost the edits of three
+    files to one 180 s read timeout. LangChain's `ModelRetryMiddleware` cannot be used: with
+    `on_failure="continue"` it also turns errors it does not retry into a reply, which would
+    swallow the budget stop.
+    """
+
+    def __init__(self, *, max_retries: int = 2, initial_delay: float = 5.0, max_delay: float = 60.0) -> None:
+        super().__init__()
+        self.max_retries = max_retries
+        self.initial_delay = initial_delay
+        self.max_delay = max_delay
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        delay = self.initial_delay
+        for attempt in range(self.max_retries + 1):
+            try:
+                return handler(request)
+            except Exception as exc:
+                if not is_retryable_model_error(exc):
+                    raise
+                if attempt == self.max_retries:
+                    return ModelResponse(result=[AIMessage(
+                        content=f"Model call failed after {attempt + 1} attempts: {type(exc).__name__}: {exc}"
+                    )])
+                time.sleep(delay)
+                delay = min(delay * 2, self.max_delay)
+        raise AssertionError("unreachable")
 
 
 def _failed(message: ToolMessage) -> bool:

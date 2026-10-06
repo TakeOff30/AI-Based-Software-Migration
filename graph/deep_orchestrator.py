@@ -26,6 +26,7 @@ from graph.subagents.patch_reviewer import build_patch_reviewer_subagent
 from graph.subagents.web_search import build_web_search_subagent
 from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
+from utils.agent_middleware import TransientModelRetry
 from utils.agent_utils import (
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
@@ -351,6 +352,7 @@ def build_orchestrator_agent(
         tools=build_orchestrator_tools(board, tracker, callbacks=callbacks),
         system_prompt=orchestrator_system_prompt,
         subagents=subagents,
+        middleware=[TransientModelRetry()],
         name="migration_orchestrator",
     )
 

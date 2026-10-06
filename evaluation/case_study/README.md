@@ -97,6 +97,12 @@ every answer; unset, Ollama returns that reasoning in a field LangChain drops, s
 fixer's loop started without its earlier plan and re-read the same lines. With it, the reasoning is
 sent back with each message and saved in `messages/<call_id>.json` as `reasoning`.
 
+**Timeouts and retries.** The profile sets `LLM_TIMEOUT=600`: the 180 s of `pipeline.toml` cut
+off a certbot fixer call, and with long reasoning and up to 32k output tokens a call can take 4-5
+minutes. Every agent retries a model call that fails on the provider's side twice
+(`utils.agent_middleware.TransientModelRetry`) and then ends its loop with an error message, so a
+fixer round keeps its staged edits.
+
 `study.json` records the whole profile as `environment_profile`, held fixed like the other fields.
 
 **Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`

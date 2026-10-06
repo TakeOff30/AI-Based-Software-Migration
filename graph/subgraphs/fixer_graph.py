@@ -31,7 +31,7 @@ from utils.agent_utils import (
     invoke_with_provider_retry,
     make_chat_model,
 )
-from utils.agent_middleware import RepeatedFailingCallGuard
+from utils.agent_middleware import RepeatedFailingCallGuard, TransientModelRetry
 from utils.budget_tracker import BudgetTracker
 from utils.unified_diff import apply_unified_diff
 
@@ -132,7 +132,7 @@ def _build_fixer_migrator_agent(workspace: StagedWorkspace):
         ),
         tools=fixer_migrator_tools(workspace),
         system_prompt=fixer_migrator_system_prompt,
-        middleware=[RepeatedFailingCallGuard()],
+        middleware=[TransientModelRetry(), RepeatedFailingCallGuard()],
         name="fixer_migrator_agent",
     )
 
