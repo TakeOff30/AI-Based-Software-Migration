@@ -27,6 +27,7 @@ from tools.repo_scope import FixerWorkingCopy
 from utils.agent_utils import (
     AGENT_TEMPERATURE,
     DEFAULT_SUBAGENT_NUM_PREDICT,
+    close_dangling_tool_calls,
     extract_first_json_object,
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
@@ -133,15 +134,37 @@ def _build_fixer_migrator_agent(repo_root: Path | str):
     )
 
 
+#: `__start__` plus a few compute_diff rounds and the closing reply.
+_STEP_CAP_REPAIR_RECURSION_LIMIT = 12
+
+_STEP_CAP_REPAIR_MESSAGE = (
+    "Your step budget for this pass is spent. Do not read or list more files: call compute_diff now "
+    "for each change the failing tests and the manifest require, using what you have already read."
+)
+
+
 def _invoke_migrator_collecting_messages(
     agent: Any,
     user_message: str,
     invoke_config: dict[str, Any],
 ) -> list[BaseMessage]:
-    """Full message state of the run, so every ``compute_diff`` tool result is kept."""
+    """Full message state of the run, so every ``compute_diff`` tool result is kept.
+
+    A pass the step cap stops before any edit continues for one short turn on its own
+    conversation: a fresh retry pass started from the bare task and read the same files again
+    (Gemini 3.8 Flash: five passes of ~20 reads on one task, never an edit).
+    """
     inputs = {"messages": [{"role": "user", "content": user_message}]}
     run = stream_agent_to_completion(agent, inputs, invoke_config, agent_name="fixer_migrator_agent")
-    return run.state.get("messages") or []
+    messages = run.state.get("messages") or []
+    if not run.recursion_limit_hit or collect_migrator_findings(messages)["essential_tool_outputs"]:
+        return messages
+    repair_inputs = {
+        "messages": [*close_dangling_tool_calls(messages), HumanMessage(content=_STEP_CAP_REPAIR_MESSAGE)]
+    }
+    repair_config = {**invoke_config, "recursion_limit": _STEP_CAP_REPAIR_RECURSION_LIMIT}
+    repair = stream_agent_to_completion(agent, repair_inputs, repair_config, agent_name="fixer_migrator_agent")
+    return repair.state.get("messages") or repair_inputs["messages"]
 
 
 def _failing_test_run(state: FixerGraphState) -> dict[str, Any] | None:

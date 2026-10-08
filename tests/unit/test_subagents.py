@@ -617,6 +617,75 @@ def test_invoke_migrator_collecting_messages_keeps_partial_on_recursion():
     assert len(findings["essential_tool_outputs"]) == 1
 
 
+def _read_call_turn(call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "read_file", "args": {"file_path": "app/x.py"}, "id": call_id}],
+    )
+
+
+class _StepCapAgent:
+    """First run reads until the step cap stops it; later runs replay ``repair_states``."""
+
+    def __init__(self, repair_states):
+        self.calls = []
+        self._repair_states = repair_states
+
+    def stream(self, inputs, config, *, stream_mode=None):
+        self.calls.append((inputs, config))
+        if len(self.calls) == 1:
+            read = ToolMessage(content='{"status": "success"}', tool_call_id="r1", name="read_file")
+            yield {"messages": [HumanMessage(content="task"), _read_call_turn("r1"), read, _read_call_turn("r2")]}
+            raise GraphRecursionError("limit")
+        yield from self._repair_states(inputs["messages"])
+
+
+def test_step_cap_without_edits_continues_the_pass_instead_of_discarding_its_reads():
+    """Gemini 3.8 Flash read ~20 files per pass, hit the step cap, and every retry pass started
+    from the bare task again (django-swingtime: 5 passes, 72 reads, no edit)."""
+    edit = _compute_diff_tool_message("cd1", "app/x.py")
+    agent = _StepCapAgent(lambda messages: iter([{"messages": [*messages, edit]}]))
+
+    messages = _invoke_migrator_collecting_messages(agent, "task", {"recursion_limit": 40, "tags": ["t"]})
+
+    assert len(agent.calls) == 2
+    repair_inputs, repair_config = agent.calls[1]
+    sent = repair_inputs["messages"]
+    assert [type(m) for m in sent] == [HumanMessage, AIMessage, ToolMessage, AIMessage, ToolMessage, HumanMessage]
+    assert sent[4].tool_call_id == "r2"  # the call the stop left unanswered is closed
+    assert "compute_diff" in sent[-1].content
+    assert repair_config["recursion_limit"] < 40 and repair_config["tags"] == ["t"]
+    assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 1
+
+
+def test_step_cap_after_an_edit_needs_no_extra_turn():
+    edit = _compute_diff_tool_message("cd1", "app/x.py")
+
+    class _EditedThenCapped:
+        calls = 0
+
+        def stream(self, _inputs, _config, *, stream_mode=None):
+            self.calls += 1
+            yield {"messages": [HumanMessage(content="task"), edit, _read_call_turn("r2")]}
+            raise GraphRecursionError("limit")
+
+    agent = _EditedThenCapped()
+    messages = _invoke_migrator_collecting_messages(agent, "task", {"recursion_limit": 40})
+    assert agent.calls == 1
+    assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 1
+
+
+def test_step_cap_hit_again_in_the_extra_turn_returns_what_the_pass_has():
+    def capped_again(messages):
+        yield {"messages": [*messages, _read_call_turn("r3")]}
+        raise GraphRecursionError("limit")
+
+    agent = _StepCapAgent(capped_again)
+    messages = _invoke_migrator_collecting_messages(agent, "task", {"recursion_limit": 40})
+    assert len(agent.calls) == 2
+    assert collect_migrator_findings(messages)["essential_tool_outputs"] == []
+
+
 import pytest
 
 
