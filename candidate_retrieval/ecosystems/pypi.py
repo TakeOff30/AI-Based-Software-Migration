@@ -6,7 +6,7 @@ from typing import ClassVar
 from packaging.version import InvalidVersion, Version
 
 from candidate_retrieval.ecosystems.base import Ecosystem, PackageRef, validated_prefixes
-from utils.code_retrieval import import_name_for
+from utils.code_retrieval import dotted_api_path, import_name_for
 
 #: Every *use* of a member, not only calls. Restricting this to `getACall()` missed
 #: `from numpy import NaN` — a constant is never called — and a benchmark migration
@@ -84,16 +84,32 @@ class PyPIEcosystem(Ecosystem):
         return self.canonical(ref.name)
 
     def used_members(self, rows: list[dict[str, str]], ref: PackageRef) -> list[str]:
-        """Only members reached by attribute access from the library's own import.
+        """Dotted paths from the library's own import, reached by attribute access only.
 
         The query also follows returned values, subclasses and annotated instances, so
         `yaml.load(f).get` and a pydantic model's `password` field would otherwise count
-        as the library's API. Instance methods (`FastAPI().include_router`) go too.
+        as the library's API. Instance methods (`FastAPI().include_router`) go too. The
+        query keeps them because the migration reviewer needs them as breaking-change
+        surface. It also reports every node of a chain, so `responses` is dropped where
+        `responses.HTMLResponse` is used on the same line.
         """
         roots = "|".join(re.escape(prefix) for prefix in self.code_prefixes(ref))
-        attribute_chain = re.compile(rf'moduleImport\("(?:{roots})"\)(?:\.getMember\("[^"]+"\))+')
+        attribute_chain = re.compile(rf'moduleImport\("(?P<root>{roots})"\)(?:\.getMember\("[^"]+"\))+')
+        paths_by_line: dict[tuple[str, str], set[str]] = {}
+        for row in rows:
+            api_path = row.get("apiPath") or ""
+            match = attribute_chain.fullmatch(api_path)
+            if match:
+                path = dotted_api_path(api_path).removeprefix(f"{match['root']}.")
+                paths_by_line.setdefault((row["filePath"], row["startLine"]), set()).add(path)
         return super().used_members(
-            [row for row in rows if attribute_chain.fullmatch(row.get("apiPath") or "")], ref
+            [
+                {"memberName": path}
+                for paths in paths_by_line.values()
+                for path in paths
+                if not any(other.startswith(f"{path}.") for other in paths)
+            ],
+            ref,
         )
 
     def codeql_query(self, prefixes: list[str]) -> str:

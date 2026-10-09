@@ -69,12 +69,25 @@ def matches(member: str, path: str) -> bool:
     return path == member or path.endswith(f".{member}")
 
 
+def _matches_at_module_level(member: str, path: str, surface: dict[str, ApiObject]) -> bool:
+    """`member` starts at the source's module level, so it must start at one here too:
+    `yaml.dump` is not covered by `numpy.bool.dump`, a method of a class."""
+    if not matches(member, path):
+        return False
+    container = path[: -len(member)].rstrip(".")
+    return container not in surface or surface[container].kind == "module"
+
+
 def coverage(members: list[str], surface: dict[str, ApiObject]) -> float:
     """Share of the source's used API members that the candidate itself exposes."""
     if not members:
         return 0.0
     paths = _own_paths(surface)
-    covered = sum(1 for member in set(members) if any(matches(member, p) for p in paths))
+    covered = sum(
+        1
+        for member in set(members)
+        if any(_matches_at_module_level(member, path, surface) for path in paths)
+    )
     return covered / len(set(members))
 
 

@@ -59,6 +59,29 @@ class TestCoverage:
     def test_an_empty_surface_covers_nothing(self):
         assert coverage(["read_csv"], {}) == 0.0
 
+    def test_a_method_of_a_class_does_not_cover_a_module_level_member(self):
+        """`yaml.dump` is a module function; `numpy.bool.dump` pickles an array."""
+        surface = {
+            "numpy.bool": ApiObject("numpy.bool", "class"),
+            "numpy.bool.dump": ApiObject("numpy.bool.dump", "function"),
+            "numpy.load": ApiObject("numpy.load", "function"),
+        }
+
+        assert coverage(["dump", "load"], surface) == 0.5
+
+    def test_a_qualified_member_matches_the_same_path_under_any_module(self):
+        """FastAPI's `responses.HTMLResponse` is Starlette's, re-exported."""
+        surface = {
+            "starlette.responses": ApiObject("starlette.responses", "module"),
+            "starlette.responses.HTMLResponse": ApiObject("starlette.responses.HTMLResponse", "class"),
+            "litestar.Response.HTMLResponse": ApiObject("litestar.Response.HTMLResponse", "attribute"),
+        }
+
+        assert coverage(["responses.HTMLResponse"], surface) == 1.0
+        assert coverage(["Response.HTMLResponse"], surface) == 1.0
+        assert coverage(["HTMLResponse"], {"litestar.Response.HTMLResponse": surface["litestar.Response.HTMLResponse"],
+                                           "litestar.Response": ApiObject("litestar.Response", "class")}) == 0.0
+
     def test_a_vendored_copy_of_another_library_is_not_the_candidates_api(self):
         """dynaconf ships ruamel.yaml under `dynaconf.vendor`, which made it a 1.0 match for PyYAML."""
         surface = {

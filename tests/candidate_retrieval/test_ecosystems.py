@@ -51,24 +51,28 @@ class TestPyPICodePrefixes:
         ]
 
 
-def usage_row(member: str, api_path: str | None = None) -> dict[str, str]:
-    row = {"filePath": "app.py", "startLine": "1", "endLine": "1", "memberName": member}
+def usage_row(member: str, api_path: str | None = None, line: str = "1") -> dict[str, str]:
+    row = {"filePath": "app.py", "startLine": line, "endLine": line, "memberName": member}
     if api_path is not None:
         row["apiPath"] = api_path
     return row
 
 
+def chain(root: str, *members: str) -> str:
+    return f'moduleImport("{root}")' + "".join(f'.getMember("{m}")' for m in members)
+
+
 class TestUsedMembers:
-    def test_pypi_keeps_attribute_chains_from_the_librarys_own_import(self):
+    def test_pypi_reports_the_dotted_path_from_the_import_root(self):
         rows = [
-            usage_row("safe_load", 'moduleImport("yaml").getMember("safe_load")'),
-            usage_row("SafeConstructor", 'moduleImport("yaml").getMember("constructor").getMember("SafeConstructor")'),
-            usage_row("safe_load", 'moduleImport("yaml").getMember("safe_load")'),
+            usage_row("safe_load", chain("yaml", "safe_load")),
+            usage_row("SafeConstructor", chain("yaml", "constructor", "SafeConstructor"), line="2"),
+            usage_row("safe_load", chain("yaml", "safe_load"), line="3"),
         ]
 
         members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "pyyaml", "3.12"))
 
-        assert members == ["SafeConstructor", "safe_load"]
+        assert members == ["constructor.SafeConstructor", "safe_load"]
 
     @pytest.mark.parametrize(
         "member,api_path",
@@ -86,6 +90,27 @@ class TestUsedMembers:
         )
 
         assert members == []
+
+    def test_pypi_keeps_the_most_specific_path_of_each_use(self):
+        """`from fastapi.responses import HTMLResponse` yields a row for `responses` too."""
+        rows = [
+            usage_row("responses", chain("fastapi", "responses"), line="3"),
+            usage_row("HTMLResponse", chain("fastapi", "responses", "HTMLResponse"), line="3"),
+            usage_row("HTTPException", chain("fastapi", "HTTPException"), line="3"),
+            usage_row("security", chain("fastapi", "security"), line="9"),
+            usage_row("security", chain("fastapi", "security"), line="12"),
+        ]
+
+        members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "fastapi", "0.141.1"))
+
+        assert members == ["HTTPException", "responses.HTMLResponse", "security"]
+
+    def test_pypi_does_not_collapse_names_that_only_share_a_prefix_string(self):
+        rows = [usage_row("load", chain("yaml", "load")), usage_row("load_all", chain("yaml", "load_all"))]
+
+        members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "pyyaml", "3.12"))
+
+        assert members == ["load", "load_all"]
 
     def test_maven_rows_carry_no_api_path_and_are_all_kept(self):
         """The Java query already matches only calls into the artifact's own packages."""

@@ -294,12 +294,13 @@ def usage_members(
         logger.error("CodeQL failed on %s: %s", repo, exc)
         rows, status = [], "error"
     members = ecosystem.used_members(rows, ref)
+    member_names = {member.rsplit(".", 1)[-1] for member in members}
     info = {
         "status": status,
         "rows": len(rows),
         "members": len(members),
         "source_apis": len(expected),
-        "source_apis_found": sum(member in members for member in expected),
+        "source_apis_found": sum(api in member_names for api in expected),
         "fallback": not members,
     }
     return (members or expected), info

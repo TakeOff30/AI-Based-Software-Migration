@@ -70,8 +70,13 @@ The pipeline does not guarantee safety. It reports measured columns.
    The query also reaches returned values, subclasses, annotated instances and other
    libraries' nodes, which put `dict.get` under PyYAML and pydantic model fields
    under FastAPI (51 members, 17 of them FastAPI's). Instance methods such as
-   `FastAPI().include_router` are dropped with them. Flask < 1.0's `flask.ext.*`
-   namespace is a plain attribute chain, so extension members still count as Flask's.
+   `FastAPI().include_router` are dropped with them; the query itself keeps them,
+   because the migration reviewer (`graph/codeql_code_reviewer.py`) runs the same
+   query and needs them as breaking-change surface. Each member is the dotted path
+   from the import root (`responses.HTMLResponse`), and the query's row for every
+   shorter node of the chain on the same line (`responses`) is dropped. Flask < 1.0's
+   `flask.ext.*` namespace is a plain attribute chain, so extension members still
+   count as Flask's.
 2. **Candidate providers** (`providers.py`). Each implements `CandidateProvider` from
    `pipeline.py` and returns candidates plus the `Evidence` they cite:
 
@@ -97,7 +102,10 @@ The pipeline does not guarantee safety. It reports measured columns.
    its kind and label; sources and evidence are unioned.
 5. **Analogical gate (no LLM)** — drops `UNRELATED`, uncited, yanked and typosquat
    candidates, and anything below `min_coverage`. Coverage is measured against the
-   candidate's real API surface (griffe for PyPI, `javap` for Maven), leaving out
+   candidate's real API surface (griffe for PyPI, `javap` for Maven). A member must
+   start at module level there too: `yaml.dump` is not covered by `numpy.bool.dump`,
+   a method of a class, but `responses.HTMLResponse` is covered by
+   `starlette.responses.HTMLResponse`. The surface leaves out
    copies of other libraries the candidate ships under a `vendor` or `vendored`
    package (dynaconf bundles ruamel.yaml and scored 1.0 against PyYAML through it).
    A proposed API mapping is *verified* against that surface, so an invented target
