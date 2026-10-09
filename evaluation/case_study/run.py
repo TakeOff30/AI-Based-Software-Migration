@@ -64,10 +64,15 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # The benchmark's 5 fixer rounds fit one-file tasks; on certbot (194 uses in 8 files) a
     # round covered about one file. The call budget above stays the bound on cost.
     "MAX_FIXER_ITERATIONS": "20",
-    # Engines block a host that sends a burst of queries (2 of 3 searches failed in a tweepy
-    # run); at one query every 4 s Yandex and Bing answered every query. Wikipedia is left out.
-    "WEB_SEARCH_BACKENDS": "yandex,bing,duckduckgo,brave",
+    # ddgs 9.16 has no bing or yandex engine any more; naming them made it search "auto"
+    # (Wikipedia first). From this host Yahoo answered 5 of 5 queries, DuckDuckGo 1 of 5,
+    # Brave, Google, Mojeek and Startpage none. Engines also block a burst of queries.
+    "WEB_SEARCH_BACKENDS": "yahoo,duckduckgo",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
+    # Yahoo refused queries in bursts and answered the same query a minute later.
+    "WEB_SEARCH_RETRY_AFTER_S": "20",
+    # Two passes over two paced engines plus the pause must fit in one lookup's deadline.
+    "LOOKUP_TIMEOUT_SECONDS": "90",
     # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
     # up to 32k output tokens a real call can take 4-5 minutes.
     "LLM_TIMEOUT": "600",

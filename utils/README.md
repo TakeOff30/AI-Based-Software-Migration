@@ -88,6 +88,12 @@ The fixer uses it: with the recursion limit lifted, a model resending one failin
 agent did before the stop is kept. Blocking before stopping keeps the round going: on certbot, stopping at the first
 repeat left seven of eight files untouched.
 
+`RepeatedCallGuard(hint=...)` is the variant for an agent whose tools only read (the web-search
+agent): every result counts, not only failures, and the limit is one. A read answers the same the
+second time, so an exact repeat is answered "Not run: this exact call was already made; its
+result is above" plus the hint, and the next repeat ends the loop. Subclasses change two hooks:
+`_counts(tool_message)` (which results count) and `_blocked_text()`.
+
 ## Unified diffs (`unified_diff.py`)
 
 `changed_source_lines(diff)` lists the source lines a single-file diff changes. `apply_unified_diff(source, diff)`

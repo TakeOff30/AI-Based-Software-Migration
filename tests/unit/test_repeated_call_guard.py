@@ -260,3 +260,35 @@ def test_the_model_is_offered_only_the_allowed_tools():
     agent.invoke({"messages": [HumanMessage(content="task")]})
 
     assert offered == [["run_fixer"]]
+
+
+def test_a_read_only_call_made_before_is_not_run_again_even_when_it_succeeded():
+    """The web-search agent re-read the same five pages on every turn, 7k tokens each time."""
+    from utils.agent_middleware import RepeatedCallGuard
+
+    read = {"url": "https://www.python-httpx.org/advanced/clients/"}
+    history = [HumanMessage(content="task"),
+               AIMessage(content="", tool_calls=[{"name": "read_page", "args": read, "id": "r0"}]),
+               ToolMessage(content=json.dumps({"status": "success", "content": "..."}), tool_call_id="r0", name="read_page")]
+    again = AIMessage(content="", tool_calls=[{"name": "read_page", "args": read, "id": "r1"},
+                                              {"name": "read_page", "args": {"url": "https://other.org"}, "id": "r2"}])
+
+    update = RepeatedCallGuard(hint=" Answer now.").after_model({"messages": history + [again]}, runtime=None)
+
+    [blocked] = update["messages"]
+    assert blocked.tool_call_id == "r1" and "already made" in blocked.content and blocked.content.endswith("Answer now.")
+
+
+def test_a_read_only_call_sent_again_after_it_was_blocked_ends_the_loop():
+    from utils.agent_middleware import RepeatedCallGuard
+
+    guard = RepeatedCallGuard(hint="")
+    read = {"url": "https://x.org"}
+    history = [HumanMessage(content="task"),
+               AIMessage(content="", tool_calls=[{"name": "read_page", "args": read, "id": "r0"}]),
+               ToolMessage(content="{}", tool_call_id="r0", name="read_page")]
+    second = AIMessage(content="", tool_calls=[{"name": "read_page", "args": read, "id": "r1"}])
+    history += [second, guard.after_model({"messages": history + [second]}, runtime=None)["messages"][0]]
+    third = AIMessage(content="", tool_calls=[{"name": "read_page", "args": read, "id": "r2"}])
+
+    assert guard.after_model({"messages": history + [third]}, runtime=None)["jump_to"] == "end"

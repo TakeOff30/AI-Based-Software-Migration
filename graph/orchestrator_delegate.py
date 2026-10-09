@@ -36,13 +36,19 @@ from graph.subagent_results import format_subagent_task_message, parse_subagent_
 from graph.migrator_findings import classify_fixer_zero_patch_reason
 from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
+from models.research import research_digest_for
 from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
 )
-from utils.agent_middleware import TransientModelRetry
+from utils.agent_middleware import RepeatedCallGuard, TransientModelRetry
 from utils.agent_utils import invoke_with_provider_retry, make_chat_model
 from utils.budget_tracker import BudgetTracker
+
+WEB_SEARCH_REPEAT_HINT = (
+    " Doing it again will not help: search for something new, or answer with ResearchDigest"
+    " from what you found."
+)
 
 #: Sampling temperatures of the delegated subagents; recorded by the case study.
 WEB_SEARCH_TEMPERATURE = 0.1
@@ -129,8 +135,8 @@ def _repair_message(schema: type[BaseModel], error: str) -> HumanMessage:
         content=(
             f"Your previous response could not be parsed as valid {schema.__name__} JSON.\n"
             f"Validation error:\n{error}\n\n"
-            "Reply with exactly one JSON object matching the schema. "
-            "No markdown fences or prose."
+            f"Answer now by calling the {schema.__name__} tool, or reply with exactly one JSON "
+            "object matching the schema, no markdown fences or prose. Call no other tool."
         )
     )
 
@@ -180,6 +186,15 @@ def _task_message(
     )
 
 
+def _digest_schema(board: Blackboard) -> type[ResearchDigest]:
+    """For a substitution, notes may only name the target libraries and packages the target adds."""
+    spec = board.spec
+    if spec.migration_type != "substitution":
+        return ResearchDigest
+    diff = spec.sbom_diff
+    return research_digest_for(list(dict.fromkeys([*spec.target_libraries, *diff.promoted, *diff.added])))
+
+
 def invoke_web_search(
     board: Blackboard,
     tracker: BudgetTracker,
@@ -190,12 +205,15 @@ def invoke_web_search(
     callbacks: list[BaseCallbackHandler] | None = None,
 ) -> dict[str, Any]:
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
+    schema = _digest_schema(board)
     agent = create_agent(
         model=make_chat_model(temperature=WEB_SEARCH_TEMPERATURE, num_predict=web_search_num_predict()),
-        tools=web_search_tools(),
+        tools=web_search_tools(board.spec.migration_type),
         system_prompt=web_search_system_prompt,
-        response_format=ToolStrategy(ResearchDigest),
-        middleware=[TransientModelRetry()],
+        response_format=ToolStrategy(schema),
+        # Raise once retries run out: a repair turn after a failed call made the model write
+        # a digest from memory, without one search, and the fixer trusted it.
+        middleware=[TransientModelRetry(on_exhausted="raise"), RepeatedCallGuard(hint=WEB_SEARCH_REPEAT_HINT)],
         name=WEB_SEARCH_AGENT_NAME,
     )
     config = _invoke_config(
@@ -214,7 +232,7 @@ def invoke_web_search(
         agent,
         initial_messages=[_task_message(task_json, orchestrator_instructions)],
         config=config,
-        schema=ResearchDigest,
+        schema=schema,
         agent_name=WEB_SEARCH_AGENT_NAME,
     )
     apply_web_search_result(board, digest.model_dump_json())
@@ -222,6 +240,7 @@ def invoke_web_search(
         "status": "ok",
         "subagent": WEB_SEARCH_AGENT_NAME,
         "notes": len(digest.notes),
+        "summary": digest.summary,
     }
 
 

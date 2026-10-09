@@ -31,14 +31,19 @@ def web_search_num_predict() -> int | None:
 WEB_SEARCH_AGENT_NAME = "web-search-agent"
 
 
-def web_search_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(knowledge.fetch_changelog),
-        StructuredTool.from_function(knowledge.web_search),
-    ]
+def web_search_tools(migration_type: str) -> list[StructuredTool]:
+    """A substitution has no version range to look up, so no changelog tool.
+
+    Offered `fetch_changelog` on tweepy, Gemini filled one turn with 757 changelog calls on
+    invented version pairs and the provider failed the turn as a malformed call.
+    """
+    tools = [StructuredTool.from_function(knowledge.web_search), StructuredTool.from_function(knowledge.read_page)]
+    if migration_type == "version":
+        tools.insert(0, StructuredTool.from_function(knowledge.fetch_changelog))
+    return tools
 
 
-def build_web_search_subagent() -> dict[str, Any]:
+def build_web_search_subagent(migration_type: str) -> dict[str, Any]:
     return {
         "name": WEB_SEARCH_AGENT_NAME,
         "description": (
@@ -46,7 +51,7 @@ def build_web_search_subagent() -> dict[str, Any]:
             "Returns ResearchDigest with ApiMigrationNote entries."
         ),
         "system_prompt": web_search_system_prompt,
-        "tools": web_search_tools(),
+        "tools": web_search_tools(migration_type),
         "response_format": ResearchDigest,
     }
 

@@ -44,14 +44,14 @@ class TestLiveDDGSBackend:
 
     def test_maps_ddgs_hits_onto_search_results(self):
         results = self.search_with(
-            [{"title": "Polars", "href": "https://polars.rs", "body": "DataFrames"}]
+            [{"title": "Polars", "href": "https://polars.rs", "body": "DataFrames, a pandas alternative"}]
         )
 
         assert results == [
             SearchResult(
                 title="Polars",
                 url="https://polars.rs",
-                snippet="DataFrames",
+                snippet="DataFrames, a pandas alternative",
                 doc_id=doc_id_for("https://polars.rs"),
             )
         ]
@@ -59,7 +59,7 @@ class TestLiveDDGSBackend:
     def test_live_results_carry_a_citable_doc_id(self):
         """The agents are asked to cite doc_ids, so live mode must supply them too."""
         results = self.search_with(
-            [{"title": "Polars", "href": "https://polars.rs/guide/", "body": "s"}]
+            [{"title": "Polars", "href": "https://polars.rs/guide/", "body": "pandas"}]
         )
 
         # Derived from the URL, so the same citation resolves once the page is frozen.
@@ -67,14 +67,14 @@ class TestLiveDDGSBackend:
         assert "doc_id" in results[0].as_payload()
 
     def test_tolerates_missing_fields(self):
-        assert self.search_with([{}]) == [SearchResult(title="", url="", snippet="")]
+        assert self.search_with([{"title": "pandas"}]) == [SearchResult(title="pandas", url="", snippet="")]
 
     def test_tries_the_configured_engines_in_order_until_one_answers(self, monkeypatch):
         """ddgs queries two engines at once and drops a slow one's answer when the other fails."""
-        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing,brave")
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo,brave")
         answers = {
-            "yandex": RuntimeError("No results found."),
-            "bing": [{"title": "Auth", "href": "https://www.python-httpx.org/advanced/authentication/", "body": "b"}],
+            "yahoo": RuntimeError("No results found."),
+            "duckduckgo": [{"title": "Auth", "href": "https://www.python-httpx.org/advanced/authentication/", "body": "b"}],
         }
 
         def text(query, max_results, backend):
@@ -88,10 +88,10 @@ class TestLiveDDGSBackend:
             results = LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
 
         assert [r.title for r in results] == ["Auth"]
-        assert [c.kwargs["backend"] for c in ddgs_cls.return_value.text.call_args_list] == ["yandex", "bing"]
+        assert [c.kwargs["backend"] for c in ddgs_cls.return_value.text.call_args_list] == ["yahoo", "duckduckgo"]
 
     def test_the_last_error_is_raised_when_no_engine_answers(self, monkeypatch):
-        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing")
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
         with patch("tools.search_backend.DDGS") as ddgs_cls:
             ddgs_cls.return_value.text.side_effect = RuntimeError("No results found.")
             with pytest.raises(RuntimeError):
@@ -104,6 +104,13 @@ class TestLiveDDGSBackend:
             LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
 
         assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "auto"
+
+    def test_an_engine_the_library_does_not_offer_is_refused(self, monkeypatch):
+        """ddgs 9.16 dropped bing and yandex and then searched 'auto' instead, Wikipedia first."""
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,bing")
+
+        with pytest.raises(ValueError, match="bing"):
+            LiveDDGSBackend()
 
     def test_has_no_documents_to_fetch(self):
         assert LiveDDGSBackend().get_document("anything") is None
@@ -316,12 +323,12 @@ def test_engine_requests_are_spaced_by_the_minimum_interval(monkeypatch):
     import time
 
     monkeypatch.setenv("WEB_SEARCH_MIN_INTERVAL_S", "0.2")
-    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yandex,bing")
+    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
     starts: list[float] = []
 
     def text(query, max_results, backend):
         starts.append(time.monotonic())
-        if backend == "yandex":
+        if backend == "yahoo":
             raise RuntimeError("No results found.")
         return [{"title": query, "href": "https://x", "body": ""}]
 
@@ -333,3 +340,53 @@ def test_engine_requests_are_spaced_by_the_minimum_interval(monkeypatch):
 
     gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
     assert len(starts) == 4 and min(gaps) >= 0.19
+
+
+def test_a_search_every_engine_failed_is_asked_again_after_a_pause(monkeypatch):
+    """Yahoo refused queries in bursts: 'No results found' for a query that answered 5 results
+    a minute later."""
+    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
+    monkeypatch.setenv("WEB_SEARCH_RETRY_AFTER_S", "7")
+    pauses: list[float] = []
+    monkeypatch.setattr("tools.search_backend.time.sleep", pauses.append)
+    answers = iter([RuntimeError("No results found."), [{"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": ""}]])
+
+    def text(query, max_results, backend):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with patch("tools.search_backend.DDGS") as ddgs_cls:
+        ddgs_cls.return_value.text.side_effect = text
+        results = LiveDDGSBackend().search("httpx Client", max_results=5)
+
+    assert [r.title for r in results] == ["Clients"] and 7.0 in pauses
+
+
+def test_hits_that_share_no_word_with_the_query_are_dropped(monkeypatch):
+    """Yahoo answered an OAuth query with an adult Reddit thread, and Gemini looped on it."""
+    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
+    hits = [
+        {"title": "Ultrawide porn? : r/ultrawidemasterrace", "href": "https://www.reddit.com/r/ultrawidemasterrace/", "body": "21:9"},
+        {"title": "Requests-OAuthlib: OAuth for Humans", "href": "https://requests-oauthlib.readthedocs.io/", "body": "OAuth1Session"},
+        {"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": "connection pooling"},
+    ]
+    with patch("tools.search_backend.DDGS") as ddgs_cls:
+        ddgs_cls.return_value.text.return_value = hits
+        results = LiveDDGSBackend().search("requests-oauthlib OAuth1Session replacement with httpx", max_results=5)
+
+    assert [r.title for r in results] == ["Requests-OAuthlib: OAuth for Humans", "Clients"]
+
+
+def test_an_engine_whose_hits_are_all_off_topic_counts_as_no_answer(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
+    answers = {
+        "yahoo": [{"title": "Sane Magic Item Prices", "href": "https://forums.giantitp.com/x", "body": "Scimitar of Speed"}],
+        "duckduckgo": [{"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": "pooling"}],
+    }
+    with patch("tools.search_backend.DDGS") as ddgs_cls:
+        ddgs_cls.return_value.text.side_effect = lambda query, max_results, backend: answers[backend]
+        results = LiveDDGSBackend().search("httpx Client connection pooling", max_results=5)
+
+    assert [r.title for r in results] == ["Clients"]

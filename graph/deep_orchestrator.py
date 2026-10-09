@@ -344,7 +344,7 @@ def build_orchestrator_agent(
     _register_migration_harness()
     model = make_chat_model(temperature=ORCHESTRATOR_TEMPERATURE)
     subagents = [
-        build_web_search_subagent(),
+        build_web_search_subagent(board.spec.migration_type),
         build_fixer_compiled_subagent(tracker),
         build_patch_reviewer_subagent(),
     ]

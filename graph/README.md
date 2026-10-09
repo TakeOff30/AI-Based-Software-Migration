@@ -73,6 +73,21 @@ outcome = final.get("outcome")
 
 **Structured answers.** The web-search agent (`ResearchDigest`) and the patch reviewer (`PatchReview`) are built with `response_format=ToolStrategy(...)`: the final answer is one more tool call, so the agent can search or read first on every provider. Left to LangChain, a model whose profile allows native structured output (OpenRouter's Nemotron) is asked for JSON on every call, and the web-search agent answered with empty notes without searching; Ollama models got the tool strategy.
 
+**Web-search agent.** Tools: `web_search` and `read_page`, plus `fetch_changelog` for version
+migrations only (a substitution has no version range; offered it, Gemini filled one turn with 757
+changelog calls on invented versions). It runs with `TransientModelRetry(on_exhausted="raise")` and
+`RepeatedCallGuard`, which never runs an exact call twice since all its tools only read. For a
+substitution it answers in `research_digest_for(target libraries + promoted + added)`, so a note
+on a library the developer did not choose (Gemini kept advising `authlib`) is sent back. Raising matters: when
+every retry of a Gemini turn came back with `finish_reason` "error", the old quiet ending was
+followed by the JSON repair turn, and the model wrote a digest from memory without one search;
+now `run_web_search` returns an error to the orchestrator and nothing reaches the blackboard. The
+guard stops the agent that re-read the same five pages on every turn and alternated two failing
+queries for 30 turns; after the stop the repair turn asks for the answer tool. `run_web_search` returns
+the digest's `summary` next to the note count, so the orchestrator sees what was found. Each
+`ApiMigrationNote` can carry an `example`: a few lines calling the new API, copied from a page the
+agent read.
+
 **Partial apply after `revise`.** `run_patch_reviewer` calls `utils.apply_approved_part_and_run_tests` on a `revise` review: the patches of files the reviewer approved are applied, the tree is re-scanned and the tests run; the sent-back patches stay `board.proposed` and are carried into the next fixer round (`subagents/fixer._unapplied_patches` now decides per file from `last_apply`). The fixer directives keep the reviewer's instructions next to the test failures. Without it a large substitution never applied anything: every partial batch had some file the reviewer rightly sent back.
 
 **Orchestrator tools.** The orchestrator's model is offered only its own tools (`run_*`, `read_blackboard_status`) through `utils.agent_middleware.OfferedTools`; the tools `create_deep_agent` adds on its own (filesystem, `execute`, `task`, `write_todos`) are never offered.

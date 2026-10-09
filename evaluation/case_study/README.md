@@ -87,10 +87,15 @@ one of eight files). The call cap is hard: the call that would exceed it stops t
 middle of its round and the run ends `llm_budget`. The resulting limits are frozen in `study.json`
 as `agent_limits` and `budget_limits`.
 
-**Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yandex,bing,duckduckgo,brave` (asked one
-at a time until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`. With the library's default, the
-engines blocked this host after a burst of queries and two of three searches came back empty; at
-one query every 4 s Yandex and Bing answered every query.
+**Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yahoo,duckduckgo` (asked one at a time
+until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`, because engines block a host that sends a
+burst of queries. The list is checked against the engines the installed ddgs offers: ddgs 9.16
+dropped Bing and Yandex, and for an unknown name it only logs a warning and searches "auto"
+(Wikipedia and Grokipedia first, then engines at random). Earlier runs configured with
+`yandex,bing,...` searched that way without notice. From this host Yahoo answered 5 of 5 test
+queries, DuckDuckGo 1 of 5, and Brave, Google, Mojeek and Startpage none. Yahoo also refuses queries in bursts, so
+`WEB_SEARCH_RETRY_AFTER_S=20` asks every engine once more after a pause when all failed, and
+`LOOKUP_TIMEOUT_SECONDS=90` leaves room for that second pass.
 
 **Reasoning, chosen per run.** `--reasoning on|off|default` sets `LLM_REASONING` and is recorded in
 `study.json` as `llm_reasoning`. It is not part of the fixed profile because the right choice depends

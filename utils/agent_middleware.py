@@ -103,6 +103,7 @@ def _signature(call: dict[str, Any]) -> str:
 
 
 BLOCKED = "Not run: this exact call already failed {failures} times."
+CHANGE_OR_MOVE_ON = " Change it after reading the lines again, or move on to the next change or the next file."
 
 
 class RepeatedFailingCallGuard(AgentMiddleware):
@@ -113,7 +114,7 @@ class RepeatedFailingCallGuard(AgentMiddleware):
     recursion limit lifted nothing else stops such a loop before the run's call budget.
 
     ```
-    call already failed max_failures times     -> block it: answer "Not run, change it or move on"
+    call already counted max_failures times     -> block it: answer "Not run" + hint
     call sent again after it was blocked        -> end the agent loop
     ```
 
@@ -121,29 +122,37 @@ class RepeatedFailingCallGuard(AgentMiddleware):
     of eight files untouched. What the agent did before the stop is kept either way.
     """
 
-    def __init__(self, max_failures: int = 3) -> None:
+    def __init__(self, max_failures: int = 3, *, hint: str = CHANGE_OR_MOVE_ON) -> None:
         super().__init__()
         self.max_failures = max_failures
-        self._blocked = BLOCKED.format(failures=max_failures)
+        self.hint = hint
+        self._blocked = self._blocked_text()
+
+    def _blocked_text(self) -> str:
+        return BLOCKED.format(failures=self.max_failures)
+
+    def _counts(self, message: ToolMessage) -> bool:
+        """Whether this result counts towards blocking the call that produced it."""
+        return _failed(message)
 
     def _history(self, messages: list[BaseMessage]) -> tuple[dict[str, int], dict[str, int]]:
-        """Per call signature: times it ran and failed, times it was blocked."""
+        """Per call signature: times it ran with a counted result, times it was blocked."""
         outcome = {}
         for message in messages:
             if isinstance(message, ToolMessage):
                 blocked = isinstance(message.content, str) and message.content.startswith(self._blocked)
-                outcome[message.tool_call_id] = "blocked" if blocked else ("failed" if _failed(message) else "ok")
-        failures: dict[str, int] = {}
+                outcome[message.tool_call_id] = "blocked" if blocked else ("counted" if self._counts(message) else "ok")
+        counted: dict[str, int] = {}
         blocks: dict[str, int] = {}
         for message in messages:
             if isinstance(message, AIMessage):
                 for call in message.tool_calls:
                     result = outcome.get(call.get("id"))
-                    counts = blocks if result == "blocked" else failures if result == "failed" else None
+                    counts = blocks if result == "blocked" else counted if result == "counted" else None
                     if counts is not None:
                         key = _signature(call)
                         counts[key] = counts.get(key, 0) + 1
-        return failures, blocks
+        return counted, blocks
 
     @hook_config(can_jump_to=["end"])
     def after_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
@@ -151,20 +160,36 @@ class RepeatedFailingCallGuard(AgentMiddleware):
         last = messages[-1] if messages else None
         if not isinstance(last, AIMessage) or not last.tool_calls:
             return None
-        failures, blocks = self._history(messages[:-1])
-        repeated = [call for call in last.tool_calls if failures.get(_signature(call), 0) >= self.max_failures]
+        counted, blocks = self._history(messages[:-1])
+        repeated = [call for call in last.tool_calls if counted.get(_signature(call), 0) >= self.max_failures]
         if not repeated:
             return None
         if any(blocks.get(_signature(call)) for call in repeated):
             names = ", ".join(sorted({call["name"] for call in repeated}))
             answers: list[BaseMessage] = [self._answer(call, "") for call in last.tool_calls]
-            answers.append(AIMessage(content=f"Stopped: kept resending a failing {names} call."))
+            answers.append(AIMessage(content=f"Stopped: kept resending a {names} call."))
             return {"jump_to": "end", "messages": answers}
-        hint = " Change it after reading the lines again, or move on to the next change or the next file."
-        return {"messages": [self._answer(call, hint) for call in repeated]}
+        return {"messages": [self._answer(call, self.hint) for call in repeated]}
 
     def _answer(self, call: dict[str, Any], hint: str) -> ToolMessage:
         return ToolMessage(content=self._blocked + hint, tool_call_id=call["id"], name=call.get("name"), status="error")
+
+
+class RepeatedCallGuard(RepeatedFailingCallGuard):
+    """For an agent whose tools only read: no exact call runs twice, whatever it returned.
+
+    A read gives the same answer the second time, so the repeat only grows the context: the
+    web-search agent re-read the same five pages on every turn, 7k tokens each time.
+    """
+
+    def __init__(self, *, hint: str) -> None:
+        super().__init__(max_failures=1, hint=hint)
+
+    def _blocked_text(self) -> str:
+        return "Not run: this exact call was already made; its result is above."
+
+    def _counts(self, message: ToolMessage) -> bool:
+        return True
 
 
 def _tool_name(tool: Any) -> str | None:

@@ -4,6 +4,8 @@ from typing import Any, Callable, Protocol
 import os
 import httpx
 from bs4 import BeautifulSoup
+from ddgs import DDGS
+from tools.page_text import page_text, raw_source_url
 from tools.search_backend import active_backend
 from utils.agent_utils import tool_guard
 
@@ -50,6 +52,10 @@ def _cached(source: str, key: str, fetcher: Callable[[], Any]) -> Any:
 
 _CHANGELOG_SOURCE = "pypi_metadata"
 _CHANGELOG_PAGE_SOURCE = "changelog_page"
+_WEB_PAGE_SOURCE = "web_page"
+
+#: Lines of page text one read returns. A whole GitHub changelog page was 20k tokens.
+PAGE_WINDOW_LINES = 150
 
 
 # Keys to look for in PyPI project_urls when searching for a changelog.
@@ -140,19 +146,23 @@ def fetch_changelog(
             "content_available": False,
         }
 
-    changelog_content = _cached(
-        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_url_content(changelog_url)
-    )
-
-    return {
+    page = _cached(_CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_page_text(changelog_url))
+    result = {
         "status": "success",
         "package": package_name,
         "from_version": from_version,
         "to_version": to_version,
         "changelog_url": changelog_url,
-        "changelog_content": changelog_content,
-        "content_available": changelog_content is not None,
+        "changelog_content": None,
+        "content_available": bool(page),
     }
+    if page:
+        window = _window(page, 1)
+        result["changelog_content"] = window.pop("content")
+        result.update(window)
+        if "note" in window:
+            result["note"] = f"Read the rest with read_page(changelog_url, start_line={window['next_start_line']})."
+    return result
 
 
 @tool_guard
@@ -206,6 +216,65 @@ def web_search(query: str, max_results: int = 5) -> dict:
         "results": payloads,
         "total": len(payloads),
     }
+
+
+@tool_guard
+def read_page(url: str, start_line: int = 1) -> dict:
+    """
+    Read a web page found by `web_search`, as text with its code examples.
+    Use it on the most relevant result when a snippet does not show how the
+    new API is called.
+
+    Args:
+        url: The `url` of a `web_search` result.
+        start_line: First line to return; the note of a long page says where
+            the next part starts.
+
+    Returns:
+        {"status": "success", "url": "...", "content": "...",
+         "returned_lines": "1-150", "total_lines": 412, "note": "..."}
+    """
+    page = _cached(_WEB_PAGE_SOURCE, url, lambda: _fetch_page_text(url))
+    if not page:
+        return {"status": "error", "message": f"Could not fetch {url}; read another result."}
+    window = _window(page, start_line)
+    window.pop("next_start_line", None)
+    return {"status": "success", "url": url, **window}
+
+
+def _window(text: str, start_line: int) -> dict[str, Any]:
+    lines = text.splitlines(keepends=True)
+    start = min(max(1, start_line), max(1, len(lines)))
+    end = min(len(lines), start + PAGE_WINDOW_LINES - 1)
+    window: dict[str, Any] = {
+        "content": "".join(lines[start - 1:end]),
+        "returned_lines": f"{start}-{end}",
+        "total_lines": len(lines),
+    }
+    if end < len(lines):
+        window["next_start_line"] = end + 1
+        window["note"] = f"Lines {start}-{end} of {len(lines)}. Read on with start_line={end + 1}."
+    return window
+
+
+def _fetch_page_text(url: str) -> str | None:
+    """The page's main text with its code blocks, or the raw file behind a GitHub file page.
+
+    None when it cannot be fetched. ddgs fetches with a browser fingerprint, which documentation
+    hosts behind bot protection accept.
+    """
+    raw_url = raw_source_url(url)
+    try:
+        page = call_with_deadline(
+            lambda: DDGS(timeout=20).extract(raw_url or url, fmt="text"), seconds=lookup_timeout_seconds()
+        )
+    except Exception:  # noqa: BLE001 - any failure means the page is not available
+        return None
+    content = page.get("content")
+    if not isinstance(content, str):
+        return None
+    text = content if raw_url else page_text(content)
+    return text if text.strip() else None
 
 
 @tool_guard

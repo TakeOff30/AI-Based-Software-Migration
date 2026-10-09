@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from typing import Any, Callable, Iterator, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from ddgs import DDGS
+from ddgs.engines import ENGINES
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,27 @@ def doc_id_for(url: str) -> str:
     still resolves once that page is frozen into a corpus.
     """
     return hashlib.sha256(canonical_url(url).encode("utf-8")).hexdigest()[:32]
+
+
+_WORD = re.compile(r"[a-z0-9]+")
+_COMMON_WORDS = frozenset({"and", "the", "for", "with", "from", "how", "use", "using", "into", "what", "when"})
+
+
+def _terms(text: str) -> set[str]:
+    return {word for word in _WORD.findall(text.lower()) if len(word) > 2} - _COMMON_WORDS
+
+
+def on_topic(hit: dict[str, Any], query: str) -> bool:
+    """Whether a hit's title, text or URL shares at least one word with the query.
+
+    Engines pad thin answers with unrelated pages: Yahoo answered an OAuth query with an adult
+    Reddit thread and an httpx query with a forum post on magic item prices. A query without a
+    word of three letters or more keeps every hit.
+    """
+    wanted = _terms(query)
+    if not wanted:
+        return True
+    return bool(wanted & _terms(" ".join(str(hit.get(key, "")) for key in ("title", "body", "href"))))
 
 
 @dataclass(frozen=True)
@@ -78,13 +101,16 @@ class LiveDDGSBackend:
     #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
-    #: Comma-separated engines tried one at a time, e.g. "yandex,bing". "auto" lets the library
-    #: pick: Wikipedia first, then engines at random. Engines that rate-limit the host
+    #: Comma-separated engines tried one at a time, e.g. "yahoo,duckduckgo". "auto" lets the
+    #: library pick: Wikipedia first, then engines at random. Engines that rate-limit the host
     #: answer "No results found", so a long run can need an explicit list.
     BACKENDS_ENV = "WEB_SEARCH_BACKENDS"
     #: Seconds between two engine requests from this process; 0 = no pacing. Engines
     #: block a host that sends a burst and keep answering at one query every few seconds.
     MIN_INTERVAL_ENV = "WEB_SEARCH_MIN_INTERVAL_S"
+    #: Seconds to wait before asking every engine once more when all of them failed; 0 = no
+    #: second pass. Engines refuse queries in bursts and answer the same query a minute later.
+    RETRY_AFTER_ENV = "WEB_SEARCH_RETRY_AFTER_S"
 
     def __init__(
         self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
@@ -92,6 +118,7 @@ class LiveDDGSBackend:
         self._timeout = timeout_seconds
         self._backends = self.configured_backends()
         self._min_interval = float(os.getenv(self.MIN_INTERVAL_ENV, "0") or 0)
+        self._retry_after = float(os.getenv(self.RETRY_AFTER_ENV, "0") or 0)
         self._next_request_at = 0.0
         self._pace_lock = threading.Lock()
         self._client: Any = None
@@ -101,7 +128,20 @@ class LiveDDGSBackend:
 
     @classmethod
     def configured_backends(cls) -> str:
-        return os.getenv(cls.BACKENDS_ENV, "").strip() or "auto"
+        """The engine list, refused when it names an engine the installed ddgs does not offer.
+
+        ddgs only logs a warning for an unknown name and then searches "auto": after ddgs
+        disabled bing and yandex, a run configured with them searched Wikipedia first.
+        """
+        backends = os.getenv(cls.BACKENDS_ENV, "").strip() or "auto"
+        offered = set(ENGINES["text"])
+        unknown = [name for name in (n.strip() for n in backends.split(",")) if name not in offered | {"auto"}]
+        if unknown:
+            raise ValueError(
+                f"{cls.BACKENDS_ENV} names engines ddgs does not offer: {', '.join(unknown)}. "
+                f"Available: {', '.join(sorted(offered))}"
+            )
+        return backends
 
     def _shared_client(self) -> Any:
         if self._client is None:
@@ -112,7 +152,13 @@ class LiveDDGSBackend:
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         with self._gate:
-            hits = self._first_answer(query, max_results)
+            try:
+                hits = self._first_answer(query, max_results)
+            except Exception:
+                if self._retry_after <= 0:
+                    raise
+                time.sleep(self._retry_after)
+                hits = self._first_answer(query, max_results)
         results = []
         for hit in hits:
             url = hit.get("href", "")
@@ -149,6 +195,7 @@ class LiveDDGSBackend:
             except Exception as exc:  # noqa: BLE001 - next engine; the last error is raised below
                 error = exc
                 continue
+            hits = [hit for hit in hits if on_topic(hit, query)]
             if hits:
                 return hits
         if error is not None:
