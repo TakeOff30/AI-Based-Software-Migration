@@ -182,6 +182,11 @@ def pending_work(board: Blackboard) -> str | None:
     proposed = board.proposed
     if proposed is not None and proposed.patches and (review is None or board.reviewer_rounds == 0):
         return "a proposed patch batch awaits run_patch_reviewer, which applies and tests on approval"
+    if board.last_apply is not None and any(r.status == "rejected" for r in board.last_apply.results):
+        return (
+            "the test-edit gate refused or reverted test file edits (see oracle_check); "
+            "run_fixer with the reasons, then run_patch_reviewer"
+        )
     if board.last_test is not None and not board.last_test.passed:
         return "tests still fail; run_fixer with the failure directives, then run_patch_reviewer"
     if board.remaining_removed:

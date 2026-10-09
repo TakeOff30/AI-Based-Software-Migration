@@ -28,10 +28,12 @@ from graph.api_status import (
 )
 from graph.blackboard_utils import merge_manifest
 from graph.stdlib_scan import StdlibScanPlan, StdlibScanPlanner
-from models import Blackboard, OccurrenceManifest
+from graph.test_companions import PyPIDependencyMetadata, TestCompanionFinder
+from models import Blackboard, OccurrenceManifest, TestCompanion
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
+from utils.source_paths import is_test_path
 from utils.code_retrieval import (
     PrefixSelector,
     build_search_summary,
@@ -145,12 +147,15 @@ def scan_manifest(
     output_dir: Path,
     stdlib_plan: StdlibScanPlan | None = None,
     interpreter_judge: InterpreterJudge | None = None,
+    companions: list[TestCompanion] | None = None,
 ) -> OccurrenceManifest:
     """Run CodeQL for every scan target and fold the rows into a manifest.
 
     Stdlib rows are judged on the spot and only the `removed` ones kept:
-    `os.path.join` is not a lead, `collections.Mapping` is.
+    `os.path.join` is not a lead, `collections.Mapping` is. Each test companion
+    is queried too, and only its uses inside test code are kept, as harness rows.
     """
+    companions = companions or []
     target_root = Path(spec.target_repo_path).resolve()
     limits = load_code_retrieval_limits()
     plan = stdlib_plan or StdlibScanPlan()
@@ -172,7 +177,9 @@ def scan_manifest(
     db_path = _build_database(analyzer, target_root)
 
     selector = PrefixSelector(spec.scan_prefixes, spec.ecosystem) if spec.scan_prefixes else None
+    include_tests = spec.test_edit_policy == "harness_only"
     occurrences = []
+    test_occurrences = []
     hits_per_package: dict[str, int] = {}
     failed_packages: list[str] = []
     file_cache: dict[Path, list[str] | None] = {}
@@ -188,20 +195,35 @@ def scan_manifest(
         found = []
         for row in rows:
             package = selector.match(row, target.label) if selector else target.package
-            if package is None or not _in_scope(row, spec, target_root):
+            if package is None:
                 continue
             occurrence = occurrence_from_row(
                 row, package_name=package, target_root=target_root, limits=limits,
-                file_cache=file_cache, ecosystem=spec.ecosystem,
+                file_cache=file_cache, ecosystem=spec.ecosystem, include_tests=include_tests,
             )
-            if occurrence is not None:
+            # The scope names production directories; test rows (harness_only) live outside it.
+            if occurrence is not None and (
+                _in_scope(row, spec, target_root) or _in_test_tree(occurrence.file_path, target_root, spec.ecosystem)
+            ):
                 found.append(occurrence)
         if target.package == INTERPRETER_PACKAGE and interpreter_judge is not None:
             found = _judged_stdlib_rows(found, interpreter_judge)
-        hits_per_package[target.package] = len(found)
-        occurrences.extend(found)
+        production = 0
+        for occurrence in found:
+            if _in_test_tree(occurrence.file_path, target_root, spec.ecosystem):
+                test_occurrences.append(occurrence)
+            else:
+                occurrences.append(occurrence)
+                production += 1
+        hits_per_package[target.package] = production
+
+    for companion in companions:
+        test_occurrences.extend(
+            _companion_test_rows(analyzer, db_path, companion, spec, target_root, limits, file_cache)
+        )
 
     kept, dropped = dedupe_and_cap(occurrences, limits)
+    kept_in_tests, _ = dedupe_and_cap(test_occurrences, limits)
     summary = build_search_summary(
         target_root=target_root, hits_per_package=hits_per_package, raw_rows=raw_rows,
         kept=len(kept), files=len({o.file_path for o in kept}), dropped=raw_rows - len(kept),
@@ -213,11 +235,55 @@ def scan_manifest(
     )
     return OccurrenceManifest(
         occurrences=kept,
+        test_occurrences=kept_in_tests,
+        test_companions=companions,
         search_summary=summary + plan.note(),
         empty=not kept,
         coverage=coverage,
         uncovered_packages=uncovered,
     )
+
+
+def _companion_test_rows(
+    analyzer: CodeQLAnalyzer,
+    db_path: str,
+    companion: TestCompanion,
+    spec: MigrationSpec,
+    target_root: Path,
+    limits,
+    file_cache: dict,
+) -> list:
+    """A companion's uses in test code; a failed query leaves coverage untouched (it is guidance only)."""
+    try:
+        rows = analyzer.query([companion.import_root], db_path, label=companion.import_root)
+    except subprocess.CalledProcessError as exc:
+        logger.warning("CodeQL query failed for test companion %s: %s", companion.distribution, exc.stderr)
+        return []
+    found = (
+        occurrence_from_row(
+            row, package_name=companion.distribution, target_root=target_root, limits=limits,
+            file_cache=file_cache, ecosystem=spec.ecosystem, include_tests=True,
+        )
+        for row in rows
+    )
+    return [o for o in found if o is not None and _in_test_tree(o.file_path, target_root, spec.ecosystem)]
+
+
+def build_companion_finder() -> TestCompanionFinder:
+    return TestCompanionFinder(PyPIDependencyMetadata())
+
+
+def _test_companions(board: Blackboard) -> list[TestCompanion]:
+    """Found once per run (the first review); a rescan reuses them."""
+    if board.spec.test_edit_policy != "harness_only":
+        return []
+    if board.manifest is not None:
+        return board.manifest.test_companions
+    return build_companion_finder().find(board.spec)
+
+
+def _in_test_tree(file_path: str, target_root: Path, ecosystem: str) -> bool:
+    return is_test_path(Path(file_path).relative_to(target_root), ecosystem)
 
 
 def _judged_stdlib_rows(rows: list, judge: InterpreterJudge) -> list:
@@ -252,7 +318,7 @@ def review_response(
     manifest = board.manifest
     if manifest is None:
         raise ValueError("review_response requires a merged manifest")
-    return {
+    response = {
         "status": "ok",
         "subagent": subagent,
         "coverage": manifest.coverage,
@@ -262,6 +328,12 @@ def review_response(
         "search_summary": manifest.search_summary,
         **status_fields(annotation, str(Path(board.spec.target_repo_path).resolve())),
     }
+    if board.spec.test_edit_policy == "harness_only":
+        response["test_occurrences"] = len(manifest.test_occurrences)
+        response["test_companions"] = [
+            f"{c.distribution} (requires {', '.join(c.depends_on)})" for c in manifest.test_companions
+        ]
+    return response
 
 
 def invoke_codeql_code_reviewer(board: Blackboard) -> dict[str, Any]:
@@ -278,9 +350,10 @@ def invoke_codeql_code_reviewer(board: Blackboard) -> dict[str, Any]:
             "stdlib_scan": plan.basis,
         },
     )
+    companions = _test_companions(board)
     output_dir, owned = _codeql_output_dir()
     try:
-        manifest = scan_manifest(spec, output_dir, plan, judge)
+        manifest = scan_manifest(spec, output_dir, plan, judge, companions)
     except Exception as exc:
         log_agent_invoke_error(CODEQL_REVIEWER_NAME, started_at, exc)
         raise
@@ -302,7 +375,7 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
     api_status = response.get("api_status") or {}
     # An empty manifest is not annotated, so it carries no counts: nothing left means 0.
     remaining = 0 if response["occurrences"] == 0 else api_status.get("removed")
-    return {
+    payload = {
         "status": "ok",
         "occurrences": response["occurrences"],
         "files": response["files"],
@@ -310,3 +383,12 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
         "remaining_removed": remaining,
         "removed_members": response.get("removed_members", []),
     }
+    if board.spec.test_edit_policy == "harness_only" and board.manifest is not None:
+        payload["remaining_removed_in_tests"] = sum(
+            1 for o in board.manifest.test_occurrences if o.api_status == "removed"
+        )
+        companions = {c.distribution for c in board.manifest.test_companions}
+        payload["remaining_companion_uses"] = sum(
+            1 for o in board.manifest.test_occurrences if o.package_name in companions
+        )
+    return payload

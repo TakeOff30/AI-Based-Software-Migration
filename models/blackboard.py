@@ -5,7 +5,7 @@ from models.input_layer import MigrationSpec
 from models.migration_executor import ExecutionReport
 from models.patching import PatchReview, ProposedPatchBatch
 from models.research import ApiMigrationNote
-from models.testing import TestRunSnapshot
+from models.testing import TestEditRecord, TestRunSnapshot
 
 
 class Blackboard(BaseModel):
@@ -25,6 +25,8 @@ class Blackboard(BaseModel):
     last_review: PatchReview | None = None
     last_apply: ExecutionReport | None = None
     last_test: TestRunSnapshot | None = None
+    #: Every test-file patch the test-edit gate saw, across waves.
+    test_edit_log: list[TestEditRecord] = Field(default_factory=list)
 
     fixer_directives: str | None = None
     review_bypassed: bool = False

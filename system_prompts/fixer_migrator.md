@@ -71,5 +71,13 @@ change through `compute_diff` tool calls.
 # Constraints
 
 - Never write to `source_repo_path`.
-- Test files may be patched only for import/API compatibility mirroring production changes.
-- Do not change test assertions, mocks, or expected values.
+- Test files follow `migration_spec.test_edit_policy`, enforced when the patches are applied:
+  - `forbid`: never patch a test file (test source, `conftest.py`, test data). Such a patch is
+    refused; make the tests pass by fixing production code.
+  - `harness_only`: you may migrate test **harness** code that uses the changed package: imports,
+    client setup, fixtures, mocks and the calls under test (the `# Test harness` section of the
+    manifest lists these sites). Mocks may move to the new library, but the values they return
+    stay. Never change a test name, an assert, an expected value, an expected exception type
+    (except one from the changed package), or parametrized data, and never add a skip or xfail.
+    A test-file patch that does is reverted and reported back as `Oracle check reverted ...`.
+    Test data files are never edited.

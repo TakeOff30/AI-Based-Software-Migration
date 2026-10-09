@@ -122,3 +122,8 @@ own tools (filesystem, `execute`, `task`, `write_todos`) and cannot leave them o
 orchestrator prompt forbids them, yet with them offered Gemini 2.5 Flash-Lite sent malformed tool
 calls in 7 of 8 turns (0 of 8 with only the `run_*` tools and `read_blackboard_status`).
 
+`code_retrieval.distribution_for(import_root)` is the inverse of `import_name_for` (`yaml` -> `pyyaml`).
+
+## Test and source paths (`source_paths.py`)
+
+One rule set for "is this a test" in both ecosystems: `is_test_path` (a `test`/`tests`/`testing` parent directory, or the per-ecosystem file name rule), `is_production_source_file` and `is_test_source_file` (right suffix, outside excluded directories, test or not). Users: the test-edit gate (`graph/test_edit_gate.py`), the patch reviewer fast path, `write_tools`, the CodeQL row filter (`code_retrieval.occurrence_from_row`, which keeps test-source rows only with `include_tests=True`) and the case-study scorer.

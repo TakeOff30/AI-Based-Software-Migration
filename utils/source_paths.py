@@ -1,8 +1,9 @@
 """Which paths are tests and which are production source, per ecosystem.
 
-One rule set shared by the executor guard, ``apply_diff``, the CodeQL row filter
-and the case-study scorer, so "never touch a test" means the same thing everywhere
-for Python (PyPI) and Java (Maven) repositories.
+One rule set shared by the test-edit gate (``graph/test_edit_gate.py``), the
+patch reviewer's fast path, the CodeQL row split (production vs test harness) and
+the case-study scorer, so "a test file" means the same thing everywhere for
+Python (PyPI) and Java (Maven) repositories.
 """
 
 from __future__ import annotations
@@ -54,10 +55,15 @@ def is_test_path(path: str | PurePath, ecosystem: str = "pypi") -> bool:
     return _python_test_name(name)
 
 
+def _is_source_file(path: PurePath, ecosystem: str) -> bool:
+    return path.suffix == SOURCE_SUFFIX[ecosystem] and not set(path.parts) & _EXCLUDED_BY_ECOSYSTEM[ecosystem]
+
+
 def is_production_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
     """A repo-relative path that CodeQL rows may point at and the migrator may edit."""
-    if path.suffix != SOURCE_SUFFIX[ecosystem]:
-        return False
-    if set(path.parts) & _EXCLUDED_BY_ECOSYSTEM[ecosystem]:
-        return False
-    return not is_test_path(path, ecosystem)
+    return _is_source_file(path, ecosystem) and not is_test_path(path, ecosystem)
+
+
+def is_test_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
+    """Test code (not test data): the files whose oracle the test-edit gate can check."""
+    return _is_source_file(path, ecosystem) and is_test_path(path, ecosystem)

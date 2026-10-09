@@ -61,3 +61,18 @@ def test_an_abort_records_the_reason_and_the_exhausted_budget():
     assert result["pipeline_status"] == "abort"
     assert result["abort_reason"] == "Tests still failing after apply."
     assert result["pipeline_budget_exceeded"] == "fixer_iterations"
+
+
+def test_agent_migrated_tests_mode_keeps_only_tasks_with_a_test_patch():
+    tasks = [{"repo_name": "a", "test_patch": "--- t\n"}, {"repo_name": "b", "test_patch": ""}, {"repo_name": "c"}]
+
+    assert [t["repo_name"] for t in runner.select_tasks(tasks, agent_migrates_tests=True)] == ["a"]
+    assert runner.select_tasks(tasks, agent_migrates_tests=False) == tasks
+
+
+def test_agent_migrated_tests_mode_lets_the_migrator_edit_test_harness_code(tmp_path: Path):
+    task = {"repo_name": "org/proj", "dependency_versions": "", "related_modules": "numpy"}
+    spec = runner._build_migration_spec(task, tmp_path, tmp_path, "img", "/work", agent_migrates_tests=True)
+
+    assert spec.test_edit_policy == "harness_only"
+    assert runner._build_migration_spec(task, tmp_path, tmp_path, "img", "/work").test_edit_policy == "forbid"

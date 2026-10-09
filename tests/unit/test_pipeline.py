@@ -586,7 +586,7 @@ def test_apply_proposed_batch_allow_revise(tmp_path: Path) -> None:
     assert "a = 2" in app_py.read_text(encoding="utf-8")
 
 
-def test_apply_proposed_batch_applies_test_file(tmp_path: Path) -> None:
+def test_apply_proposed_batch_applies_test_harness_edit_under_harness_only(tmp_path: Path) -> None:
     target = tmp_path / "target"
     target.mkdir()
     test_py = target / "test_model.py"
@@ -599,6 +599,7 @@ def test_apply_proposed_batch_applies_test_file(tmp_path: Path) -> None:
     board = _board_with_patch(target, diff_result["unified_diff"])
     board.proposed.patches[0].file_path = str(test_py)
     board.last_review.items[0].file_path = str(test_py)
+    board.spec = board.spec.model_copy(update={"test_edit_policy": "harness_only"})
     report = apply_proposed_batch(board)
     assert report.results[0].status == "applied"
     assert "from numpy import nan" in test_py.read_text(encoding="utf-8")
@@ -1313,3 +1314,21 @@ def test_study_callbacks_reach_the_orchestrator_through_the_compiled_graph(monke
     ))
 
     assert handler in seen["callbacks"]
+
+
+def test_pending_work_names_test_edits_reverted_by_the_gate():
+    from graph.deep_orchestrator import pending_work
+    from models import ExecutionReport, PatchResult
+
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_review=PatchReview(items=[], batch_decision="approve", reviewer_summary="ok"),
+        reviewer_rounds=1,
+        last_apply=ExecutionReport(
+            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Oracle check reverted")],
+            iteration=1,
+        ),
+        last_test=TestRunSnapshot(status="failure", passed=False),
+    )
+
+    assert "test-edit gate" in pending_work(board)

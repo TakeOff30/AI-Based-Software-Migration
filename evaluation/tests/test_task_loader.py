@@ -91,3 +91,14 @@ def test_poetry_tasks_relock_after_the_mirror_source_is_injected():
 def test_a_dockerfile_without_a_poetry_mirror_is_untouched():
     dockerfile = "FROM python:3.12\nRUN bash setup.sh\n"
     assert task_loader.prepare_task_dockerfile_text(dockerfile) == dockerfile
+
+
+def test_prepare_task_repo_can_leave_the_test_migration_to_the_agent(tmp_path: Path):
+    upstream, sha = _make_upstream_repo(tmp_path)
+    task = {"repo_name": "org/proj", "repo_url": str(upstream), "commit_hash": sha,
+            "patch": SETUP_PATCH, "test_patch": TEST_PATCH}
+
+    _, target = task_loader.prepare_task_repo(task, tmp_path / "ws", apply_test_patch=False)
+
+    assert (target / "requirements.txt").read_text() == "numpy\n"
+    assert (target / "tests" / "modelo" / "test_dificultad.py").read_text().startswith("from numpy import NaN\n")

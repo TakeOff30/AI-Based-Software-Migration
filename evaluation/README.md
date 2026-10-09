@@ -93,10 +93,18 @@ BENCH_VARIANT=baseline_off BENCH_WORKSPACE_DIR=workspace/repos_b \
     uv run python -m evaluation.timemachine_runner --limit 20 --results-jsonl evaluation/results/run_b.jsonl &
 ```
 
+`--agent-migrates-tests` runs only the 19 tasks that ship a `test_patch`, leaves it unapplied and
+sets `test_edit_policy = "harness_only"`: the migrator migrates the test harness itself, every
+test edit is oracle-checked against the untouched source clone, and the benchmark's `test_patch`
+is the reference for those edits. Rows carry `agent_migrates_tests`.
+
 Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (default 3600); the
 runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record
 `pipeline: orchestrator`, `variant`, `duration_seconds`, the orchestrator's `pipeline_*` budget
 fields, `pipeline_remaining_removed` (`removed` members still used after the last rescan),
+`pipeline_test_edit_policy`, `pipeline_test_edit_summary` and `pipeline_test_edits` (every
+test-file patch the test-edit gate saw, with verdict, reasons and diff; the `agent_diff` column
+excludes test files, so these fields are the only record of test edits),
 `occurrence_count`, `search_summary` and the repo-relative `occurrences` of the reviewer's manifest
 (with `api_path` and `api_status`), so `evaluation.metrics.compute_retrieval_quality` can score the
 manifest against the gold patch (`precision`, `recall`, `removed_precision`, `removed_recall`).

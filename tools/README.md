@@ -75,3 +75,6 @@ stay in the agent's context. The fixer subgraph builds one patch per file from `
 file line most like the first line of `old_string` (difflib ratio ≥ 0.6), so the agent can see
 what differs (stray backslashes, indentation).
 
+## Write tools (`write_tools.py`)
+
+`write_file` / `copy_file` refuse the source repository and any test file name (`utils.source_paths.is_test_path`). The orchestrator does not expose them (the fixer proposes diffs that `graph.utils` applies through `diff_tools.apply_diff`); test-file edits on that path are governed by `graph/test_edit_gate.py`.
