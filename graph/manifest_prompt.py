@@ -25,7 +25,8 @@ _MAX_LOCATIONS_SHOWN = 8
 LEGEND = (
     "Status: removed = the member no longer exists in the upgraded version; "
     "kept = it still exists (its signature or behaviour may still have changed); "
-    "unknown = not resolvable."
+    "unknown = not resolvable. An indented `signature:` line under a member names its "
+    "parameter change between the two versions; patch every listed line accordingly."
 )
 HINT_LEGEND = " * = named in the failing test output."
 HARNESS_HEADING = (
@@ -53,6 +54,7 @@ class MemberUsage:
     status: str
     hinted: bool
     rows: list[CodeOccurrence] = field(default_factory=list)
+    signature_change: str | None = None
 
     @property
     def qualified(self) -> str:
@@ -137,6 +139,8 @@ class ManifestPromptRenderer:
                     f"  {usage.status_mark:<9} {usage.qualified:<{member_width}}  "
                     f"{usage.locations:<{location_width}}  {usage.example}".rstrip()
                 )
+                if usage.signature_change:
+                    lines.append(f"        signature: {usage.signature_change}")
         return lines
 
     @staticmethod
@@ -155,6 +159,7 @@ class ManifestPromptRenderer:
                 per_file[(row.package_name, row.api_call)] = usage
             elif _STATUS_ORDER.get(row.api_status, 1) < _STATUS_ORDER.get(usage.status, 1):
                 usage.status = row.api_status
+            usage.signature_change = usage.signature_change or row.signature_change
             usage.rows.append(row)
         return {path: list(usages.values()) for path, usages in folded.items()}
 

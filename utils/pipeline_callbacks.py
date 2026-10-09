@@ -12,8 +12,10 @@ from langchain_core.callbacks.manager import dispatch_custom_event
 from langchain_core.outputs import LLMResult
 from langchain_core.runnables.config import var_child_runnable_config
 
+from models import Blackboard
 from utils.budget_tracker import BudgetTracker, LlmCallBudgetHandler
 from utils.event_logger import _preview, write
+from utils.token_usage import TokenUsageHandler
 
 if TYPE_CHECKING:
     from models.testing import TestRunSnapshot
@@ -94,6 +96,25 @@ def _format_tool_args(inputs: dict[str, Any] | None, input_str: str) -> str:
         except Exception:
             return str(inputs)
     return input_str
+
+
+def _reply_shape(response: LLMResult) -> str:
+    """Why a reply ended and what it carried: a reply cut at the token cap can come back empty."""
+    generations = [g for batch in response.generations for g in batch]
+    message = getattr(generations[0], "message", None) if generations else None
+    if message is None:
+        return "finish=<none>"
+    metadata = message.response_metadata or {}
+    finish = metadata.get("finish_reason") or metadata.get("done_reason") or "<none>"
+    tool_calls = getattr(message, "tool_calls", [])
+    shape = (
+        f"finish={finish} content_chars={len(message.text)} "
+        f"tool_calls={len(tool_calls)} "
+        f"invalid_tool_calls={len(getattr(message, 'invalid_tool_calls', []))}"
+    )
+    if tool_calls:
+        shape += f" called=[{', '.join(call['name'] for call in tool_calls)}]"
+    return shape
 
 
 class PipelineEventCallbackHandler(BaseCallbackHandler):
@@ -177,11 +198,16 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         tokens = None
         if response.llm_output and isinstance(response.llm_output, dict):
             tokens = response.llm_output.get("token_usage") or response.llm_output.get("usage")
+        if not tokens:
+            # Clients that leave `llm_output` empty (the Gemini client) report usage on the message.
+            generations = [g for batch in response.generations for g in batch]
+            message = getattr(generations[0], "message", None) if generations else None
+            tokens = getattr(message, "usage_metadata", None)
         token_preview = _preview(tokens) if tokens else "<none>"
         self._log(
             run_name,
             "LLM END",
-            f"elapsed={elapsed:.2f}s tokens={token_preview}",
+            f"elapsed={elapsed:.2f}s tokens={token_preview} {_reply_shape(response)}",
         )
 
     def on_tool_start(
@@ -262,11 +288,14 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
 def build_pipeline_callbacks(
     *,
     budget_tracker: BudgetTracker | None = None,
+    board: Blackboard | None = None,
 ) -> list[BaseCallbackHandler]:
-    """Return callback handlers for a pipeline run (logging + optional budget)."""
+    """Return callback handlers for a pipeline run (logging + optional budget and token usage)."""
     handlers: list[BaseCallbackHandler] = [PipelineEventCallbackHandler()]
     if budget_tracker is not None:
         handlers.append(LlmCallBudgetHandler(budget_tracker))
+    if board is not None:
+        handlers.append(TokenUsageHandler(board))
     return handlers
 
 

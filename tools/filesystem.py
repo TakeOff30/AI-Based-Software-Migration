@@ -4,6 +4,16 @@ import re
 import fnmatch
 from utils.agent_utils import tool_guard
 
+#: Text `read_file` returns per call (~25k tokens); longer ranges are cut at a whole line.
+READ_FILE_MAX_CHARS = 100_000
+_BINARY_SNIFF_BYTES = 8192
+
+
+def _is_binary(path: Path) -> bool:
+    """A NUL byte near the start, as git decides; decoded as text a SQLite file gave ~208k tokens."""
+    with path.open("rb") as handle:
+        return b"\0" in handle.read(_BINARY_SNIFF_BYTES)
+
 
 def _normalize_file_extensions(file_extensions: list[str] | None) -> set[str] | None:
     """Accept ``py`` or ``.py``; compare against ``Path.suffix`` (always dotted)."""
@@ -78,25 +88,48 @@ def read_file(
             "status": "error",
             "message": f"Not a file: {file_path}"
         }
-        
-    return read_lines(path.read_text(encoding="utf-8", errors="replace"), str(path), start_line, end_line)
+    if _is_binary(path):
+        return {
+            "status": "error",
+            "reason": "binary_file",
+            "message": f"{file_path} is a binary file and cannot be read as text.",
+        }
+
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return {**read_text_lines(text, start_line, end_line), "file_path": str(path)}
 
 
-def read_lines(text: str, file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
-    """The ``read_file`` result for ``text``; ``start_line`` / ``end_line`` are 1-based inclusive."""
+def read_text_lines(text: str, start_line: int | None = None, end_line: int | None = None) -> dict:
+    """The ``read_file`` answer for ``text``: a 1-based inclusive line range, capped at whole lines."""
     lines = text.splitlines(keepends=True)
     total_lines = len(lines)
 
     start = (start_line - 1) if start_line else 0
     end = min(total_lines, end_line) if end_line else total_lines
 
-    return {
+    kept, size = start, 0
+    while kept < end and size + len(lines[kept]) <= READ_FILE_MAX_CHARS:
+        size += len(lines[kept])
+        kept += 1
+    truncated = kept < end
+    if kept == start and truncated:
+        content = lines[start][:READ_FILE_MAX_CHARS]
+        kept = start + 1
+    else:
+        content = "".join(lines[start:kept])
+    result = {
         "status": "success",
-        "content": "".join(lines[start:end]),
+        "content": content,
         "total_lines": total_lines,
-        "returned_lines": f"{start + 1}-{end}",
-        "file_path": file_path,
+        "returned_lines": f"{start + 1}-{kept}",
+        "truncated": truncated,
     }
+    if truncated:
+        result["message"] = (
+            f"Output capped at {READ_FILE_MAX_CHARS} characters; continue with "
+            f"start_line={kept + 1} and an end_line."
+        )
+    return result
     
 @tool_guard
 def grep_pattern(
@@ -115,7 +148,7 @@ def grep_pattern(
         return {"status": "error", "message": f"Not a directory: {directory}"}
 
     extensions = _normalize_file_extensions(file_extensions)
-    candidate_paths = [p for p in root.rglob("*") if p.is_file()]
+    candidate_paths = [p for p in root.rglob("*") if p.is_file() and not _is_binary(p)]
     if extensions:
         candidate_paths = [p for p in candidate_paths if p.suffix in extensions]
 

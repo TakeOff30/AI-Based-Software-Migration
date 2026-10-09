@@ -1,19 +1,33 @@
+import pytest
 """Manifest rows are judged against the package's API surface at both versions."""
 
-from graph.api_status import ApiStatusAnnotator, annotate_blackboard_manifest, status_fields
+from graph.api_status import (
+    ApiStatusAnnotator,
+    annotate_blackboard_manifest,
+    describe_parameter_change,
+    status_fields,
+)
 from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
 
 from tests.conftest import minimal_migration_spec
 
 
 class FakeSurfaces:
-    def __init__(self, surfaces: dict[tuple[str, str], set[str] | None]):
+    def __init__(
+        self,
+        surfaces: dict[tuple[str, str], set[str] | None],
+        params: dict[tuple[str, str], dict[str, list] | None] | None = None,
+    ):
         self._surfaces = surfaces
+        self._params = params or {}
         self.calls: list[tuple[str, str]] = []
 
     def paths(self, package: str, version: str) -> set[str] | None:
         self.calls.append((package, version))
         return self._surfaces.get((package, version))
+
+    def params(self, package: str, version: str) -> dict[str, list] | None:
+        return self._params.get((package, version))
 
 
 def occ(member: str, path: str | None, package: str = "numpy", line: int = 1) -> CodeOccurrence:
@@ -123,9 +137,11 @@ def test_result_reports_totals_removed_members_and_unavailable_packages():
         "api_status": {"removed": 1, "kept": 1, "unknown": 0},
         "removed_members": ["numpy.NaN  a.py:765"],
         "surface_unavailable_packages": ["Django"],
+        "signature_changes": 0,
     }
     assert status_fields(None) == {
-        "api_status": None, "removed_members": [], "surface_unavailable_packages": []
+        "api_status": None, "removed_members": [], "surface_unavailable_packages": [],
+        "signature_changes": 0,
     }
 
 
@@ -344,3 +360,61 @@ def test_a_substitution_marks_every_use_of_its_source_libraries_removed(monkeypa
 
     assert board.manifest.occurrences[0].api_status == "removed"
     assert result.totals["removed"] == 1
+
+
+PK, KW, VAR_KW = "POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "VAR_KEYWORD"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ([["stream", PK, False], ["Loader", PK, True]], [["stream", PK, False], ["Loader", PK, False]],
+         "`Loader` is now required"),
+        ([["sentences", PK, True], ["size", PK, True]], [["sentences", PK, True], ["vector_size", PK, True]],
+         "`size` renamed to `vector_size`"),
+        ([["host", PK, False], ["port", PK, True]], [["host", PK, False], ["port", KW, True]],
+         "`port` is now keyword-only"),
+        ([["bind", PK, True], ["app", PK, True]], [["bind", PK, True]], "`app` removed"),
+        ([["self", PK, False]], [["self", PK, False], ["intents", KW, False]], "`intents` is now required"),
+        ([["a", PK, False], ["b", PK, True]], [["a", PK, False], ["b", PK, True]], None),
+        ([["a", PK, False], ["b", PK, True]], None, None),
+        (None, [["a", PK, False]], None),
+        ([["a", PK, False], ["gone", PK, True]], [["a", PK, False], ["kwargs", VAR_KW, False]], None),
+    ],
+)
+def test_describe_parameter_change(old, new, expected):
+    assert describe_parameter_change(old, new) == expected
+
+
+def test_kept_rows_carry_the_signature_change_of_their_api_path():
+    surfaces = FakeSurfaces(
+        {("PyYAML", "5.1"): {"yaml.load"}, ("PyYAML", "6.0"): {"yaml.load"}},
+        params={
+            ("PyYAML", "5.1"): {"yaml.load": [["stream", PK, False], ["Loader", PK, True]]},
+            ("PyYAML", "6.0"): {"yaml.load": [["stream", PK, False], ["Loader", PK, False]]},
+        },
+    )
+    manifest = OccurrenceManifest(
+        occurrences=[occ("load", "yaml.load", "PyYAML"), occ("load", None, "PyYAML", line=2)],
+        search_summary="scan.", empty=False,
+    )
+
+    result = ApiStatusAnnotator(surfaces).annotate(manifest, diff(PyYAML=("5.1", "6.0")))
+
+    with_path, without_path = result.manifest.occurrences
+    assert with_path.api_status == "kept"
+    assert with_path.signature_change == "`Loader` is now required"
+    assert without_path.signature_change is None
+    assert status_fields(result)["signature_changes"] == 1
+
+
+def test_many_changes_of_one_kind_are_grouped_and_capped():
+    """pandas 2.0 made 50 read_csv parameters keyword-only; one line per parameter flooded the prompt."""
+    names = [f"p{i}" for i in range(8)]
+    old = [["path", PK, False], ["gone1", PK, True], ["gone2", PK, True]] + [[n, PK, True] for n in names]
+    new = [["path", PK, False]] + [[n, KW, True] for n in names]
+
+    assert describe_parameter_change(old, new) == (
+        "`gone1`, `gone2` removed; "
+        "`p0`, `p1`, `p2`, `p3`, `p4` and 3 more are now keyword-only"
+    )

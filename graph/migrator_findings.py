@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import json
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from models.code_retriever import OccurrenceManifest
 from models.patching import ProposedPatch, ProposedPatchBatch
+from tools.diff_tools import unified_diff_text
 from utils.agent_utils import (
     extract_last_valid_json,
     message_text,
@@ -50,6 +50,9 @@ def _serialize_edit_tool_output(name: str, content: dict[str, Any]) -> dict[str,
     }
 
 
+_MAX_FAILED_EDIT_OUTPUTS = 24
+
+
 def collect_migrator_findings(messages: list[BaseMessage]) -> dict[str, Any]:
     essential_tool_outputs: list[dict[str, Any]] = []
     for message in messages:
@@ -61,7 +64,11 @@ def collect_migrator_findings(messages: list[BaseMessage]) -> dict[str, Any]:
                 continue
             if name in _MIGRATOR_EDIT_TOOLS:
                 essential_tool_outputs.append(_serialize_edit_tool_output(name, content))
-    essential_tool_outputs = essential_tool_outputs[-24:]
+    # Every successful edit builds the batch; only the failed attempts are capped. Keeping
+    # just the last 24 outputs dropped the edits of passes with many refused calls.
+    failed = [i for i, output in enumerate(essential_tool_outputs) if output.get("content", {}).get("status") != "success"]
+    dropped = set(failed[:-_MAX_FAILED_EDIT_OUTPUTS])
+    essential_tool_outputs = [output for i, output in enumerate(essential_tool_outputs) if i not in dropped]
     return {
         "essential_tool_outputs": essential_tool_outputs,
         "final_summary": (
@@ -254,18 +261,6 @@ def _build_rationale(file_path: str, occurrence_ids: list[str], manifest: Occurr
     return f"Migrate breaking API usage in {Path(file_path).name}"
 
 
-def _unified_diff_from_strings(
-    original_content: str,
-    modified_content: str,
-    file_path: str,
-) -> str:
-    diff_lines = difflib.unified_diff(
-        original_content.splitlines(keepends=True),
-        modified_content.splitlines(keepends=True),
-        fromfile=f"a/{file_path}",
-        tofile=f"b/{file_path}",
-    )
-    return "".join(diff_lines)
 
 
 def _collect_full_file_diffs(findings: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -308,7 +303,7 @@ def build_proposed_patch_batch(
     for file_path, merged in staged.items():
         path = Path(file_path)
         baseline = path.read_text(encoding="utf-8") if path.is_file() else ""
-        unified_diff = _unified_diff_from_strings(baseline, merged, file_path)
+        unified_diff = unified_diff_text(baseline, merged, file_path)
         if not unified_diff.strip():
             continue
         occurrence_ids = _match_occurrence_ids(file_path, manifest)

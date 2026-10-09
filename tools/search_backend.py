@@ -87,7 +87,8 @@ class SearchBackend(Protocol):
 
 
 class LiveDDGSBackend:
-    """DuckDuckGo. Non-deterministic by nature; use only for discovery.
+    """Live web search through the ddgs metasearch library. Non-deterministic by nature;
+    record a run (`WEB_SEARCH_CACHE_MODE=record`) to make it replayable.
 
     One `DDGS` client per backend, built on first use under a lock, and at most
     `max_concurrent` searches in flight. Eight parallel `web_search` tool calls

@@ -76,6 +76,46 @@ def test_fixer_sees_the_manifest_folded_per_member_with_status_and_hints():
     assert '"occurrences"' not in text
 
 
+def _numpy_manifest_state(**extra) -> dict:
+    manifest = OccurrenceManifest(
+        occurrences=[
+            CodeOccurrence(file_path="/tmp/target/pkg/mod.py", line_start=5, line_end=5,
+                           snippet="x = numpy.NaN", package_name="numpy", api_call="NaN",
+                           api_status="kept"),
+        ],
+        search_summary="scan.", empty=False,
+    )
+    return {
+        "migration_spec": {"target_repo_path": "/tmp/target"},
+        "occurrence_manifest": manifest.model_dump(mode="json"),
+        **extra,
+    }
+
+
+def test_fixer_hints_come_from_the_failing_baseline_before_any_patch_was_tested():
+    baseline = {"passed": False, "output_tail": "AttributeError: module 'numpy' has no attribute 'NaN'"}
+
+    text = _render_manifest(_numpy_manifest_state(baseline=baseline, last_test=None))
+
+    assert "kept*     numpy.NaN" in text
+
+
+def test_fixer_hints_follow_last_test_once_a_patch_was_tested():
+    baseline = {"passed": False, "output_tail": "AttributeError: module 'numpy' has no attribute 'NaN'"}
+    last_test = {"passed": False, "output_tail": "ImportError: cannot import name 'thing'"}
+
+    text = _render_manifest(_numpy_manifest_state(baseline=baseline, last_test=last_test))
+
+    assert "kept*" not in text
+
+
+def test_fixer_prompt_describes_the_instructions_and_the_baseline():
+    from system_prompts import fixer_migrator_system_prompt
+
+    assert "orchestrator_instructions" in fixer_migrator_system_prompt
+    assert "`baseline`" in fixer_migrator_system_prompt
+
+
 def _applied_report(*_a, **_k):
     return ExecutionReport(results=[PatchResult(file_path="app.py", status="applied")], iteration=1)
 

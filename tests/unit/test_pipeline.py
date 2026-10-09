@@ -220,20 +220,26 @@ def test_derive_migration_outcome_success():
             reviewer_summary="ok",
         ),
         last_test=TestRunSnapshot(status="success", passed=True),
+        input_tokens=1200,
+        output_tokens=300,
     )
     outcome = derive_migration_outcome(board)
     assert outcome.status == "success"
     assert outcome.tests_passed is True
+    assert (outcome.input_tokens, outcome.output_tokens) == (1200, 300)
 
 
 def test_derive_migration_outcome_abort_on_failed_tests():
     board = Blackboard(
         spec=minimal_migration_spec(),
         last_test=TestRunSnapshot(status="failure", passed=False, failed_tests=2),
+        input_tokens=900,
+        output_tokens=90,
     )
     outcome = derive_migration_outcome(board)
     assert outcome.status == "abort"
     assert outcome.tests_passed is False
+    assert (outcome.input_tokens, outcome.output_tokens) == (900, 90)
 
 
 def test_derive_migration_outcome_success_when_review_bypassed_and_tests_pass():
@@ -313,10 +319,13 @@ def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failu
 from graph.utils import (
     apply_approved_batch_and_run_tests,
     build_test_run_snapshot,
+    build_test_run_summary,
     build_test_run_tool_response,
     format_test_failures_as_directives,
     parse_collection_failures_from_raw,
+    parse_test_failures_from_raw,
     run_budget_exhaustion_fallback,
+    summarize_test_snapshot,
 )
 from models import Blackboard, PatchReview, ProposedPatch, ProposedPatchBatch
 from models.patching import PatchReviewItem
@@ -400,6 +409,177 @@ def test_parse_collection_failures_from_raw_extracts_import_error():
     failures = parse_collection_failures_from_raw(PYTEST_COLLECTION_FAILURE_OUTPUT)
     assert len(failures) >= 1
     assert any("compas.robots" in failure.error_message for failure in failures)
+
+
+PYTEST_TEST_FAILURE_OUTPUT = """\
+============================= test session starts ==============================
+collected 2 items
+
+tests/test_a.py FF                                                       [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_load ___________________________________
+
+    def test_load():
+>       data = yaml.load(open("x.yml"))
+E       TypeError: load() missing 1 required positional argument: 'Loader'
+
+tests/test_a.py:5: TypeError
+___________________________________ test_two ___________________________________
+
+    def test_two():
+>       assert f() == 2
+E       assert 1 == 2
+
+tests/test_a.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_a.py::test_load - TypeError: load() missing 1 required positional argument: 'Loader'
+FAILED tests/test_a.py::test_two - assert 1 == 2
+============================== 2 failed in 0.12s ===============================
+"""
+
+
+def _failed_run(raw_output: str) -> dict:
+    return {"status": "success", "passed": False, "raw_output": raw_output, "timed_out": False}
+
+
+def test_parse_test_failures_from_raw_splits_pytest_sections():
+    failures = parse_test_failures_from_raw(PYTEST_TEST_FAILURE_OUTPUT)
+
+    assert [f.test_id for f in failures] == ["test_load", "test_two"]
+    assert failures[0].error_type == "TypeError"
+    assert failures[0].error_message == "load() missing 1 required positional argument: 'Loader'"
+    assert failures[1].error_type == "AssertionError"
+    assert failures[1].error_message == "assert 1 == 2"
+
+
+def test_build_test_run_snapshot_parses_test_failures():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_TEST_FAILURE_OUTPUT))
+
+    assert [f.test_id for f in snap.failures] == ["test_load", "test_two"]
+
+
+def test_build_test_run_snapshot_falls_back_to_collection_failures():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_COLLECTION_FAILURE_OUTPUT))
+
+    assert snap.failures
+    assert "compas.robots" in snap.failures[0].error_message
+
+
+def test_summarize_test_snapshot_caps_failures_messages_and_tail():
+    snap = build_test_run_snapshot(_failed_run(PYTEST_TEST_FAILURE_OUTPUT))
+
+    summary = summarize_test_snapshot(snap, max_failures=1, message_chars=10, tail_chars=50)
+
+    assert summary["passed"] is False
+    assert summary["failure_kind"] == "test_failure"
+    assert summary["summary"] == "2 of 2 test(s) failed."
+    assert summary["failures"] == [
+        {
+            "test_id": "test_load",
+            "error_type": "TypeError",
+            "error_message": "load() mis",
+            "file_path": "tests/test_a.py",
+            "line_number": 5,
+            "tests": 1,
+        }
+    ]
+    assert summary["output_tail"] == snap.raw_output_tail[-50:]
+
+
+def test_summarize_test_snapshot_of_a_passing_run_has_no_output():
+    snap = build_test_run_snapshot(
+        {"status": "success", "passed": True, "raw_output": "===== 3 passed in 1.2s =====", "timed_out": False}
+    )
+
+    assert summarize_test_snapshot(snap) == {"passed": True, "summary": "All 3 test(s) passed."}
+    assert summarize_test_snapshot(None) is None
+
+
+def _pyswarms_like_output(summary_lines: int = 200) -> str:
+    """A failing run whose FAILURES section sits above more short-summary lines than the kept tail."""
+    section = (
+        "=================================== FAILURES ===================================\n"
+        "_______________________ TestRandom.test_compute_gbest ________________________\n"
+        "\n"
+        "    def test_compute_gbest(self, swarm):\n"
+        ">       best_pos, best_cost = topology.compute_gbest(swarm, k=2)\n"
+        "\n"
+        "tests/backend/topology/test_random.py:25: \n"
+        "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n"
+        "\n"
+        "    def compute_gbest(self, swarm, k):\n"
+        ">       self.neighbor_idx = np.array(\n"
+        "            [adj_matrix[i].nonzero()[0] for i in range(swarm.n_particles)]\n"
+        "        )\n"
+        "E       ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions.\n"
+        "\n"
+        "pyswarms/backend/topology/random.py:70: ValueError\n"
+    )
+    summary = "\n".join(
+        f"ERROR tests/optimizers/test_general_optimizer.py::TestGeneralOptimizer::test_train_history[{i}]"
+        for i in range(summary_lines)
+    )
+    return (
+        section
+        + "=========================== short test summary info ============================\n"
+        + summary
+        + "\n===== 30 failed, 414 passed, 12 skipped, 75 warnings, 12 errors in 23.74s ======\n"
+    )
+
+
+def test_test_counts_read_every_count_of_the_pytest_summary_line():
+    snap = build_test_run_snapshot(_failed_run(_pyswarms_like_output()))
+
+    assert (snap.total_tests, snap.passed_tests, snap.failed_tests) == (444, 414, 30)
+    assert build_test_run_summary(snap) == "30 of 444 test(s) failed."
+
+
+def test_failures_are_parsed_from_the_whole_output_not_only_the_kept_tail():
+    snap = build_test_run_snapshot(_failed_run(_pyswarms_like_output()))
+
+    [failure] = snap.failures
+    assert failure.error_type == "ValueError"
+    assert "inhomogeneous shape" in failure.error_message
+    assert "FAILURES" not in snap.raw_output_tail
+
+
+def test_a_failure_points_at_the_source_line_that_raised():
+    [failure] = parse_test_failures_from_raw(_pyswarms_like_output())
+
+    assert (failure.file_path, failure.line_number) == ("pyswarms/backend/topology/random.py", 70)
+
+
+def test_a_failure_raised_in_the_test_itself_points_at_the_test():
+    [failure] = parse_test_failures_from_raw(PYTEST_TEST_FAILURE_OUTPUT)[1:]
+
+    assert (failure.file_path, failure.line_number) == ("tests/test_a.py", 9)
+
+
+def test_failures_are_found_when_truncation_cut_off_the_failures_header():
+    """run_tests keeps the last 2500 lines; pyswarms' 3596-line output lost its FAILURES header."""
+    truncated = _pyswarms_like_output().split("\n", 1)[1]
+    assert "= FAILURES =" not in truncated
+
+    [failure] = parse_test_failures_from_raw(truncated)
+
+    assert failure.error_type == "ValueError"
+    assert failure.file_path == "pyswarms/backend/topology/random.py"
+
+
+def test_the_summary_lists_each_distinct_failure_once_with_its_test_count():
+    section = _pyswarms_like_output().split("=========================== short test summary info")[0]
+    body = section.split("\n", 1)[1]
+    repeated = "=================================== FAILURES ===================================\n" + "".join(
+        body.replace("TestRandom.test_compute_gbest", f"TestRandom.test_{i}") for i in range(3)
+    ) + PYTEST_TEST_FAILURE_OUTPUT.split("= FAILURES =")[1].split("\n", 1)[1]
+    snap = build_test_run_snapshot(_failed_run(repeated))
+
+    summary = summarize_test_snapshot(snap)
+
+    assert [(f["test_id"], f["tests"]) for f in summary["failures"]] == [
+        ("TestRandom.test_0", 3), ("test_load", 1), ("test_two", 1),
+    ]
 
 
 def test_format_test_failures_as_directives_includes_collection_summary():
@@ -1052,11 +1232,13 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
     calls = {"count": 0}
 
     class _FakeAgent:
-        def invoke(self, _inputs, _config):
+        def stream(self, inputs, _config, *, stream_mode=None):
             calls["count"] += 1
             if calls["count"] == 1:
-                return {"messages": [AIMessage(content="not json at all")]}
-            return {"structured_response": manifest}
+                yield {"messages": [AIMessage(content="not json at all")]}
+                return
+            calls["repair_prompt"] = inputs["messages"][-1].content
+            yield {"structured_response": manifest}
 
     result = _invoke_agent_with_structured_repair(
         _FakeAgent(),
@@ -1067,12 +1249,13 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
     )
     assert calls["count"] == 2
     assert result.coverage == "complete"
+    assert "could not be parsed as valid OccurrenceManifest" in calls["repair_prompt"]
 
 
 def test_invoke_agent_with_structured_repair_raises_after_failed_repair():
     class _FakeAgent:
-        def invoke(self, _inputs, _config):
-            return {"messages": [AIMessage(content="still not json")]}
+        def stream(self, _inputs, _config, *, stream_mode=None):
+            yield {"messages": [AIMessage(content="still not json")]}
 
     with pytest.raises(SubagentOutputError, match="after repair"):
         _invoke_agent_with_structured_repair(
@@ -1332,3 +1515,412 @@ def test_pending_work_names_test_edits_reverted_by_the_gate():
     )
 
     assert "test-edit gate" in pending_work(board)
+
+
+def test_derive_migration_outcome_keeps_the_failing_output_tail():
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        last_test=TestRunSnapshot(status="failure", passed=False, raw_output_tail="x" * 9000),
+    )
+    assert len(derive_migration_outcome(board).test_summary) == 8000
+
+
+_DIGEST = {"summary": "searched numpy 2.0 notes", "notes": []}
+
+
+def _dangling_search_turn() -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "web_search", "args": {"query": "numpy NaN"}, "id": "call-9"}],
+    )
+
+
+def test_structured_repair_recovers_a_partial_result_after_the_recursion_limit():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    seen = []
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append((inputs, config))
+            if len(seen) == 1:
+                yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+                raise GraphRecursionError("limit")
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    config = {"recursion_limit": 16, "configurable": {"budget_tracker": "t"}}
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config=config,
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+        partial_hint="An empty notes list is acceptable.",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    repair_inputs, repair_config = seen[1]
+    assert repair_config["recursion_limit"] == 6
+    assert repair_config["configurable"] == {"budget_tracker": "t"}
+    *_, closed, prompt = repair_inputs["messages"]
+    assert isinstance(closed, ToolMessage) and closed.tool_call_id == "call-9"
+    assert "ResearchDigest" in prompt.content and "An empty notes list is acceptable." in prompt.content
+
+
+def test_structured_repair_keeps_an_answer_given_before_the_recursion_limit():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    calls = []
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST), "messages": []}
+            raise GraphRecursionError("limit")
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 1
+
+
+def test_structured_repair_fails_when_the_repair_turn_hits_the_limit_too():
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+            raise GraphRecursionError("limit")
+
+    with pytest.raises(SubagentOutputError):
+        _invoke_agent_with_structured_repair(
+            _FakeAgent(),
+            initial_messages=[HumanMessage(content="task")],
+            config={},
+            schema=ResearchDigest,
+            agent_name="web-search-agent",
+        )
+
+
+def test_structured_repair_reprompts_after_a_native_structured_output_parse_error():
+    """With provider-native structured output (ChatOllama) a bad reply raises inside the run;
+    gpt-oss's web-search handoff was lost after 10 searches instead of getting the repair turn."""
+    from langchain.agents.structured_output import StructuredOutputValidationError
+
+    from models import ResearchDigest
+
+    seen = []
+    research = [HumanMessage(content="task"), AIMessage(content="", tool_calls=[
+        {"name": "web_search", "args": {"query": "numpy NaN"}, "id": "call-1"}]),
+        ToolMessage(content="{}", tool_call_id="call-1")]
+    bad_reply = AIMessage(content='{"notes": [{"api": "np.NaN"}]}')
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append(inputs)
+            if len(seen) == 1:
+                yield {"messages": research}
+                raise StructuredOutputValidationError(
+                    "ResearchDigest", ValueError("notes.0.package_name Field required"), bad_reply)
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    *kept, failed, prompt = seen[1]["messages"]
+    assert kept == research and failed is bad_reply
+    assert "could not be parsed as valid ResearchDigest" in prompt.content
+    assert "package_name Field required" in prompt.content
+
+
+def test_budget_spent_message_does_not_name_an_output_tool():
+    """Under provider-native structured output there is no schema-named tool to call;
+    gpt-oss called a non-existent `ResearchDigest` tool when told to."""
+    from graph.orchestrator_delegate import _budget_spent_message
+    from models import ResearchDigest
+
+    text = _budget_spent_message(ResearchDigest, None).content
+
+    assert "output tool" not in text and "ResearchDigest" in text
+
+
+def test_run_web_search_refuses_an_identical_repeat_within_a_wave(monkeypatch):
+    """Local gpt-oss re-asked for the same APIs four times after successful digests,
+    spending most of a task's hour on research it already had."""
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    handoffs = []
+
+    def _search(_board, _tracker, **kwargs):
+        handoffs.append(kwargs)
+        return {"status": "ok", "subagent": "web-search-agent", "notes": 2}
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_web_search", _search)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+
+    assert ctx.run_web_search(focus_apis="compas.robots")["notes"] == 2
+    repeat = ctx.run_web_search(focus_apis=" Compas.Robots ", orchestrator_instructions="full JSON please")
+    assert repeat["status"] == "error" and repeat["error_code"] == "duplicate_research"
+    assert repeat["next_action"] == "run_fixer"
+    assert ctx.run_web_search(focus_apis="compas.geometry")["status"] == "ok"
+    board.wave = 1
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "ok"
+    assert len(handoffs) == 3
+
+
+def test_run_web_search_allows_a_retry_after_a_failed_handoff(monkeypatch):
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    results = iter([ValueError("unparseable digest"), {"status": "ok", "subagent": "web-search-agent", "notes": 1}])
+
+    def _search(*_args, **_kwargs):
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr("graph.orchestrator_tools.invoke_web_search", _search)
+    ctx = OrchestratorToolContext(board=board, tracker=tracker)
+
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "error"
+    assert ctx.run_web_search(focus_apis="compas.robots")["status"] == "ok"
+
+
+def test_structured_repair_keeps_the_research_when_the_provider_cannot_parse_a_tool_call():
+    """Ollama answered gpt-oss's digest-as-tool-call with `error parsing tool call` (HTTP 500);
+    the web-search handoff failed and its searches were lost."""
+    from models import ResearchDigest
+
+    seen = []
+    research = [HumanMessage(content="task"), AIMessage(content="", tool_calls=[
+        {"name": "web_search", "args": {"query": "pyspellchecker 0.8"}, "id": "call-1"}]),
+        ToolMessage(content="{}", tool_call_id="call-1")]
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            seen.append(inputs)
+            if len(seen) == 1:
+                yield {"messages": research}
+                raise RuntimeError("error parsing tool call: raw='{\"notes\": [ {\"api\": ' (status code: 500)")
+            yield {"structured_response": ResearchDigest.model_validate(_DIGEST)}
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    *kept, prompt = seen[1]["messages"]
+    assert kept == research
+    assert "error parsing tool call" in prompt.content
+
+
+def test_structured_repair_does_not_swallow_other_provider_errors():
+    from models import ResearchDigest
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            yield {"messages": [HumanMessage(content="task")]}
+            raise RuntimeError("401 invalid api key")
+
+    with pytest.raises(RuntimeError, match="invalid api key"):
+        _invoke_agent_with_structured_repair(
+            _FakeAgent(),
+            initial_messages=[HumanMessage(content="task")],
+            config={},
+            schema=ResearchDigest,
+            agent_name="web-search-agent",
+        )
+
+
+def test_structured_repair_reads_json_wrapped_in_prose_from_a_native_reply():
+    """gpt-oss's digest came back inside prose or a fence; LangChain's strict parse rejected it at
+    char 0 and the handoff failed although the answer was there."""
+    from langchain.agents.structured_output import StructuredOutputValidationError
+
+    from models import ResearchDigest
+
+    calls = []
+    wrapped = AIMessage(content="Here is the digest:\n```json\n" + json.dumps(_DIGEST) + "\n```")
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"messages": [HumanMessage(content="task")]}
+            raise StructuredOutputValidationError("ResearchDigest", ValueError("Expecting value: line 1 column 1 (char 0)"), wrapped)
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 1
+
+
+def test_structured_repair_reads_json_wrapped_in_prose_from_the_repair_reply():
+    from langchain.agents.structured_output import StructuredOutputValidationError
+    from langgraph.errors import GraphRecursionError
+
+    from models import ResearchDigest
+
+    calls = []
+    wrapped = AIMessage(content="Final answer:\n" + json.dumps(_DIGEST))
+
+    class _FakeAgent:
+        def stream(self, inputs, config, *, stream_mode=None):
+            calls.append(inputs)
+            yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
+            if len(calls) == 1:
+                raise GraphRecursionError("limit")
+            raise StructuredOutputValidationError("ResearchDigest", ValueError("char 0"), wrapped)
+
+    digest = _invoke_agent_with_structured_repair(
+        _FakeAgent(),
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    assert len(calls) == 2
+
+
+class _AgentBuilt(Exception):
+    pass
+
+
+def _capture_agent_kwargs(monkeypatch) -> dict:
+    captured = {}
+
+    def _create_agent(**kwargs):
+        captured.update(kwargs)
+        raise _AgentBuilt
+
+    monkeypatch.setattr("graph.orchestrator_delegate.create_agent", _create_agent)
+    monkeypatch.setattr("graph.orchestrator_delegate.make_chat_model", lambda **_kwargs: object())
+    return captured
+
+
+def test_web_search_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatch):
+    """Provider-native output came back as Markdown, and a forced output tool (tool_choice="any")
+    was answered with an empty error by gpt-oss's OpenRouter providers; an ordinary tool is not."""
+    from graph.orchestrator_delegate import invoke_web_search
+
+    captured = _capture_agent_kwargs(monkeypatch)
+    board = Blackboard(spec=minimal_migration_spec())
+    with pytest.raises(_AgentBuilt):
+        invoke_web_search(board, BudgetTracker(board, BudgetLimits()))
+
+    assert captured.get("response_format") is None
+    assert any(t.name == "ResearchDigest" for t in captured["tools"])
+
+
+def test_patch_reviewer_agent_finishes_by_calling_an_unforced_answer_tool(monkeypatch):
+    from graph.orchestrator_delegate import invoke_patch_reviewer
+
+    captured = _capture_agent_kwargs(monkeypatch)
+    board = Blackboard(
+        spec=minimal_migration_spec(),
+        proposed=ProposedPatchBatch(wave_id=1, patches=[ProposedPatch(
+            file_path="app/x.py", unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
+            occurrence_ids=["app/x.py:1"], rationale="fix")]),
+    )
+    with pytest.raises(_AgentBuilt):
+        invoke_patch_reviewer(board, BudgetTracker(board, BudgetLimits()))
+
+    assert captured.get("response_format") is None
+    assert any(t.name == "PatchReview" for t in captured["tools"])
+
+
+def test_an_answer_tool_call_is_the_run_s_answer_despite_a_closing_remark():
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from graph.orchestrator_delegate import _answer_tool
+    from models import ResearchDigest
+
+    class _Model(GenericFakeChatModel):
+        def bind_tools(self, *_args, **_kwargs):
+            return self
+
+    replies = iter([AIMessage(content="", tool_calls=[
+        {"name": "ResearchDigest", "args": _DIGEST, "id": "call-1"}]), AIMessage(content="done")])
+    agent = create_agent(model=_Model(messages=replies), tools=[_answer_tool(ResearchDigest)])
+
+    digest = _invoke_agent_with_structured_repair(
+        agent,
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+
+
+def test_an_invalid_answer_goes_back_to_the_model_and_its_corrected_answer_is_kept():
+    """gpt-oss gave `new_api` as a list; with the run ending on any answer-tool call the error
+    never reached the model and the handoff was lost."""
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from graph.orchestrator_delegate import _answer_tool
+    from models import ResearchDigest
+
+    calls = []
+
+    class _Model(GenericFakeChatModel):
+        def bind_tools(self, *_args, **_kwargs):
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            calls.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    invalid = {"notes": [{"package_name": "numpy", "old_api": "numpy.float", "new_api": ["float", "numpy.float64"],
+                          "breaking_change": "removed", "source": "release notes", "confidence": "high"}],
+               "summary": "numpy.float removed"}
+    replies = iter([
+        AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": invalid, "id": "call-1"}]),
+        AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": _DIGEST, "id": "call-2"}]),
+        AIMessage(content="done"),
+    ])
+    agent = create_agent(model=_Model(messages=replies), tools=[_answer_tool(ResearchDigest)])
+
+    digest = _invoke_agent_with_structured_repair(
+        agent,
+        initial_messages=[HumanMessage(content="task")],
+        config={},
+        schema=ResearchDigest,
+        agent_name="web-search-agent",
+    )
+
+    assert digest.summary == "searched numpy 2.0 notes"
+    error_reply = calls[1][-1]
+    assert isinstance(error_reply, ToolMessage) and error_reply.status == "error"

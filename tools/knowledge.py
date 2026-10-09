@@ -6,7 +6,7 @@ import httpx
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 from tools.page_text import page_text, raw_source_url
-from tools.search_backend import active_backend
+from tools.search_backend import active_backend, canonical_url
 from utils.agent_utils import tool_guard
 
 
@@ -146,23 +146,19 @@ def fetch_changelog(
             "content_available": False,
         }
 
-    page = _cached(_CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_page_text(changelog_url))
-    result = {
+    changelog_content = _cached(
+        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_page_text(changelog_url)
+    )
+
+    return {
         "status": "success",
         "package": package_name,
         "from_version": from_version,
         "to_version": to_version,
         "changelog_url": changelog_url,
-        "changelog_content": None,
-        "content_available": bool(page),
+        "changelog_content": changelog_content,
+        "content_available": changelog_content is not None,
     }
-    if page:
-        window = _window(page, 1)
-        result["changelog_content"] = window.pop("content")
-        result.update(window)
-        if "note" in window:
-            result["note"] = f"Read the rest with read_page(changelog_url, start_line={window['next_start_line']})."
-    return result
 
 
 @tool_guard
@@ -218,31 +214,8 @@ def web_search(query: str, max_results: int = 5) -> dict:
     }
 
 
-@tool_guard
-def read_page(url: str, start_line: int = 1) -> dict:
-    """
-    Read a web page found by `web_search`, as text with its code examples.
-    Use it on the most relevant result when a snippet does not show how the
-    new API is called.
-
-    Args:
-        url: The `url` of a `web_search` result.
-        start_line: First line to return; the note of a long page says where
-            the next part starts.
-
-    Returns:
-        {"status": "success", "url": "...", "content": "...",
-         "returned_lines": "1-150", "total_lines": 412, "note": "..."}
-    """
-    page = _cached(_WEB_PAGE_SOURCE, url, lambda: _fetch_page_text(url))
-    if not page:
-        return {"status": "error", "message": f"Could not fetch {url}; read another result."}
-    window = _window(page, start_line)
-    window.pop("next_start_line", None)
-    return {"status": "success", "url": url, **window}
-
-
-def _window(text: str, start_line: int) -> dict[str, Any]:
+def page_window(text: str, start_line: int = 1) -> dict[str, Any]:
+    """``PAGE_WINDOW_LINES`` lines of ``text`` from ``start_line``; the note names the next one."""
     lines = text.splitlines(keepends=True)
     start = min(max(1, start_line), max(1, len(lines)))
     end = min(len(lines), start + PAGE_WINDOW_LINES - 1)
@@ -313,6 +286,11 @@ def _find_changelog_url(project_urls: dict) -> str | None:
         if key.lower() in lower_map:
             return lower_map[key.lower()]
     return None
+
+
+def fetch_page_text(url: str) -> str | None:
+    """Main text of a web page with its code blocks, read through the lookup cache; None when unreachable."""
+    return _cached(_WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_page_text(url))
 
 
 def _fetch_url_content(url: str) -> str | None:

@@ -5,42 +5,40 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import StructuredTool
 
 from graph.blackboard_utils import merge_patch_review
+from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, PatchReview
 from models.patching import PatchReviewItem
 from system_prompts import patch_reviewer_system_prompt
-from tools import filesystem
 from utils.source_paths import is_test_path
+from tools.repo_scope import RepoScopedFileTools
+from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT
 
 logger = logging.getLogger(__name__)
 
 PATCH_REVIEWER_AGENT_NAME = "patch-reviewer-agent"
 _DEFAULT_FAST_PATH_MAX_PATCHES = 6
 _DEFAULT_FAST_PATH_MAX_DIFF_LINES = 20
-_DEFAULT_NUM_PREDICT = 2048
-
 
 def patch_reviewer_num_predict() -> int | None:
     """Max generated tokens for patch-reviewer LLM calls (``PATCH_REVIEWER_NUM_PREDICT``)."""
-    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", str(_DEFAULT_NUM_PREDICT)).strip()
+    raw = os.getenv("PATCH_REVIEWER_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
     if not raw or raw.lower() in ("none", "off"):
         return None
     return int(raw)
 
 
-def patch_reviewer_tools() -> list[StructuredTool]:
-    return [
-        StructuredTool.from_function(filesystem.read_file),
-        StructuredTool.from_function(filesystem.grep_pattern),
-    ]
+def patch_reviewer_tools(repo_root: Path | str) -> list[StructuredTool]:
+    return RepoScopedFileTools(repo_root).tools("read_file", "grep_pattern")
 
 
-def build_patch_reviewer_subagent() -> dict[str, Any]:
+def build_patch_reviewer_subagent(repo_root: Path | str) -> dict[str, Any]:
     return {
         "name": PATCH_REVIEWER_AGENT_NAME,
         "description": (
@@ -48,7 +46,7 @@ def build_patch_reviewer_subagent() -> dict[str, Any]:
             "precision. Returns PatchReview with approve/revise/abort batch_decision."
         ),
         "system_prompt": patch_reviewer_system_prompt,
-        "tools": patch_reviewer_tools(),
+        "tools": patch_reviewer_tools(repo_root),
         "response_format": PatchReview,
     }
 
@@ -62,14 +60,15 @@ def build_patch_reviewer_task(
         raise ValueError("patch_reviewer requires proposed patches on the blackboard")
     payload = {
         "migration_spec": board.spec.model_dump(mode="json"),
-        "occurrence_manifest": (
-            board.manifest.model_dump(mode="json") if board.manifest else None
-        ),
         "knowledge": [n.model_dump(mode="json") for n in board.knowledge],
         "proposed": board.proposed.model_dump(mode="json"),
         "orchestrator_instructions": orchestrator_instructions,
     }
-    return json.dumps(payload, indent=2, default=str)
+    # The fixer's one-line-per-member view: raw rows grew the first prompt to 157k tokens.
+    manifest_text = ManifestPromptRenderer(Path(board.spec.target_repo_path)).render(
+        board.manifest, error_text=None
+    )
+    return f"{json.dumps(payload, indent=2, default=str)}\n{manifest_text}"
 
 
 def _normalize_path_key(path: str) -> str:

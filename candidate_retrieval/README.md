@@ -258,13 +258,17 @@ resolve as they were when it shipped (Flask-JWT-Extended 3 does not import again
 with latest dependencies, and walks every module with `dir()`, one class level deep, skipping test
 packages. A failed extraction is not recorded, so it is retried on the next run. It sees
 C-extension members and namespaces built at import time, which griffe cannot (numpy 2.0's
-`ndarray` is only visible this way). Results are recorded under `api_surface_runtime/` in the
-snapshot store, one entry per `pypi/<name>@<version>`.
+`ndarray` is only visible this way). The walk also records the parameters of every callable
+(`inspect.signature`, as `[name, kind, has_default]`; C builtins without a signature have none),
+so `graph/api_status` can report parameter changes of members that kept their name. Results are
+recorded under `api_surface_runtime_v2/` in the snapshot store as `{"names": [...], "params":
+{path: [...]}}`, one entry per `pypi/<name>@<version>`; recordings made before parameters were
+extracted (`api_surface_runtime/`) are not read for PyPI and are rebuilt on first use.
 
 `PythonStdlibSurface` does the same for the interpreter: `uv python install <version>` and the
 same walk over every stdlib module (today's `sys.stdlib_module_names` plus the modules removed in
-3.x such as `imp` and `distutils`, minus GUI and side-effect modules), recorded as
-`python@<version>`. Versions `uv` cannot provide (3.6, 3.7) are judged through the oldest
+3.x such as `imp` and `distutils`, minus GUI and side-effect modules), recorded as a name list
+under `api_surface_runtime/` as `python@<version>`. Versions `uv` cannot provide (3.6, 3.7) are judged through the oldest
 installable Python newer than them. Its `resolves(version, paths)` runs a probe on that
 interpreter for given dotted paths (import the longest importable prefix, `getattr` the rest),
 which sees what `dir()` cannot: names served by a module `__getattr__` and members of instances.

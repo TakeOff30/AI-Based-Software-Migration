@@ -174,19 +174,39 @@ def _infer_collection_errors(raw_output: str) -> int:
     return len(re.findall(r"ERROR collecting", tail, flags=re.IGNORECASE))
 
 
+_RE_PYTEST_COUNT = re.compile(r"(\d+)\s+(passed|failed)\b", re.IGNORECASE)
+
+
+_RE_UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
+_RE_UNITTEST_FAILED = re.compile(r"^FAILED \(([^)]*)\)$", re.MULTILINE)
+_RE_UNITTEST_COUNT = re.compile(r"(failures|errors|unexpected successes)=(\d+)")
+
+
+def _infer_unittest_counts(tail: str) -> tuple[int, int, int] | None:
+    """unittest ends with ``Ran N tests in Xs`` then ``OK`` or ``FAILED (failures=a, errors=b, ...)``."""
+    ran = list(_RE_UNITTEST_RAN.finditer(tail))
+    if not ran:
+        return None
+    total = int(ran[-1].group(1))
+    result = _RE_UNITTEST_FAILED.search(tail, ran[-1].end())
+    if result is None:
+        return None
+    failed = sum(int(n) for _, n in _RE_UNITTEST_COUNT.findall(result.group(1)))
+    return (total, total - failed, failed)
+
+
 def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
     if not raw_output.strip():
         return (0, 0, 0)
     tail = raw_output[-16000:]
-    pytest_matches = re.findall(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", tail, flags=re.IGNORECASE)
-    if pytest_matches:
-        p_s, f_s = pytest_matches[-1]
-        passed_n, failed_n = int(p_s), int(f_s or 0)
-        return (passed_n + failed_n, passed_n, failed_n)
-    failed_only = re.search(r"(\d+)\s+failed(?:,\s*(\d+)\s+passed)?", tail, flags=re.IGNORECASE)
-    if failed_only:
-        failed_n = int(failed_only.group(1))
-        passed_n = int(failed_only.group(2) or 0)
+    unittest_counts = _infer_unittest_counts(tail)
+    if unittest_counts is not None:
+        return unittest_counts
+    # pytest's final line lists counts in any order: "30 failed, 414 passed, 12 errors in 23.7s".
+    summary = next((line for line in reversed(tail.splitlines()) if _RE_PYTEST_COUNT.search(line)), None)
+    if summary is not None:
+        counts = {kind.lower(): int(n) for n, kind in _RE_PYTEST_COUNT.findall(summary)}
+        passed_n, failed_n = counts.get("passed", 0), counts.get("failed", 0)
         return (passed_n + failed_n, passed_n, failed_n)
     m = re.search(r"Ran\s+(\d+)\s+tests?", tail, flags=re.IGNORECASE)
     if m and re.search(r"\bOK\b", tail[-800:], flags=re.MULTILINE):
@@ -255,11 +275,21 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
         failed_tests=failed_n,
         collection_errors=collection_errors,
     )
+    raw_tail = _report_raw_tail(raw)
+    failures: list[TestFailure] = []
+    if not passed:
+        # From the whole output: a long short-summary list pushes the FAILURES section out of the tail.
+        failures = (
+            parse_test_failures_from_raw(raw)
+            or parse_collection_failures_from_raw(raw)
+            or parse_unittest_failures_from_raw(raw)
+            or parse_uncaught_traceback_from_raw(raw)
+        )
     return TestRunSnapshot(
         status=status,  # type: ignore[arg-type]
         passed=passed,
-        failures=[],
-        raw_output_tail=_report_raw_tail(raw),
+        failures=failures,
+        raw_output_tail=raw_tail,
         total_tests=total,
         passed_tests=passed_n,
         failed_tests=failed_n,
@@ -287,6 +317,42 @@ def build_test_run_summary(snapshot: TestRunSnapshot) -> str:
     if snapshot.total_tests == 0:
         return "Tests did not pass; no tests were executed (see output_tail)."
     return "Tests did not pass."
+
+
+def summarize_test_snapshot(
+    snapshot: TestRunSnapshot | None,
+    *,
+    max_failures: int = 5,
+    message_chars: int = 300,
+    tail_chars: int = 4000,
+) -> dict[str, Any] | None:
+    """Compact test run for subagent prompts: capped failures without tracebacks, output tail."""
+    if snapshot is None:
+        return None
+    if snapshot.passed:
+        return {"passed": True, "summary": build_test_run_summary(snapshot)}
+    # One entry per distinct error: 30 tests failing on the same line are one lead, not 30.
+    distinct: dict[tuple, dict[str, Any]] = {}
+    for failure in snapshot.failures:
+        key = (failure.error_type, failure.error_message, failure.file_path, failure.line_number)
+        if key in distinct:
+            distinct[key]["tests"] += 1
+            continue
+        distinct[key] = {
+            "test_id": failure.test_id,
+            "error_type": failure.error_type,
+            "error_message": failure.error_message[:message_chars],
+            "file_path": failure.file_path,
+            "line_number": failure.line_number,
+            "tests": 1,
+        }
+    return {
+        "passed": False,
+        "failure_kind": snapshot.failure_kind,
+        "summary": build_test_run_summary(snapshot),
+        "failures": list(distinct.values())[:max_failures],
+        "output_tail": snapshot.raw_output_tail[-tail_chars:],
+    }
 
 
 def build_test_run_tool_response(snapshot: TestRunSnapshot) -> dict[str, Any]:
@@ -522,11 +588,6 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
         snapshot = TestRunSnapshot(status="error", passed=False, raw_output_tail=str(test_result))
     else:
         snapshot = build_test_run_snapshot(test_result)
-        if not snapshot.passed and not snapshot.failures:
-            failures = parse_test_failures_from_raw(snapshot.raw_output_tail)
-            if not failures:
-                failures = parse_collection_failures_from_raw(snapshot.raw_output_tail)
-            snapshot = snapshot.model_copy(update={"failures": failures})
     board.last_test = snapshot
     return snapshot
 
@@ -554,64 +615,118 @@ def format_test_failures_as_directives(snapshot: TestRunSnapshot) -> str:
     return "\n".join(parts) if parts else "Tests failed; inspect last_test.raw_output_tail."
 
 
+_PYTEST_SECTION_HEADER = re.compile(r"^_{3,} (.+?) _{3,}$", re.MULTILINE)
+_PYTEST_ERROR_LINE = re.compile(r"^E\s+(.+)$", re.MULTILINE)
+_MAX_PARSED_FAILURES = 20
+
+
+def _pytest_sections(block: str) -> list[tuple[str, str]]:
+    """``(title, body)`` for each ``____ title ____`` section of a pytest FAILURES/ERRORS block."""
+    parts = _PYTEST_SECTION_HEADER.split(block.split("= short test summary info =")[0])
+    return [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
+
+
+_PYTEST_LOCATION_LINE = re.compile(r"^(\S+\.py):(\d+):", re.MULTILINE)
+
+
+def _failure_from_section(test_id: str | None, body: str, *, default_type: str) -> TestFailure:
+    """Error type and message come from the first ``E   `` line pytest prints for the failure;
+    the location from the last ``path.py:line:`` line, the frame that raised."""
+    error_type, error_message = default_type, body[:500]
+    locations = _PYTEST_LOCATION_LINE.findall(body)
+    file_path, line_number = (locations[-1][0], int(locations[-1][1])) if locations else (None, None)
+    match = _PYTEST_ERROR_LINE.search(body)
+    if match:
+        line = match.group(1).strip()
+        head, separator, rest = line.partition(":")
+        if separator and re.fullmatch(r"[\w.]+", head):
+            error_type, error_message = head.rsplit(".", 1)[-1], rest.strip()[:500]
+        else:
+            error_message = line[:500]
+    return TestFailure(
+        test_id=test_id,
+        error_type=error_type,
+        error_message=error_message,
+        traceback=body,
+        file_path=file_path,
+        line_number=line_number,
+    )
+
+
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    failures: list[TestFailure] = []
-    blocks = re.split(r"\n=+ FAILURES =+\n", raw_output)
-    if len(blocks) < 2:
-        return failures
-    body = blocks[-1]
-    for chunk in re.split(r"\n_{5,}\n", body):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        first_line = chunk.splitlines()[0] if chunk else ""
-        test_id = first_line.split()[0] if first_line else None
-        error_type = "AssertionError"
-        error_message = chunk[:500]
-        if "Error" in chunk or "Exception" in chunk:
-            for line in chunk.splitlines():
-                if ":" in line and ("Error" in line or "Exception" in line):
-                    error_type = line.split(":", 1)[0].strip().split()[-1]
-                    break
-        failures.append(
-            TestFailure(
-                test_id=test_id,
-                error_type=error_type,
-                error_message=error_message,
-                traceback=chunk,
-            )
-        )
-    return failures[:20]
+    # Truncated output can lose the FAILURES header while keeping its sections (pyswarms: the
+    # last 2500 of 3596 lines); then every section is read, collection errors left to their parser.
+    region = re.split(r"(?:^|\n)=+ FAILURES =+\n", raw_output)[-1]
+    failures = [
+        _failure_from_section(title, body, default_type="AssertionError")
+        for title, body in _pytest_sections(region)
+        if not title.startswith("ERROR collecting")
+    ]
+    return failures[:_MAX_PARSED_FAILURES]
+
+
+_UNITTEST_SECTION = re.compile(
+    # A test with a docstring has its first line between the header and the dashes.
+    r"^={20,}\n(?:FAIL|ERROR): \S+ \(([^)\n]+)\)\n(?:[^\n]*\n)??-{20,}\n(.*?)(?=^={20,}\n|^-{20,}\nRan \d+ tests?)",
+    re.MULTILINE | re.DOTALL,
+)
+_UNITTEST_ERROR_LINE = re.compile(r"^([A-Za-z_][\w.]*): (.*)$", re.MULTILINE)
+_TRACEBACK_FRAME = re.compile(r'^\s*File "([^"]+)", line (\d+)', re.MULTILINE)
+
+
+def parse_unittest_failures_from_raw(raw_output: str) -> list[TestFailure]:
+    """``FAIL:`` / ``ERROR:`` sections of unittest output.
+
+    The error is the traceback's last ``Type: message`` line (an import error is wrapped in
+    unittest's "Failed to import test module" first); the location is the last frame outside
+    the interpreter and installed packages, as the container prints it (e.g. ``/work/...``).
+    """
+    failures = [_traceback_failure(test_id.strip(), body) for test_id, body in _UNITTEST_SECTION.findall(raw_output)]
+    return failures[:_MAX_PARSED_FAILURES]
+
+
+def _traceback_failure(test_id: str | None, body: str) -> TestFailure:
+    """The traceback's last ``Type: message`` line, and its last frame outside the interpreter
+    and installed packages, as the container prints it (e.g. ``/work/...``)."""
+    errors = _UNITTEST_ERROR_LINE.findall(body)
+    error_type, error_message = errors[-1] if errors else ("Error", body.strip()[:500])
+    frames = [
+        (path, int(line))
+        for path, line in _TRACEBACK_FRAME.findall(body)
+        if "/site-packages/" not in path and "/lib/python" not in path
+    ]
+    file_path, line_number = frames[-1] if frames else (None, None)
+    return TestFailure(
+        test_id=test_id,
+        error_type=error_type.rsplit(".", 1)[-1],
+        error_message=error_message.strip()[:500],
+        traceback=body.strip(),
+        file_path=file_path,
+        line_number=line_number,
+    )
+
+
+def parse_uncaught_traceback_from_raw(raw_output: str) -> list[TestFailure]:
+    """A run that died before any test report: unittest's loader raising on an import
+    (LedgerHQ/marshmallow_dataclass), or pytest failing to import a conftest
+    (nerandell/async_retrial). The last traceback is the failure."""
+    start = raw_output.rfind("Traceback (most recent call last):")
+    if start >= 0:
+        return [_traceback_failure(None, raw_output[start:])]
+    # pytest prints a conftest import error in its own format: `path.py:N: in` frames, `E   ` lines.
+    conftest = raw_output.rfind("ImportError while loading conftest")
+    if conftest >= 0:
+        return [_failure_from_section(None, raw_output[conftest:], default_type="ImportError")]
+    return []
 
 
 def parse_collection_failures_from_raw(raw_output: str) -> list[TestFailure]:
+    blocks = re.split(r"(?:^|\n)=+ ERRORS =+\n", raw_output)
+    if len(blocks) < 2:
+        return []
     failures: list[TestFailure] = []
-    error_blocks = re.split(r"\n=+ ERRORS =+\n", raw_output)
-    if len(error_blocks) < 2:
-        return failures
-    body = error_blocks[-1].split("= short test summary info =")[0]
-    for chunk in re.split(r"\n_{5,}\n", body):
-        chunk = chunk.strip()
-        if not chunk or "ERROR collecting" not in chunk:
-            continue
-        first_line = chunk.splitlines()[0] if chunk else ""
-        test_id = None
-        match = re.search(r"ERROR collecting\s+(\S+)", first_line, flags=re.IGNORECASE)
+    for title, body in _pytest_sections(blocks[-1]):
+        match = re.search(r"ERROR collecting\s+(\S+)", title, flags=re.IGNORECASE)
         if match:
-            test_id = match.group(1)
-        error_type = "CollectionError"
-        error_message = chunk[:500]
-        for line in chunk.splitlines():
-            if ":" in line and ("Error" in line or "Exception" in line):
-                error_type = line.split(":", 1)[0].strip().split()[-1]
-                error_message = line.split(":", 1)[1].strip()[:500]
-                break
-        failures.append(
-            TestFailure(
-                test_id=test_id,
-                error_type=error_type,
-                error_message=error_message,
-                traceback=chunk,
-            )
-        )
-    return failures[:20]
+            failures.append(_failure_from_section(match.group(1), body, default_type="CollectionError"))
+    return failures[:_MAX_PARSED_FAILURES]

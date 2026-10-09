@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -63,8 +63,9 @@ RUN_CODE_REVIEWER_DESCRIPTION = (
     "the package's API at the old and new version. On an interpreter upgrade the stdlib "
     "modules the repo imports are scanned as package `python` and only uses that no longer "
     "resolve on the new interpreter are kept. Merges the OccurrenceManifest onto the "
-    "blackboard and returns coverage, per-status counts and the removed members with "
-    "their files. Same result on every call; orchestrator_instructions do not change what "
+    "blackboard and returns coverage, per-status counts, the removed members with "
+    "their files, and signature_changes: the number of kept rows whose parameters changed "
+    "between the versions. Same result on every call; orchestrator_instructions do not change what "
     "is found. apply_approved_patches re-runs this scan after a successful apply."
 )
 
@@ -78,6 +79,8 @@ class OrchestratorToolContext:
     #: manifest as the reviewer left it.
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
+    #: (wave, packages, focus APIs) of each successful research handoff.
+    _researched: set[tuple[int, tuple[str, ...], tuple[str, ...]]] = field(default_factory=set)
 
     def _check_llm_budget(self) -> None:
         if self.tracker.check_llm_budget():
@@ -110,8 +113,25 @@ class OrchestratorToolContext:
         self._check_llm_budget()
         packages = [p.strip() for p in target_packages.split(",") if p.strip()] or None
         apis = [a.strip() for a in focus_apis.split(",") if a.strip()] or None
+        request = (
+            self.board.wave,
+            tuple(sorted(p.lower() for p in packages or [])),
+            tuple(sorted(a.lower() for a in apis or [])),
+        )
+        if request in self._researched:
+            return build_subagent_error_response(
+                subagent="web-search-agent",
+                error_code="duplicate_research",
+                message=(
+                    "These APIs were already researched in this wave; the notes are on the "
+                    "blackboard and reach the fixer. Call run_fixer, or run_web_search with "
+                    "new focus_apis."
+                ),
+                retry_allowed=False,
+                next_action="run_fixer",
+            )
         try:
-            return invoke_web_search(
+            result = invoke_web_search(
                 self.board,
                 self.tracker,
                 target_packages=packages,
@@ -123,6 +143,8 @@ class OrchestratorToolContext:
             raise
         except Exception as exc:
             return subagent_error_from_exception("web-search-agent", exc)
+        self._researched.add(request)
+        return result
 
     def run_fixer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
         """Run fixer-agent from the current blackboard (built-in task JSON)."""
@@ -182,6 +204,8 @@ class OrchestratorToolContext:
                 orchestrator_instructions=orchestrator_instructions or None,
                 callbacks=self.callbacks,
             )
+        except BudgetExceeded:
+            raise
         except SubagentPreconditionError as exc:
             return subagent_error_from_exception("patch-reviewer-agent", exc)
         except BudgetExceeded:

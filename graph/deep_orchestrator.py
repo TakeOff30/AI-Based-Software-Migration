@@ -28,12 +28,15 @@ from models import Blackboard, MigrationOutcome
 from system_prompts import orchestrator_system_prompt
 from utils.agent_middleware import OfferedTools, TransientModelRetry
 from utils.agent_utils import (
+    AGENT_TEMPERATURE,
+    DEFAULT_SUBAGENT_NUM_PREDICT,
     invoke_with_provider_retry,
     is_recoverable_llm_tool_call_error,
     make_chat_model,
     tool_call_repair_human_message,
 )
 from utils.budget_tracker import (
+    TEST_SUMMARY_MAX_CHARS,
     BudgetExceeded,
     BudgetTracker,
     format_budget_log_block,
@@ -50,9 +53,6 @@ from utils import (
 )
 from graph.utils import run_budget_exhaustion_fallback
 from utils.pipeline_callbacks import build_pipeline_callbacks
-
-#: Sampling temperature of the orchestrator agent; recorded by the case study.
-ORCHESTRATOR_TEMPERATURE = 0.1
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,7 @@ def _register_migration_harness() -> None:
                 "read_file",
                 "list_files",
                 "grep_pattern",
+                "grep",
                 "glob",
                 "ls",
                 "get_imports",
@@ -86,7 +87,11 @@ def _register_migration_harness() -> None:
         ),
     )
     register_harness_profile(_MIGRATION_HARNESS_KEY, profile)
-    register_harness_profile("ollama", profile)
+    # Keyed by the provider deepagents reads off the model: make_chat_model builds
+    # ChatOllama ("ollama"), ChatOpenAI for OpenRouter and vLLM ("openai") or
+    # ChatGoogleGenerativeAI for Gemini ("google_genai").
+    for provider in ("ollama", "openai", "google_genai"):
+        register_harness_profile(provider, profile)
     _HARNESS_REGISTERED = True
 
 
@@ -163,6 +168,14 @@ def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
         "failures": failures,
         "output_tail": tail[:800] if tail else None,
     }
+
+def orchestrator_num_predict() -> int | None:
+    """Max generated tokens for orchestrator LLM calls (``ORCHESTRATOR_NUM_PREDICT``)."""
+    raw = os.getenv("ORCHESTRATOR_NUM_PREDICT", str(DEFAULT_SUBAGENT_NUM_PREDICT)).strip()
+    if not raw or raw.lower() in ("none", "off"):
+        return None
+    return int(raw)
+
 
 def max_resumes() -> int:
     """How often a run that stopped with work pending is nudged to continue."""
@@ -290,9 +303,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             reviewer_rounds=board.reviewer_rounds,
             fixer_iterations=board.fixer_iterations,
             llm_calls=board.llm_calls,
+            input_tokens=board.input_tokens,
+            output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:500] if last_test else None,
+            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
         )
     if (
         tests_passed
@@ -310,9 +325,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             reviewer_rounds=board.reviewer_rounds,
             fixer_iterations=board.fixer_iterations,
             llm_calls=board.llm_calls,
+            input_tokens=board.input_tokens,
+            output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:500] if last_test else None,
+            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
         )
     reason = "Orchestrator finished without passing tests and approved patch review."
     if review and review.batch_decision == "revise":
@@ -334,9 +351,11 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
         reviewer_rounds=board.reviewer_rounds,
         fixer_iterations=board.fixer_iterations,
         llm_calls=board.llm_calls,
+        input_tokens=board.input_tokens,
+        output_tokens=board.output_tokens,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
-        test_summary=last_test.raw_output_tail[:500] if last_test else None,
+        test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
     )
 
 
@@ -347,11 +366,11 @@ def build_orchestrator_agent(
 ):
     """Create a per-run deep agent with subagents and orchestrator tools."""
     _register_migration_harness()
-    model = make_chat_model(temperature=ORCHESTRATOR_TEMPERATURE)
+    model = make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=orchestrator_num_predict())
     subagents = [
         build_web_search_subagent(board.spec.migration_type),
         build_fixer_compiled_subagent(tracker),
-        build_patch_reviewer_subagent(),
+        build_patch_reviewer_subagent(board.spec.target_repo_path),
     ]
     tools = build_orchestrator_tools(board, tracker, callbacks=callbacks)
     return create_deep_agent(
@@ -393,7 +412,7 @@ def run_deep_orchestrator_node(
             "outcome": outcome.model_dump(mode="json"),
         }
 
-    callbacks = build_pipeline_callbacks(budget_tracker=tracker)
+    callbacks = build_pipeline_callbacks(budget_tracker=tracker, board=board)
     callbacks += list(((config or {}).get("configurable") or {}).get("study_callbacks") or [])
     agent = build_orchestrator_agent(board, tracker, callbacks=callbacks)
     user_message = build_orchestrator_initial_message(board)

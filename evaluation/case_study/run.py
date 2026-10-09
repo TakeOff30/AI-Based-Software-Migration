@@ -37,16 +37,10 @@ PROMPT_DIR = REPO_ROOT / "system_prompts"
 
 def _agent_temperatures() -> dict[str, float]:
     # Imported lazily: graph modules build LLM clients at import time.
-    from graph.deep_orchestrator import ORCHESTRATOR_TEMPERATURE
-    from graph.orchestrator_delegate import PATCH_REVIEWER_TEMPERATURE, WEB_SEARCH_TEMPERATURE
-    from graph.subgraphs.fixer_graph import FIXER_TEMPERATURE
+    from utils.agent_utils import AGENT_TEMPERATURE
 
-    return {
-        "migration_orchestrator": ORCHESTRATOR_TEMPERATURE,
-        "web-search-agent": WEB_SEARCH_TEMPERATURE,
-        "fixer-agent": FIXER_TEMPERATURE,
-        "patch-reviewer-agent": PATCH_REVIEWER_TEMPERATURE,
-    }
+    agents = ("migration_orchestrator", "web-search-agent", "fixer-agent", "patch-reviewer-agent")
+    return {agent: AGENT_TEMPERATURE for agent in agents}
 
 
 #: The case study measures what the agents can do in a realistic setting, so their
@@ -73,12 +67,20 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     "WEB_SEARCH_RETRY_AFTER_S": "20",
     # Two passes over two paced engines plus the pause must fit in one lookup's deadline.
     "LOOKUP_TIMEOUT_SECONDS": "90",
+    # The benchmark's per-handoff research budget (6 searches, 3 pages) fits one-API tasks; a
+    # substitution has several focus APIs, and the tweepy research used all 6 searches.
+    "WEB_SEARCH_MAX_SEARCHES": "12",
+    "WEB_SEARCH_MAX_PAGES": "8",
+    # The benchmark's 40 reads per fixer round fit one-file tasks; a certbot round touches up to
+    # 8 files, read in 400-line windows.
+    "FIXER_MAX_READS": "80",
     # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
     # up to 32k output tokens a real call can take 4-5 minutes.
     "LLM_TIMEOUT": "600",
     "FIXER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "WEB_SEARCH_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "PATCH_REVIEWER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
+    "ORCHESTRATOR_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "ORCHESTRATOR_RECURSION_LIMIT": "100000",
     "CODE_MIGRATOR_RECURSION_LIMIT": "100000",
     "WEB_SEARCH_RECURSION_LIMIT": "100000",

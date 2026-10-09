@@ -6,9 +6,9 @@ import os
 from typing import Any, TypeVar
 
 from langchain.agents import create_agent
-from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ValidationError
 
 from graph.subagents.fixer import (
@@ -30,6 +30,7 @@ from graph.subagents.web_search import (
     apply_web_search_result,
     build_web_search_task,
     web_search_tools,
+    WebSearchToolContext,
 )
 from graph.pipeline_errors import SubagentOutputError, SubagentPreconditionError
 from graph.subagent_results import format_subagent_task_message, parse_subagent_structured_output
@@ -42,7 +43,15 @@ from system_prompts import (
     web_search_system_prompt,
 )
 from utils.agent_middleware import RepeatedCallGuard, TransientModelRetry
-from utils.agent_utils import invoke_with_provider_retry, make_chat_model
+from utils.agent_utils import (
+    AGENT_TEMPERATURE,
+    AgentRun,
+    close_dangling_tool_calls,
+    invoke_with_provider_retry,
+    make_chat_model,
+    sanitize_llm_error_for_repair,
+    stream_agent_to_completion,
+)
 from utils.budget_tracker import BudgetTracker
 
 WEB_SEARCH_REPEAT_HINT = (
@@ -50,9 +59,6 @@ WEB_SEARCH_REPEAT_HINT = (
     " from what you found."
 )
 
-#: Sampling temperatures of the delegated subagents; recorded by the case study.
-WEB_SEARCH_TEMPERATURE = 0.1
-PATCH_REVIEWER_TEMPERATURE = 0.1
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -62,7 +68,7 @@ def _recursion_limit(env_key: str, default: int) -> int:
 
 
 def web_search_recursion_limit() -> int:
-    return _recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 32)
+    return _recursion_limit("WEB_SEARCH_RECURSION_LIMIT", 16)
 
 
 def patch_reviewer_recursion_limit() -> int:
@@ -89,16 +95,50 @@ def _invoke_config(
     return config
 
 
+def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
+    """The agent's final answer as an ordinary tool named after *schema*.
+
+    Not LangChain's ToolStrategy: that forces a tool call on every turn (tool_choice="any"),
+    which gpt-oss's OpenRouter providers answer with an empty error. Provider-native output
+    came back as Markdown. An unforced call carries its arguments as JSON. The run does not end
+    on the call (return_direct would end it on a validation error too, before the model could
+    correct its answer); the validated answer is the tool result's artifact.
+    """
+
+    def submit(**answer: Any) -> tuple[str, BaseModel]:
+        return (
+            f"{schema.__name__} recorded. Your work is done: reply with the word done.",
+            schema.model_validate(answer),
+        )
+
+    return StructuredTool.from_function(
+        func=submit,
+        name=schema.__name__,
+        description=f"Submit your final {schema.__name__}. Call it once, when your work is done.",
+        args_schema=schema,
+        response_format="content_and_artifact",
+    )
+
+
+_ANSWER_TOOL_NAMES = (ResearchDigest.__name__, PatchReview.__name__)
+
+
 def _structured_from_agent_result(result: dict[str, Any]) -> Any:
-    """Return structured agent output; ignore tool/human messages."""
+    """Return structured agent output: the last accepted answer-tool call, else the last AI text."""
     structured = result.get("structured_response")
     if structured is not None:
         return structured
     messages = result.get("messages") or []
     for message in reversed(messages):
-        if isinstance(message, ToolMessage):
-            continue
-        if isinstance(message, HumanMessage):
+        if (
+            isinstance(message, ToolMessage)
+            and message.name in _ANSWER_TOOL_NAMES
+            and message.status != "error"
+            and isinstance(message.artifact, BaseModel)
+        ):
+            return message.artifact
+    for message in reversed(messages):
+        if isinstance(message, (ToolMessage, HumanMessage)):
             continue
         if isinstance(message, AIMessage):
             content = message.content
@@ -135,10 +175,38 @@ def _repair_message(schema: type[BaseModel], error: str) -> HumanMessage:
         content=(
             f"Your previous response could not be parsed as valid {schema.__name__} JSON.\n"
             f"Validation error:\n{error}\n\n"
-            f"Answer now by calling the {schema.__name__} tool, or reply with exactly one JSON "
-            "object matching the schema, no markdown fences or prose. Call no other tool."
+            f"Call the `{schema.__name__}` tool with your answer as its arguments. "
+            "No markdown or prose."
         )
     )
+
+
+#: `__start__` plus one structured-output step, with room for one disobedient tool
+#: round and two validation retries.
+_STRUCTURED_REPAIR_RECURSION_LIMIT = 6
+
+
+def _budget_spent_message(schema: type[BaseModel], partial_hint: str | None) -> HumanMessage:
+    hint = f" {partial_hint}" if partial_hint else ""
+    return HumanMessage(
+        content=(
+            f"Your tool budget is spent. Call the `{schema.__name__}` tool now with what you have "
+            f"found so far; do not call any research or file tool. Empty lists are "
+            f"acceptable.{hint}"
+        )
+    )
+
+
+def _parse_run_answer(run: AgentRun, schema: type[T]) -> tuple[T | None, str | None]:
+    """The run's answer: its structured response, or else the reply LangChain's strict
+    native-output parse rejected, read leniently (JSON inside prose or a code fence)."""
+    parsed, error = _parse_structured_candidate(_structured_from_agent_result(run.state), schema)
+    failed = run.structured_output_error
+    if parsed is None and failed is not None and failed.ai_message.text:
+        recovered, _ = _parse_structured_candidate(failed.ai_message.text, schema)
+        if recovered is not None:
+            return recovered, None
+    return parsed, error
 
 
 def _invoke_agent_with_structured_repair(
@@ -148,32 +216,61 @@ def _invoke_agent_with_structured_repair(
     config: dict[str, Any],
     schema: type[T],
     agent_name: str,
+    partial_hint: str | None = None,
 ) -> T:
-    """Invoke an agent once; on parse failure, one repair turn with the validation error."""
-    result = invoke_with_provider_retry(lambda: agent.invoke({"messages": initial_messages}, config))
-    parsed, error = _parse_structured_candidate(_structured_from_agent_result(result), schema)
+    """Run an agent once; on no parsable answer, one repair turn.
+
+    After a recursion-limit stop the repair asks for the partial result under a small
+    recursion limit, so the work done so far is kept instead of failing the handoff.
+    """
+    run = invoke_with_provider_retry(
+        lambda: stream_agent_to_completion(
+            agent,
+            {"messages": initial_messages},
+            config,
+            agent_name=agent_name,
+            keep_tool_call_errors=True,
+        )
+    )
+    parsed, error = _parse_run_answer(run, schema)
     if parsed is not None:
         return parsed
 
-    repair_error = error or "unknown parse error"
-    prior_messages = list(result.get("messages") or initial_messages)
-    repair_result = invoke_with_provider_retry(
-        lambda: agent.invoke(
-            {"messages": prior_messages + [_repair_message(schema, repair_error)]},
-            config,
+    prior_messages = close_dangling_tool_calls(list(run.state.get("messages") or initial_messages))
+    failed_reply = run.structured_output_error
+    if failed_reply is not None:
+        # The unparseable reply is not in the snapshot; show it to the model with the error.
+        if not failed_reply.ai_message.tool_calls:
+            prior_messages.append(failed_reply.ai_message)
+        error = str(getattr(failed_reply, "source", failed_reply))
+    if run.tool_call_error is not None:
+        error = (
+            "your last reply's tool call could not be parsed by the provider: "
+            f"{sanitize_llm_error_for_repair(run.tool_call_error)}"
+        )
+    if run.recursion_limit_hit:
+        repair = _budget_spent_message(schema, partial_hint)
+        repair_config = {**config, "recursion_limit": _STRUCTURED_REPAIR_RECURSION_LIMIT}
+    else:
+        repair = _repair_message(schema, error or "unknown parse error")
+        repair_config = config
+    repair_run = invoke_with_provider_retry(
+        lambda: stream_agent_to_completion(
+            agent, {"messages": prior_messages + [repair]}, repair_config, agent_name=agent_name
         )
     )
-    parsed2, error2 = _parse_structured_candidate(
-        _structured_from_agent_result(repair_result),
-        schema,
-    )
+    parsed2, error2 = _parse_run_answer(repair_run, schema)
     if parsed2 is not None:
         return parsed2
 
+    if repair_run.recursion_limit_hit:
+        last_error = "recursion limit hit again"
+    else:
+        last_error = str(repair_run.structured_output_error or error2 or error)
     raise SubagentOutputError(
         agent_name,
         f"{agent_name} returned unparseable structured output after repair. "
-        f"Last error: {error2 or repair_error}",
+        f"Last error: {last_error}",
     )
 
 
@@ -207,10 +304,9 @@ def invoke_web_search(
     """Run web-search-agent and merge ResearchDigest onto the blackboard."""
     schema = _digest_schema(board)
     agent = create_agent(
-        model=make_chat_model(temperature=WEB_SEARCH_TEMPERATURE, num_predict=web_search_num_predict()),
-        tools=web_search_tools(board.spec.migration_type),
+        model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
+        tools=[*web_search_tools(WebSearchToolContext(), board.spec.migration_type), _answer_tool(schema)],
         system_prompt=web_search_system_prompt,
-        response_format=ToolStrategy(schema),
         # Raise once retries run out: a repair turn after a failed call made the model write
         # a digest from memory, without one search, and the fixer trusted it.
         middleware=[TransientModelRetry(on_exhausted="raise"), RepeatedCallGuard(hint=WEB_SEARCH_REPEAT_HINT)],
@@ -234,6 +330,10 @@ def invoke_web_search(
         config=config,
         schema=schema,
         agent_name=WEB_SEARCH_AGENT_NAME,
+        partial_hint=(
+            "Include every note you have evidence for; an empty notes list with a summary "
+            "of what you searched is acceptable."
+        ),
     )
     apply_web_search_result(board, digest.model_dump_json())
     return {
@@ -261,7 +361,7 @@ def invoke_fixer(
     )
     task_json = build_fixer_task(board, orchestrator_instructions=orchestrator_instructions)
     result = graph.invoke(
-        {"messages": [_task_message(task_json, orchestrator_instructions)]},
+        {"messages": [_task_message(task_json)]},
         config,
     )
     batch = result.get("structured_response")
@@ -314,12 +414,11 @@ def invoke_patch_reviewer(
 
     agent = create_agent(
         model=make_chat_model(
-            temperature=PATCH_REVIEWER_TEMPERATURE,
+            temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
-        tools=patch_reviewer_tools(),
+        tools=[*patch_reviewer_tools(board.spec.target_repo_path), _answer_tool(PatchReview)],
         system_prompt=patch_reviewer_system_prompt,
-        response_format=ToolStrategy(PatchReview),
         middleware=[TransientModelRetry()],
         name=PATCH_REVIEWER_AGENT_NAME,
     )
@@ -339,6 +438,11 @@ def invoke_patch_reviewer(
         config=config,
         schema=PatchReview,
         agent_name=PATCH_REVIEWER_AGENT_NAME,
+        # An approve applies and tests immediately, so a partial review must never approve.
+        partial_hint=(
+            "Review only the patches you have read. If any patch was not reviewed, set "
+            "batch_decision to revise and name those files."
+        ),
     )
     apply_patch_reviewer_result(board, review.model_dump_json())
     return {

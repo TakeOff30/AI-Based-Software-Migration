@@ -329,7 +329,7 @@ class TestEnsureDirectory:
 import textwrap
 import pytest
 from pathlib import Path
-from tools.filesystem import list_files, read_file, grep_pattern, get_imports, parse_ast_calls
+from tools.filesystem import READ_FILE_MAX_CHARS, list_files, read_file, grep_pattern, get_imports, parse_ast_calls
 
 
 @pytest.fixture
@@ -385,8 +385,52 @@ class TestReadFile:
         result = read_file(str(tmp_path / "ghost.py"))
         assert result["status"] == "error"
 
+    def test_refuses_a_binary_file(self, tmp_path: Path):
+        """One read of a repo's SQLite test database added 208k tokens to every later fixer turn."""
+        db = tmp_path / "bugtracker_test.sqlite"
+        db.write_bytes(b"SQLite format 3\x00" + bytes(range(256)) * 64)
+
+        result = read_file(str(db), start_line=40, end_line=132)
+
+        assert result["status"] == "error" and result["reason"] == "binary_file"
+        assert "content" not in result
+
+    def test_caps_the_returned_text_at_whole_lines(self, tmp_path: Path):
+        path = tmp_path / "big.py"
+        path.write_text("".join(f"value_{i} = {'x' * 90}\n" for i in range(3000)))
+
+        result = read_file(str(path), start_line=11)
+
+        assert result["truncated"] is True
+        assert len(result["content"]) <= READ_FILE_MAX_CHARS
+        assert result["content"].startswith("value_10 = ") and result["content"].endswith("\n")
+        last = 10 + len(result["content"].splitlines())
+        assert result["returned_lines"] == f"11-{last}"
+        assert f"start_line={last + 1}" in result["message"]
+
+    def test_caps_a_single_line_longer_than_the_limit(self, tmp_path: Path):
+        path = tmp_path / "bundle.min.js"
+        path.write_text("var a=1;" * 20000 + "\n")
+
+        result = read_file(str(path))
+
+        assert result["truncated"] is True and len(result["content"]) == READ_FILE_MAX_CHARS
+
+    def test_a_file_under_the_cap_is_returned_whole(self, repo: Path):
+        result = read_file(str(repo / "src" / "client.py"))
+
+        assert result["truncated"] is False and "message" not in result
+
 
 class TestGrepPattern:
+    def test_skips_binary_files(self, tmp_path: Path):
+        (tmp_path / "app.py").write_text("import requests\n")
+        (tmp_path / "cache.sqlite").write_bytes(b"requests\x00" + b"\xff" * 5000)
+
+        result = grep_pattern("requests", str(tmp_path))
+
+        assert [m["file_path"] for m in result["matches"]] == ["app.py"]
+
     def test_finds_matching_lines(self, repo: Path):
         result = grep_pattern("requests", str(repo / "src"))
         assert result["status"] == "success"
@@ -528,3 +572,118 @@ class TestRunCommand:
 
 import time
 
+
+
+@pytest.mark.parametrize(
+    ("original", "modified"),
+    [
+        ("a = 1\nretries = fields.Integer(default=3)", "a = 1\nretries = fields.Integer(load_default=3)"),
+        ("a = 1\nb = 2", "a = 1\nb = 2\n"),
+        ("a = 1\nb = 2\n", "a = 1\nb = 3"),
+    ],
+)
+def test_a_diff_touching_a_last_line_without_newline_applies_with_patch(tmp_path, original, modified):
+    """connector's discover_snmp.py ends without a newline; the diff was rejected as malformed 5 times."""
+    from tools.diff_tools import unified_diff_text
+
+    target = tmp_path / "target" / "discover_snmp.py"
+    target.parent.mkdir()
+    target.write_text(original, encoding="utf-8")
+
+    diff = unified_diff_text(original, modified, str(target))
+    result = apply_diff(str(target), diff, str(tmp_path / "source"))
+
+    assert result["status"] == "success", result
+    assert target.read_text(encoding="utf-8") == modified
+
+
+def test_the_batch_builder_and_compute_diff_share_one_diff_format():
+    from graph import migrator_findings
+    from tools.diff_tools import unified_diff_text
+
+    assert migrator_findings.unified_diff_text is unified_diff_text
+
+
+def _pytest_output_with_warnings(warnings: int) -> str:
+    warning_lines = "".join(
+        f"tests/test_swingtime.py::TestViews::test_{i}\n"
+        f"  /site-packages/django/db/models/fields/__init__.py:1671: RuntimeWarning: DateTimeField received a naive datetime ({i})\n"
+        "    warnings.warn(\n\n"
+        for i in range(warnings)
+    )
+    return (
+        "=================================== FAILURES ===================================\n"
+        "__________________________ TestTable.test_slot_table_1 __________________________\n"
+        ">       table = create_timeslot_table(dt)\n"
+        "E       TypeError: can't compare offset-naive and offset-aware datetimes\n\n"
+        "swingtime/utils.py:212: TypeError\n"
+        "=============================== warnings summary ===============================\n"
+        + warning_lines
+        + "tests/test_x.py::test_y\n"
+        "  /work/app.py:3: DeprecationWarning: pkg_resources is deprecated as an API\n"
+        "    import pkg_resources\n\n"
+        "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n"
+        "=========================== short test summary info ============================\n"
+        "FAILED tests/test_swingtime.py::TestTable::test_slot_table_1 - TypeError: can...\n"
+        "================= 1 failed, 18 passed, 3001 warnings in 0.78s ==================\n"
+    )
+
+
+def test_run_tests_condenses_the_warnings_summary_so_failures_survive_truncation(tmp_path):
+    """django-swingtime printed 9654 warnings; the 2500-line tail held no failure section."""
+    (tmp_path / "out.txt").write_text(_pytest_output_with_warnings(3000), encoding="utf-8")
+
+    result = run_tests("cat out.txt", str(tmp_path), truncate_tail_lines=2500)
+
+    raw = result["raw_output"]
+    assert "E       TypeError: can't compare offset-naive and offset-aware datetimes" in raw
+    assert "3000x /site-packages/django/db/models/fields/__init__.py:1671: RuntimeWarning" in raw
+    assert "1x /work/app.py:3: DeprecationWarning: pkg_resources is deprecated as an API" in raw
+    assert "1 failed, 18 passed" in raw
+    assert len(raw.splitlines()) < 40
+
+
+_CRLF_SOURCE = b"import yaml\r\n\r\ndef load(path):\r\n    return yaml.load(open(path, 'r'))\r\n"
+
+
+def test_a_crlf_file_is_patched_in_place_keeping_its_line_endings(tmp_path):
+    """microparts/configuration-python: patch rejected the LF diff, and the rollback rewrote the file as LF."""
+    target = tmp_path / "target" / "config.py"
+    target.parent.mkdir()
+    target.write_bytes(_CRLF_SOURCE)
+
+    edit = compute_diff(
+        str(target),
+        old_string="yaml.load(open(path, 'r'))",
+        new_string="yaml.load(open(path, 'r'), Loader=yaml.Loader)",
+    )
+    result = apply_diff(str(target), edit["unified_diff"], str(tmp_path / "source"))
+
+    assert result["status"] == "success", result
+    assert target.read_bytes() == _CRLF_SOURCE.replace(
+        b"yaml.load(open(path, 'r'))", b"yaml.load(open(path, 'r'), Loader=yaml.Loader)"
+    )
+
+
+def test_a_failed_patch_leaves_the_file_byte_for_byte_unchanged(tmp_path):
+    target = tmp_path / "target" / "config.py"
+    target.parent.mkdir()
+    target.write_bytes(_CRLF_SOURCE)
+    stale = "--- a/config.py\n+++ b/config.py\n@@ -1,2 +1,2 @@\n-import json\n+import ujson\n \n"
+
+    result = apply_diff(str(target), stale, str(tmp_path / "source"))
+
+    assert result["status"] == "error"
+    assert target.read_bytes() == _CRLF_SOURCE
+    assert sorted(p.name for p in target.parent.iterdir()) == ["config.py"]
+
+
+def test_compute_diff_deletes_text_with_an_empty_new_string(tmp_path):
+    from tools.diff_tools import compute_diff
+
+    path = tmp_path / "app.py"
+    path.write_text("import github3.null\nimport github3\n")
+
+    result = compute_diff(str(path), "import github3.null\n", "")
+
+    assert result["status"] == "success" and "-import github3.null" in result["unified_diff"]

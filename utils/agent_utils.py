@@ -12,16 +12,106 @@ import inspect
 import json
 import os
 import re
+import logging
 import time
+from dataclasses import dataclass, field
 from typing import Any, Callable, TypeVar
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
+from langchain.agents.structured_output import StructuredOutputError
+from langgraph.errors import GraphRecursionError
 
 from utils.budget_tracker import load_llm_timeout_seconds
 from utils.llm_config import LlmSettings, load_llm_settings
+
+#: Sampling temperature for every pipeline agent; 0 keeps benchmark runs reproducible.
+AGENT_TEMPERATURE = 0.0
+
+#: Generated-token cap per agent turn (orchestrator, fixer, patch reviewer, web search).
+#: Reasoning counts against it. Uncapped, every agent looped for 131,072 tokens in one turn
+#: at least once (7-9 minutes); legitimate turns peaked at 24.8k, so the cap only stops loops.
+DEFAULT_SUBAGENT_NUM_PREDICT = 32768
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AgentRun:
+    """Last ``stream_mode="values"`` snapshot of an agent run and whether it was cut short."""
+
+    state: dict[str, Any] = field(default_factory=dict)
+    recursion_limit_hit: bool = False
+    #: Raised by provider-native structured output when the final reply does not parse.
+    structured_output_error: StructuredOutputError | None = None
+    #: The provider could not parse a tool call of the model's last reply (kept only on request).
+    tool_call_error: Exception | None = None
+
+
+def stream_agent_to_completion(
+    agent: Any,
+    inputs: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    agent_name: str,
+    keep_tool_call_errors: bool = False,
+) -> AgentRun:
+    """Stream the agent's cumulative state so a recursion-limit stop or an unparseable final
+    reply keeps the work done so far.
+
+    With ``keep_tool_call_errors`` a provider error on a malformed tool call also ends the run
+    with the snapshot instead of raising (callers that retry the whole run leave it off).
+    """
+    run = AgentRun()
+    try:
+        for state in agent.stream(inputs, config, stream_mode="values"):
+            if isinstance(state, dict):
+                run.state = state
+    except GraphRecursionError as exc:
+        run.recursion_limit_hit = True
+        logger.warning(
+            "%s hit its recursion limit; keeping %d message(s): %s",
+            agent_name,
+            len(run.state.get("messages") or []),
+            exc,
+        )
+    except StructuredOutputError as exc:
+        run.structured_output_error = exc
+        logger.warning(
+            "%s gave a final reply that does not parse; keeping %d message(s): %s Reply starts: %r",
+            agent_name,
+            len(run.state.get("messages") or []),
+            exc,
+            exc.ai_message.text[:300] if getattr(exc, "ai_message", None) else "",
+        )
+    except Exception as exc:
+        if not (keep_tool_call_errors and is_recoverable_llm_tool_call_error(exc)):
+            raise
+        run.tool_call_error = exc
+        logger.warning(
+            "%s: the provider could not parse a tool call; keeping %d message(s): %s",
+            agent_name,
+            len(run.state.get("messages") or []),
+            sanitize_llm_error_for_repair(exc),
+        )
+    return run
+
+
+def close_dangling_tool_calls(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Answer the tool calls of a trailing AI turn that the stop left unexecuted.
+
+    OpenAI-compatible endpoints reject a conversation in which a tool call has no result.
+    """
+    if not messages or not isinstance(messages[-1], AIMessage):
+        return list(messages)
+    closing = [
+        ToolMessage(content="Not executed: the tool budget was exhausted.", tool_call_id=call["id"])
+        for call in messages[-1].tool_calls
+    ]
+    return [*messages, *closing]
 
 
 def tool_guard(func):
@@ -71,12 +161,14 @@ def make_chat_model(
     temperature: float,
     num_predict: int | None = None,
 ) -> BaseChatModel:
-    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, or openrouter)."""
+    """Build a chat model from ``LLM_PROVIDER`` (ollama, vllm, openrouter, or gemini)."""
     settings = load_llm_settings()
     if settings.provider == "ollama":
         return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
     if settings.provider == "openrouter":
         return _build_chat_openrouter(settings, temperature=temperature, num_predict=num_predict)
+    if settings.provider == "gemini":
+        return _build_chat_gemini(settings, temperature=temperature, num_predict=num_predict)
     return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
 
 
@@ -89,12 +181,36 @@ def make_chat_ollama(
     return make_chat_model(temperature=temperature, num_predict=num_predict)
 
 
+class ToolNamingChatOllama(ChatOllama):
+    """ChatOllama that names the function behind each tool result.
+
+    langchain-ollama sends a tool result with only its `tool_call_id`, and Ollama's /api/chat
+    does not map the id back to a name, so gpt-oss's template renders every result as coming
+    from `functions.` (no name). Ollama's OpenAI-compatible endpoint, which the TimeMachine-Bench
+    baseline uses, does recover it.
+    """
+
+    def _convert_messages_to_ollama_messages(self, messages: list[BaseMessage]) -> list:
+        converted = list(super()._convert_messages_to_ollama_messages(messages))
+        called = {
+            call["id"]: call["name"]
+            for message in messages
+            if isinstance(message, AIMessage)
+            for call in message.tool_calls
+        }
+        # The conversion is one Ollama message per input message, in order.
+        for message, ollama_message in zip(messages, converted, strict=True):
+            if isinstance(message, ToolMessage):
+                ollama_message["tool_name"] = message.name or called.get(message.tool_call_id, "")
+        return converted
+
+
 def _build_chat_ollama(
     settings: LlmSettings,
     *,
     temperature: float,
     num_predict: int | None,
-) -> ChatOllama:
+) -> ToolNamingChatOllama:
     kwargs: dict[str, Any] = {
         "model": settings.model,
         "temperature": temperature,
@@ -109,7 +225,7 @@ def _build_chat_ollama(
     reasoning = llm_reasoning()
     if reasoning is not None:
         kwargs["reasoning"] = reasoning
-    return ChatOllama(**kwargs)
+    return ToolNamingChatOllama(**kwargs)
 
 
 def _build_chat_openrouter(
@@ -136,6 +252,8 @@ def _build_chat_openrouter(
     }
     if num_predict is not None:
         kwargs["max_tokens"] = num_predict
+    if settings.provider_routing is not None:
+        kwargs["openrouter_provider"] = settings.provider_routing
     return ChatOpenRouter(**kwargs)
 
 
@@ -154,7 +272,26 @@ def _build_chat_openai(
     }
     if num_predict is not None:
         kwargs["max_tokens"] = num_predict
+    if settings.provider_routing is not None:
+        kwargs["extra_body"] = {"provider": settings.provider_routing}
     return ChatOpenAI(**kwargs)
+
+
+def _build_chat_gemini(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> ChatGoogleGenerativeAI:
+    # Gemini 3 rejects a turn whose earlier tool calls come back without their thought
+    # signatures; its OpenAI-compatible endpoint drops them, the native client keeps them.
+    return ChatGoogleGenerativeAI(
+        model=settings.model,
+        temperature=temperature,
+        google_api_key=settings.api_key,
+        max_output_tokens=num_predict,
+        timeout=settings.timeout_seconds,
+    )
 
 
 def llm_timeout_seconds() -> float:

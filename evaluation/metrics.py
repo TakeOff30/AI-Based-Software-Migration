@@ -260,13 +260,16 @@ def summarize_run(results: list[dict]) -> dict:
     return {
         "total": len(results),
         "passed": sum(1 for r in results if result_passed(r)),
-        "errors": sum(1 for r in results if r.get("error")),
+        "errors": sum(1 for r in results if r.get("error") and not r.get("timed_out")),
+        "timeouts": sum(1 for r in results if r.get("timed_out")),
         "pass_at_1": compute_pass_at_1(results),
         "prec_at_1": compute_prec_at_1(results),
         "retrieval": compute_retrieval_quality(results),
         "mean_duration_seconds": _mean_of(results, "duration_seconds"),
         "mean_iterations": _mean_of(results, "pipeline_iterations"),
         "mean_llm_calls": _mean_of(results, "pipeline_llm_calls"),
+        "mean_input_tokens": _mean_of(results, "pipeline_input_tokens"),
+        "mean_output_tokens": _mean_of(results, "pipeline_output_tokens"),
         "mean_occurrences": _mean_of(results, "occurrence_count"),
     }
 

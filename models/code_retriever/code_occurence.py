@@ -21,3 +21,5 @@ class CodeOccurrence(BaseModel):
     #: Dotted API path CodeQL resolved for the use (`django.conf.urls.url`); None when unknown.
     api_path: str | None = None
     api_status: ApiStatus = "unknown"
+    #: Parameter change of a `kept` member between the two versions (`Loader` is now required).
+    signature_change: str | None = None

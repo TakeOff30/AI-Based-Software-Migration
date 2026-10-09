@@ -38,7 +38,7 @@ The `pass@1` / `prec@1` metric implementations in `metrics.py` are adapted from
 ### Start the stack
 
 ```bash
-export UID GID
+export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 docker compose up -d
 ```
 
@@ -54,7 +54,7 @@ docker compose run --rm agentic-pipeline uv run python -m evaluation.timemachine
 
 Metrics are computed automatically at the end of each run and saved alongside the results in `evaluation/results/` as `<run_file>.metrics.json`.
 
-Each JSONL row includes optional pipeline budget fields (`pipeline_llm_calls`, `pipeline_fixer_iterations`, `pipeline_budget_exceeded`, etc.) for later analysis; `evaluation/metrics.py` does not use them for pass@1 / prec@1.
+Each JSONL row includes optional pipeline budget fields (`pipeline_llm_calls`, `pipeline_input_tokens`, `pipeline_output_tokens`, `pipeline_fixer_iterations`, `pipeline_budget_exceeded`, etc.) for later analysis; `evaluation/metrics.py` does not use them for pass@1 / prec@1. `summarize_run` reports `mean_input_tokens` and `mean_output_tokens`. A task killed at `BENCH_TASK_TIMEOUT_SECONDS` is recorded with `timed_out: true` and `duration_seconds` set to the limit (its budget and token fields stay unset, since the killed child returns no outcome); `summarize_run` counts these under `timeouts`, and `errors` counts only the other failed rows, so the two are disjoint. The final Docker re-check fails after `VERIFICATION_TIMEOUT_SECONDS` (600 s, the single-agent baseline's per-run test limit) and removes its container. When OpenRouter reports exhausted credits (HTTP 402) or the Gemini API an exhausted quota ("You exceeded your current quota", after the client's own retries) the runner prints `CREDITS EXHAUSTED`, exits with code 3 and writes no row for that task; rerun the same command after topping up to resume.
 
 **prec@1** compares edited source line numbers in `agent_diff` (git format) against `gold_patch` (unified diff); git `a/` / `b/` path prefixes are stripped so paths align with gold.
 
@@ -68,7 +68,8 @@ uv run python -m evaluation.metrics evaluation/results/<run>.jsonl evaluation/re
 
 - **Patch apply:** TimeMachine task patches use full repo-relative paths (e.g. `docs/requirements.txt`, `.github/workflows/requirements.txt`). `evaluation/task_loader.py` applies them with `git apply -p0` so nested paths are not stripped incorrectly.
 - **Poetry Docker builds:** When a task Dockerfile injects a PyPI mirror block into `pyproject.toml` (`[[tool.poetry.source]]`), `timemachine_runner` inserts `rm -f poetry.lock && poetry lock --no-interaction` after that step and before the setup script so `poetry install` does not fail on an empty legacy lock file.
-- **Post-pipeline verification:** Skipped when the pipeline already reported `tests_passed` (same `docker run` would run twice otherwise).
+- **Post-pipeline verification:** Runs exactly when the pipeline reported success: the same `docker run` on the patched clone, after the test caches were cleared.
+- **Test container user:** Tests run as root, like the TimeMachine-Bench harness: the task images are built as root, and some test scripts write caches or virtualenvs into the image (`k8s-snapshots` failed under `--user` with `virtualenv ... not write-able`). The runner gives the clone back to the current user with `docker run --entrypoint chown` on the task image (`_chown_clone_to_current_user`) after the pipeline, so `clear_test_caches` can remove the root-owned `.pytest_cache` before verification, and again before the image is removed, so no root-owned clone blocks cleanup or a resume. A failed chown is reported and never stops the run.
 
 ### Without Docker (local dev)
 
@@ -97,6 +98,9 @@ BENCH_VARIANT=baseline_off BENCH_WORKSPACE_DIR=workspace/repos_b \
 sets `test_edit_policy = "harness_only"`: the migrator migrates the test harness itself, every
 test edit is oracle-checked against the untouched source clone, and the benchmark's `test_patch`
 is the reference for those edits. Rows carry `agent_migrates_tests`.
+
+`--tasks-jsonl` runs another task file in the same format instead of the 100 verified tasks, for
+example a subset rerun with a higher `BENCH_TASK_TIMEOUT_SECONDS`.
 
 Each task runs in a child process killed after `BENCH_TASK_TIMEOUT_SECONDS` (default 3600); the
 runner sleeps through OpenRouter's daily free-tier quota and retries the same task. Rows record

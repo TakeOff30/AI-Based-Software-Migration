@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -27,6 +28,38 @@ def clear_test_caches(root: Path | str) -> int:
         shutil.rmtree(cache, ignore_errors=True)
         removed += 1
     return removed
+
+
+_WARNINGS_SUMMARY = re.compile(
+    r"^=+ warnings summary =+\n(?P<body>.*?)^-- Docs: \S*capture-warnings\S*\n", re.M | re.S
+)
+_WARNING_LINE = re.compile(r"^\s+(\S+:\d+): (\w*Warning): (.*)$", re.M)
+_MAX_DISTINCT_WARNINGS = 15
+
+
+def condense_pytest_warnings(output: str) -> str:
+    """Replace pytest's warnings summary with one line per distinct warning and its count.
+
+    The summary sits between the FAILURES section and the final counts, so a suite that
+    emits thousands of warnings (django-swingtime: 9654) pushed every failure out of the
+    kept tail. Distinct warnings stay, since a deprecation can be the migration signal.
+    """
+
+    def condensed(match: re.Match) -> str:
+        counts: dict[tuple[str, str], list] = {}
+        for location, category, message in _WARNING_LINE.findall(match.group("body")):
+            entry = counts.setdefault((location, category), [0, message])
+            entry[0] += 1
+        ranked = sorted(counts.items(), key=lambda item: -item[1][0])
+        lines = [
+            f"{count}x {location}: {category}: {message[:200]}"
+            for (location, category), (count, message) in ranked[:_MAX_DISTINCT_WARNINGS]
+        ]
+        if len(ranked) > _MAX_DISTINCT_WARNINGS:
+            lines.append(f"(+{len(ranked) - _MAX_DISTINCT_WARNINGS} more distinct warnings)")
+        return "=== warnings summary (condensed) ===\n" + "".join(f"{line}\n" for line in lines)
+
+    return _WARNINGS_SUMMARY.sub(condensed, output)
 
 
 @tool_guard
@@ -64,7 +97,7 @@ def run_tests(
             "timed_out": True,
         }
 
-    output = result.stdout + result.stderr
+    output = condense_pytest_warnings(result.stdout + result.stderr)
     lines = output.splitlines()
     if truncate_tail_lines is None:
         truncated_output = output

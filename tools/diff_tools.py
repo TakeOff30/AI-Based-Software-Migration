@@ -7,22 +7,37 @@ from typing import Any
 from utils.agent_utils import tool_guard
 
 
+_NO_NEWLINE_MARKER = "\\ No newline at end of file\n"
+
+
+def _unified_diff_lines(original_content: str, modified_content: str, file_path: str) -> list[str]:
+    """`difflib` lines with the marker `patch` needs after a last line that has no newline;
+    without it the next diff line is glued onto that line and the hunk is malformed."""
+    lines: list[str] = []
+    for line in difflib.unified_diff(
+        original_content.splitlines(keepends=True),
+        modified_content.splitlines(keepends=True),
+        fromfile=f"a/{file_path}",
+        tofile=f"b/{file_path}",
+    ):
+        lines.append(line)
+        if not line.endswith("\n"):
+            lines[-1] += "\n"
+            lines.append(_NO_NEWLINE_MARKER)
+    return lines
+
+
+def unified_diff_text(original_content: str, modified_content: str, file_path: str) -> str:
+    """Unified diff of two versions of `file_path`, appliable with `patch`."""
+    return "".join(_unified_diff_lines(original_content, modified_content, file_path))
+
+
 def _build_unified_diff(
     original_content: str,
     modified_content: str,
     file_path: str,
 ) -> dict[str, Any]:
-    original_lines = original_content.splitlines(keepends=True)
-    modified_lines = modified_content.splitlines(keepends=True)
-
-    diff_lines = list(
-        difflib.unified_diff(
-            original_lines,
-            modified_lines,
-            fromfile=f"a/{file_path}",
-            tofile=f"b/{file_path}",
-        )
-    )
+    diff_lines = _unified_diff_lines(original_content, modified_content, file_path)
     unified_diff = "".join(diff_lines)
     added = sum(
         1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")
@@ -85,9 +100,11 @@ def _closest_line(content: str, old_string: str, min_ratio: float = 0.6) -> dict
 
 def replace_once(
     content: str,
-    file_path: str,
     old_string: str,
     new_string: str,
+    file_path: str,
+    *,
+    not_found_hint: str = "Re-read the file and match exactly.",
 ) -> tuple[dict[str, Any], str | None]:
     """Replace the single occurrence of ``old_string`` in ``content``.
 
@@ -104,9 +121,10 @@ def replace_once(
         return error("no_change", "old_string and new_string are identical.")
     occurrences = content.count(old_string)
     if occurrences == 0:
+        # An empty new_string is in every text, so it cannot show the edit was made.
         if new_string and new_string in content:
             return error("already_applied", "old_string is absent and new_string is already present.")
-        result, _ = error("old_string_not_found", "old_string was not found. Re-read the file and match exactly.")
+        result, _ = error("old_string_not_found", f"old_string was not found. {not_found_hint}")
         difference = _first_difference(content, old_string)
         closest = None if difference else _closest_line(content, old_string)
         if difference is not None:
@@ -151,6 +169,7 @@ def compute_diff(
     Returns ``reason`` on error: ``file_not_found``, ``old_string_not_found``,
     ``already_applied``, ``ambiguous_old_string``, ``no_change``, ``invalid_args``.
     """
+    # An empty new_string is a deletion; the text to replace is always needed.
     partial = bool(old_string or new_string)
     full = bool(original_content or modified_content)
 
@@ -170,7 +189,7 @@ def compute_diff(
                 "reason": "file_not_found",
                 "message": f"File not found: {file_path}",
             }
-        result, _ = replace_once(path.read_text(encoding="utf-8"), file_path, old_string, new_string)
+        result, _ = replace_once(path.read_text(encoding="utf-8"), old_string, new_string, file_path)
         return result
 
     if not original_content and not modified_content:
@@ -187,6 +206,22 @@ def compute_diff(
         "file_path": file_path,
         **diff,
     }
+
+
+def _with_crlf_body(unified_diff: str) -> str:
+    """The diff with CRLF on its hunk lines, for a file that uses CRLF.
+
+    Edits are made on the LF view `read_file` returns, so their diff is LF; `patch`
+    rejects it against a CRLF file ("different line endings").
+    """
+    out: list[str] = []
+    in_hunks = False
+    for line in unified_diff.splitlines(keepends=True):
+        in_hunks = in_hunks or line.startswith("@@")
+        if in_hunks and not line.startswith(("@@", "\\")) and line.endswith("\n") and not line.endswith("\r\n"):
+            line = line[:-1] + "\r\n"
+        out.append(line)
+    return "".join(out)
 
 
 def _normalize_diff_headers(unified_diff: str, basename: str) -> str:
@@ -244,16 +279,20 @@ def apply_diff(
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
 
-    backup = path.read_text(encoding="utf-8")
+    # Bytes, not text: a text round trip turns CRLF into LF and rewrites every line.
+    backup = path.read_bytes()
     normalized_diff = _normalize_diff_headers(unified_diff, path.name)
+    if b"\r\n" in backup:
+        normalized_diff = _with_crlf_body(normalized_diff)
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False, newline="") as tmp:
         tmp.write(normalized_diff)
         tmp_path = tmp.name
 
     try:
         result = subprocess.run(
-            ["patch", "--forward", "-p0", str(path), tmp_path],
+            # No .rej or .orig files: a failed hunk must not leave debris in the target repo.
+            ["patch", "--forward", "--no-backup-if-mismatch", "--reject-file=-", "-p0", str(path), tmp_path],
             capture_output=True,
             text=True,
         )
@@ -261,7 +300,7 @@ def apply_diff(
         Path(tmp_path).unlink(missing_ok=True)
 
     if result.returncode != 0:
-        path.write_text(backup, encoding="utf-8")
+        path.write_bytes(backup)
         detail = result.stderr.strip() or result.stdout.strip()
         return {
             "status": "error",

@@ -46,12 +46,18 @@ def test_introspection_sees_dynamic_reexports_class_members_and_skips_tests(tmp_
         [sys.executable, "-c", INTROSPECT_SCRIPT, "fakelib", "fakelib", str(out)],
         check=True, env={"PYTHONPATH": str(site), "PATH": ""}, capture_output=True,
     )
-    names = set(json.loads(out.read_text()))
+    surface = json.loads(out.read_text())
+    names = set(surface["names"])
 
     assert {"fakelib.read_table", "fakelib.Frame", "fakelib.Frame.filter", "fakelib.CONSTANT",
             "fakelib.sub", "fakelib.sub.helper"} <= names
     assert "fakelib.Frame._hidden" not in names
     assert not any(name.startswith("fakelib.tests") for name in names)
+    assert surface["params"]["fakelib.read_table"] == [["source", "POSITIONAL_OR_KEYWORD", False]]
+    assert surface["params"]["fakelib.Frame.filter"] == [
+        ["self", "POSITIONAL_OR_KEYWORD", False], ["p", "POSITIONAL_OR_KEYWORD", False],
+    ]
+    assert "fakelib.CONSTANT" not in surface["params"]
 
 
 def test_falls_back_to_an_older_python_and_records_the_result(tmp_path):
@@ -66,7 +72,9 @@ def test_falls_back_to_an_older_python_and_records_the_result(tmp_path):
             return subprocess.CompletedProcess(cmd, 0)
         if cmd[:3] == ["uv", "pip", "install"]:
             return subprocess.CompletedProcess(cmd, 0)
-        Path(cmd[-1]).write_text(json.dumps(["oldlib.thing"]))
+        Path(cmd[-1]).write_text(json.dumps(
+            {"names": ["oldlib.thing"], "params": {"oldlib.thing": [["x", "POSITIONAL_OR_KEYWORD", False]]}}
+        ))
         return subprocess.CompletedProcess(cmd, 0)
 
     store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.RECORD)
@@ -76,9 +84,29 @@ def test_falls_back_to_an_older_python_and_records_the_result(tmp_path):
 
     assert surface.paths("oldlib", "1.0") == {"oldlib.thing"}
     assert attempts == ["3.12", "3.9"]
-    # Second call is served from the snapshot: no new venv.
+    # Later calls are served from the snapshot: no new venv.
     assert surface.paths("oldlib", "1.0") == {"oldlib.thing"}
+    assert surface.params("oldlib", "1.0") == {"oldlib.thing": [["x", "POSITIONAL_OR_KEYWORD", False]]}
     assert attempts == ["3.12", "3.9"]
+
+
+def test_pypi_surfaces_are_recorded_under_a_new_key_so_name_only_recordings_are_rebuilt(tmp_path):
+    from candidate_retrieval.services import runtime_surface
+
+    store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.RECORD)
+    store.fetch(runtime_surface.STDLIB_SOURCE, "pypi/oldlib@1.0", lambda: ["oldlib.stale"])
+
+    def fake_run(cmd, **_):
+        if cmd[:2] == ["uv", "venv"]:
+            Path(cmd[-1], "bin").mkdir(parents=True)
+        elif cmd[:3] != ["uv", "pip", "install"]:
+            Path(cmd[-1]).write_text(json.dumps({"names": ["oldlib.fresh"], "params": {}}))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    surface = PyPIRuntimeSurface(store, pythons=("3.12",), runner=fake_run, release_date=lambda p, v: None)
+
+    assert runtime_surface.PYPI_SOURCE != runtime_surface.STDLIB_SOURCE
+    assert surface.paths("oldlib", "1.0") == {"oldlib.fresh"}
 
 
 def test_unextractable_surface_is_none_and_is_not_recorded(tmp_path):
@@ -105,7 +133,7 @@ def test_dependencies_are_pinned_to_the_release_date_before_falling_back_to_late
         else:
             # The contemporaneous install imports nothing; the latest-deps one works.
             names = ["old.thing"] if len(installs) == 2 else []
-            Path(cmd[-1]).write_text(json.dumps(names))
+            Path(cmd[-1]).write_text(json.dumps({"names": names, "params": {}}))
         return subprocess.CompletedProcess(cmd, 0)
 
     store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.LIVE)
@@ -134,7 +162,7 @@ def test_stdlib_introspection_walks_the_listed_modules_only(tmp_path):
         [sys.executable, "-c", STDLIB_INTROSPECT_SCRIPT, str(modules), str(out)],
         check=True, capture_output=True,
     )
-    names = set(json.loads(out.read_text()))
+    names = set(json.loads(out.read_text())["names"])
 
     assert {"collections.OrderedDict", "collections.abc.Mapping", "json.loads"} <= names
     assert not any(name.startswith("os.") for name in names)
@@ -158,7 +186,7 @@ def fake_uv(installable: set[str], names: list[str], attempts: list[str]):
             return subprocess.CompletedProcess(cmd, 0)
         if cmd[:3] == ["uv", "python", "find"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=f"/pythons/{cmd[-1]}/bin/python\n")
-        Path(cmd[-1]).write_text(json.dumps(names))
+        Path(cmd[-1]).write_text(json.dumps({"names": names, "params": {}}))
         return subprocess.CompletedProcess(cmd, 0)
     return run
 

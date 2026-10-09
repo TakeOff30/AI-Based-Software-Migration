@@ -6,14 +6,16 @@ Pipeline tools used by LangGraph subagents and deterministic nodes.
 
 | Tool | Purpose |
 |------|---------|
-| `web_search` | Text search (ddgs engines) for migration notes: titles, URLs, short snippets |
-| `read_page` | Main text of a result page with its code blocks (`page_text.py`), `PAGE_WINDOW_LINES` (150) lines per call |
-| `fetch_changelog` | PyPI metadata + changelog URL and the first 150 lines of the changelog |
+| `web_search` | Text search (ddgs engines, see `WEB_SEARCH_BACKENDS`) for migration notes: titles, URLs, short snippets |
+| `fetch_page_text` | Main text of one web page with its code blocks (`page_text.py`), read through the lookup cache |
+| `page_window` | `PAGE_WINDOW_LINES` (150) lines of a page from `start_line`, with a note naming the next one |
+| `fetch_changelog` | PyPI metadata + changelog URL and its whole text |
 
 A snippet is about 150 characters and never shows how an API is called, so the web-search agent
-opens pages with `read_page`. Pages go through the lookup cache (`web_page` source) like the
-changelog, so a replayed run reads the same text. Long pages come in windows: a whole GitHub
-changelog page was 20k tokens in one turn. The note of a window names the next `start_line`.
+opens pages with `read_page`, which serves `fetch_page_text` in `page_window`s. Pages go through
+the lookup cache (`web_page` source, keyed by the canonical URL) like the changelog, so a
+replayed run reads the same text. Long pages come in windows: a whole GitHub changelog page was
+20k tokens in one turn.
 
 `page_text.py` turns fetched HTML into that text:
 
@@ -32,9 +34,13 @@ script payload. Pages are fetched through ddgs, which sends a browser fingerprin
 (`on_topic`): engines pad thin answers with unrelated pages. An engine whose hits are all off
 topic counts as no answer, and the next engine is asked.
 
-### Timeouts
+The web-search agent does not call these directly: `graph/subagents/web_search.WebSearchToolContext` wraps them with per-handoff budgets (see `graph/README.md`).
 
-Blocking network calls are capped so agents do not hang indefinitely:
+### Search backend (`search_backend.py`)
+
+`LiveDDGSBackend` queries the ddgs metasearch library; `RecordedSearchBackend` puts a record/replay cache in front of any backend. `graph/web_research_cache.py` wires both from `WEB_SEARCH_CACHE_MODE`.
+
+### Settings
 
 | Env var | Default | Applies to |
 |---------|---------|------------|
@@ -43,37 +49,65 @@ Blocking network calls are capped so agents do not hang indefinitely:
 | `WEB_SEARCH_MIN_INTERVAL_S` | 0 | `web_search`: seconds between two engine requests from the process; engines block a host that sends a burst |
 | `WEB_SEARCH_RETRY_AFTER_S` | 0 | `web_search`: when every engine failed, wait this long and ask them all once more; 0 = no second pass. Engines refuse queries in bursts |
 | `WEB_SEARCH_MAX_CONCURRENT` | 2 | `web_search`: searches in flight at once; one shared DDGS client per backend, built once (parallel client constructions froze the interpreter) |
-| `TOOL_HTTP_TIMEOUT_SECONDS` | 15 | PyPI JSON and changelog HTTP GET |
-| `TOOL_CHANGELOG_MAX_BYTES` | 524288 | Max changelog HTML downloaded before parsing |
 
-On timeout, tools return `{"status": "error", "message": "..."}` via `@tool_guard` so the web-search agent can retry or continue.
+PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.
+
+## Filesystem (`filesystem.py`)
+
+`read_file` refuses binary files (a NUL byte in the first 8 KiB, git's test) with `reason: binary_file`, and returns at most `READ_FILE_MAX_CHARS` (100,000 characters, about 25k tokens) per call, cut at a whole line (a single longer line is cut at the limit); a capped read has `truncated: true` and a `message` naming the `start_line` to continue from. `grep_pattern` skips binary files. One read of a SQLite test database had put about 208k tokens into every later turn of the fixer.
+
+## Repository scope (`repo_scope.py`)
+
+`RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The patch reviewer (`patch_reviewer_tools`) gets `read_file` and `grep_pattern` for the target repository; `list_files` is scoped the same way.
+
+The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTools` (below). Unconfined, the fixer read `/etc/passwd` and `/proc/self/environ` (the process environment, API keys included) while searching for a clone that had been deleted. Approved patches were already refused outside the target by `graph.utils` when applied.
+
+## Execution (`execution.py`)
+
+`run_tests` runs the test command as given, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail.
+
+## Diffs (`diff_tools.py`)
+
+`compute_diff` replaces `old_string` with `new_string` (an empty `new_string` deletes it; `old_string` is required). It works on the LF text `read_file` returns and builds diffs with `unified_diff_text`, which adds the `\ No newline at end of file` marker `patch` needs. `apply_diff` applies them with `patch`: the backup and the restore after a failure are byte-exact, a file that uses CRLF gets CRLF hunk lines, and no `.rej`/`.orig` files are left behind.
 
 ## Fixer working copy (`staged_workspace.py`)
 
-`StagedWorkspace` is created once per fixer round and gives the fixer its two tools,
-`read_file` and `compute_diff`. Edits are kept in memory; disk is not touched.
+`StagedWorkspace(root)` (a `RepoScopedFileTools`) is created once per fixer round and gives the
+fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository. Edits are
+kept in memory; disk is not touched.
 
 ```
 compute_diff(file, old, new):
     content = staged[file] if file was edited this round else disk content
     check old occurs exactly once in content        # diff_tools.replace_once
     staged[file] = content with old replaced by new
-read_file(file)  -> staged[file] or disk content
+read_file(file)  -> a window of staged[file] or of the disk content, within the read budget
 changed_files()  -> {file: staged content} for files that now differ from disk
 ```
 
 So the fixer sees its own edits, a repeated edit returns `already_applied`, and edits that
-overlap combine. When an `old_string` of more than `LARGE_EDIT_LINES` (60) lines does not match, the error also
-tells the fixer to edit in pieces; a long `old_string` that matches is applied. `stage(file, content)` starts a round from given content: the fixer uses it for
-the patches of a batch the reviewer sent back. `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note
-to read other parts by range, and answers a repeated read of an unchanged window with a short
-note instead of the content again: whole reads of a 4,000-line module cost ~34k tokens each and
-stay in the agent's context. The fixer subgraph builds one patch per file from `changed_files()`.
-`diff_tools.compute_diff` keeps the stateless on-disk check; both share `replace_once`. An empty `new_string` deletes `old_string`. When a multi-line `old_string` starts like the file but stops matching, `replace_once` adds
-`first_difference` (the line number, the file's line and the `old_string` line). Otherwise, when
-`old_string` is not found, it adds `closest_line`: the
-file line most like the first line of `old_string` (difflib ratio ≥ 0.6), so the agent can see
-what differs (stray backslashes, indentation).
+overlap combine; an edit of text an earlier edit replaced fails with a hint to match the edited
+version. The fixer subgraph builds one patch per file from `changed_files()`; before, each edit
+was checked against the untouched file and the batch builder dropped the wave when edits
+overlapped (Gemini 3.8 Flash lost waves on 2 tasks this way). `stage(file, content)` starts a
+round from given content: the fixer uses it for the patches of a batch the reviewer sent back.
+
+`read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note to read other
+parts by range, and answers a repeated read of an unchanged window with a short note instead of
+the content again: whole reads of a 4,000-line module cost ~34k tokens each and stay in the
+agent's context. Reads are limited to `FIXER_MAX_READS` (default 40) per round; past it
+`read_file` answers `budget_exhausted` and tells the fixer to propose edits (Flash's fixer read
+80-92 times on five tasks without an edit, 46 of 87 reads on one of them guessing paths that
+`list_files` now shows).
+
+The full-file form of `compute_diff` (`original_content` / `modified_content`) is applied as an
+ordinary edit of that text, so an excerpt lands at its real line. When an `old_string` of more
+than `LARGE_EDIT_LINES` (60) lines does not match, the error also tells the fixer to edit in
+pieces; a long `old_string` that matches is applied. When a multi-line `old_string` starts like
+the file but stops matching, `replace_once` adds `first_difference` (the line number, the file's
+line and the `old_string` line). Otherwise, when `old_string` is not found, it adds
+`closest_line`: the file line most like the first line of `old_string` (difflib ratio ≥ 0.6), so
+the agent can see what differs (stray backslashes, indentation).
 
 ## Write tools (`write_tools.py`)
 

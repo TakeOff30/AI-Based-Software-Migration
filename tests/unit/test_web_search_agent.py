@@ -34,10 +34,10 @@ def test_a_provider_that_keeps_failing_ends_the_search_with_an_error(monkeypatch
 def test_a_substitution_is_researched_without_changelogs():
     """Offered fetch_changelog on tweepy, Gemini sent 757 calls in one turn, mostly changelogs
     with invented version pairs (requests 2.34.2 -> 0.28.1), and the turn failed after 173 s."""
-    from graph.subagents.web_search import web_search_tools
+    from graph.subagents.web_search import WebSearchToolContext, web_search_tools
 
-    substitution = {tool.name for tool in web_search_tools("substitution")}
-    version = {tool.name for tool in web_search_tools("version")}
+    substitution = {tool.name for tool in web_search_tools(WebSearchToolContext(), "substitution")}
+    version = {tool.name for tool in web_search_tools(WebSearchToolContext(), "version")}
 
     assert substitution == {"web_search", "read_page"}
     assert version == {"fetch_changelog", "web_search", "read_page"}
@@ -53,6 +53,7 @@ def test_an_agent_stopped_for_repeating_a_read_still_hands_in_its_digest(monkeyp
                          "source": read["args"]["url"], "confidence": "high"}], "summary": "sign with oauthlib"}
     replies = [AIMessage(content="", tool_calls=[{**read, "id": f"r{n}"}]) for n in range(3)]
     replies.append(AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": digest, "id": "d"}]))
+    replies.append(AIMessage(content="done"))
     monkeypatch.setattr(od, "make_chat_model", lambda **kwargs: _ToolModel(messages=iter(replies)))
     board = Blackboard(spec=minimal_migration_spec())
 
@@ -101,7 +102,8 @@ def test_the_web_search_agent_of_a_substitution_answers_in_the_restricted_schema
 
     from pydantic import ValidationError
 
-    schema = captured["response_format"].schema
+    [answer] = [tool for tool in captured["tools"] if tool.name == "ResearchDigest"]
+    schema = answer.args_schema
     note = {"package_name": "authlib", "breaking_change": "b", "source": "s"}
     with pytest.raises(ValidationError):
         schema.model_validate({"notes": [note], "summary": "s"})

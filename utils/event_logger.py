@@ -16,9 +16,10 @@ def configure_log_file(log_dir: str = "logs") -> Path:
     global _log_file
     directory = Path(log_dir)
     directory.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Microseconds keep names unique and chronological across parallel runs; "x" never clobbers.
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     log_path = directory / f"run_{timestamp}.log"
-    _log_file = log_path.open("w", encoding="utf-8")
+    _log_file = log_path.open("x", encoding="utf-8")
     return log_path
 
 

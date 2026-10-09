@@ -25,6 +25,8 @@ class FixerGraphState(TypedDict, total=False):
     carry_over: list[dict[str, Any]]
     fixer_directives: str | None
     last_test: dict[str, Any] | None
+    baseline: dict[str, Any] | None
+    orchestrator_instructions: str | None
     wave_id: int
     subgraph_pass: int
     max_subgraph_retries: int

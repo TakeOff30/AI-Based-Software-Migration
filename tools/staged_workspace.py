@@ -7,18 +7,34 @@ and edits that overlapped an earlier one could not be combined into one patch.
 No `from __future__ import annotations`: `tool_guard` coerces arguments from real annotations.
 """
 
+import os
 import threading
 from pathlib import Path
 
-from langchain_core.tools import StructuredTool
-
-from tools.diff_tools import replace_once
-from tools.filesystem import read_lines
+from tools import diff_tools, filesystem
+from tools.repo_scope import SCOPE_NOTE, RepoScopedFileTools
 from utils.agent_utils import tool_guard
 
 
-class StagedWorkspace:
-    """Files the fixer edited this round, keyed by the path it used, with their staged content."""
+def fixer_max_reads() -> int:
+    """``read_file`` calls one fixer round may make (``FIXER_MAX_READS``)."""
+    return int(os.getenv("FIXER_MAX_READS", "40"))
+
+
+class StagedWorkspace(RepoScopedFileTools):
+    """The fixer's file tools for one round, confined to the repository.
+
+    ```
+    compute_diff(file, old, new):
+        content = staged[file] if file was edited this round else disk content
+        check old occurs exactly once in content        # diff_tools.replace_once
+        staged[file] = content with old replaced by new
+    read_file(file)  -> a window of staged[file] or of the disk content, within the read budget
+    changed_files()  -> {file: staged content} for files that now differ from disk
+    ```
+
+    Files are keyed by their resolved path inside the repository.
+    """
 
     #: Above this many lines a failed edit is told to go in pieces. Nemotron sent whole
     #: 650-line files as old_string and none matched (six of six, ~12k output tokens each);
@@ -28,39 +44,74 @@ class StagedWorkspace:
     #: read stays in the agent's context for the rest of the round.
     MAX_READ_LINES = 400
 
-    def __init__(self) -> None:
-        self._staged: dict[str, str] = {}
+    def __init__(self, root: Path | str, *, max_reads: int | None = None) -> None:
+        super().__init__(root)
+        #: Reads are budgeted because Gemini 3.8 Flash's fixer read 80-92 times on five
+        #: tasks without ever calling ``compute_diff``.
+        self.max_reads = fixer_max_reads() if max_reads is None else max_reads
+        self.reads = 0
+        self._staged: dict[Path, str] = {}
         #: (path, first line, last line) -> the text last returned for that window.
-        self._last_reads: dict[tuple[str, int, int], str] = {}
-        # The agent's tool node may run several tool calls of one turn in threads.
+        self._last_reads: dict[tuple[Path, int, int], str] = {}
+        # One AI turn may issue parallel tool calls, which the tool node runs on threads.
         self._lock = threading.Lock()
 
-    def _current(self, file_path: str) -> str | None:
-        if file_path in self._staged:
-            return self._staged[file_path]
-        path = Path(file_path)
+    def _notes(self, name: str) -> str:
+        notes = {
+            "read_file": (
+                f" Shows your edits so far. Returns at most {self.MAX_READ_LINES} lines per call: read a"
+                " large file in ranges around the lines the manifest lists. At most"
+                f" {self.max_reads} reads per round: read what the failing tests and the manifest point"
+                " to, then propose edits."
+            ),
+            "compute_diff": (
+                " Edits accumulate in a working copy: old_string must match the file as your earlier"
+                " edits left it, and read_file shows the result. An empty new_string deletes"
+                " old_string. Prefer one edit per change."
+            ),
+        }
+        return SCOPE_NOTE + notes.get(name, "")
+
+    def _current(self, path: Path) -> str | None:
+        if path in self._staged:
+            return self._staged[path]
         return path.read_text(encoding="utf-8") if path.is_file() else None
 
     @tool_guard
     def read_file(self, file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
-        """Read a file as it is after your edits so far, at most 400 lines per call.
-
-        ``start_line`` / ``end_line`` are 1-based and inclusive; read a large file in ranges
-        around the lines the manifest lists.
-        """
+        """Read a repository file as the working copy has it."""
+        resolved = self.resolve(file_path)
+        if resolved is None:
+            return self._outside(file_path)
         with self._lock:
-            content = self._current(file_path)
-            if content is None:
-                return {"status": "error", "message": f"File not found: {file_path}"}
-            total = len(content.splitlines())
-            first = max(1, start_line or 1)
-            last = min(end_line or total, total, first + self.MAX_READ_LINES - 1)
-            result = read_lines(content, file_path, first, last)
-            window = (file_path, first, last)
+            if self.reads >= self.max_reads:
+                return {
+                    "status": "budget_exhausted",
+                    "message": (
+                        f"The read budget of {self.max_reads} reads for this round is used up. Do not read"
+                        " more: propose your edits now with compute_diff from what you have read."
+                    ),
+                }
+            self.reads += 1
+            staged = self._staged.get(resolved)
+        if staged is None and not resolved.is_file():
+            return filesystem.read_file(str(resolved))
+        content = staged if staged is not None else resolved.read_text(encoding="utf-8", errors="replace")
+        total = len(content.splitlines())
+        first = max(1, start_line or 1)
+        last = min(end_line or total, total, first + self.MAX_READ_LINES - 1)
+        if staged is None:
+            result = filesystem.read_file(str(resolved), first, last)
+            if result.get("status") != "success":
+                return result
+        else:
+            result = {**filesystem.read_text_lines(content, first, last), "file_path": str(resolved)}
+        with self._lock:
+            window = (resolved, first, last)
             if self._last_reads.get(window) == result["content"]:
                 return {
                     "status": "success",
-                    "file_path": file_path,
+                    "file_path": str(resolved),
                     "returned_lines": result["returned_lines"],
                     "note": "unchanged since your last read of these lines; use that read.",
                 }
@@ -73,48 +124,78 @@ class StagedWorkspace:
         return result
 
     @tool_guard
-    def compute_diff(self, file_path: str, old_string: str, new_string: str) -> dict:
-        """Replace the single occurrence of ``old_string`` with ``new_string`` in ``file_path``.
-
-        An empty ``new_string`` deletes ``old_string``.
-
-        The edit applies on top of your earlier edits, and ``read_file`` shows it afterwards.
-        ``old_string`` must match the file as ``read_file`` returns it now; prefer one edit per
-        change. Returns the diff of this edit, or ``reason`` on error: ``file_not_found``,
-        ``old_string_not_found``, ``already_applied``, ``ambiguous_old_string``, ``no_change``,
-        ``invalid_args``.
-        """
+    def compute_diff(
+        self,
+        file_path: str,
+        old_string: str = "",
+        new_string: str = "",
+        original_content: str = "",
+        modified_content: str = "",
+    ) -> dict:
+        """Diff of an edit to the working copy of a repository file."""
+        resolved = self.resolve(file_path)
+        if resolved is None:
+            return self._outside(file_path)
+        # The full-file form diffs whatever text it is given, so an excerpt produced a hunk at
+        # line 1 that could not apply; on the working copy it is an ordinary edit of that text.
+        full_form = bool(original_content or modified_content)
+        if full_form:
+            if old_string or new_string:
+                return diff_tools.compute_diff(str(resolved), old_string, new_string, original_content, modified_content)
+            old_string, new_string = original_content, modified_content
         with self._lock:
-            content = self._current(file_path)
+            content = self._current(resolved)
             if content is None:
                 return {"status": "error", "reason": "file_not_found", "message": f"File not found: {file_path}"}
-            result, merged = replace_once(content, file_path, old_string, new_string)
-            if merged is not None:
-                self._staged[file_path] = merged
-        span = old_string.count("\n") + 1
-        if result.get("reason") == "old_string_not_found" and span > self.LARGE_EDIT_LINES:
-            result["message"] += (
-                f" old_string spans {span} lines: copying that many exactly is error-prone. Make one "
-                f"compute_diff per change, at most {self.LARGE_EDIT_LINES} lines each."
+            result, merged = diff_tools.replace_once(
+                content,
+                old_string,
+                new_string,
+                str(resolved),
+                not_found_hint=(
+                    "Your earlier edits to this file already changed that text: read_file shows the"
+                    " current version; match it exactly."
+                    if resolved in self._staged
+                    else "Re-read the file and match exactly."
+                ),
             )
+            if merged is not None:
+                self._staged[resolved] = merged
+        if result.get("reason") == "old_string_not_found":
+            if full_form:
+                result = {
+                    **result,
+                    "reason": "original_content_not_found",
+                    "message": "original_content must be the whole file or an exact excerpt of it; prefer old_string/new_string.",
+                }
+            elif (span := old_string.count("\n") + 1) > self.LARGE_EDIT_LINES:
+                result["message"] += (
+                    f" old_string spans {span} lines: copying that many exactly is error-prone. Make one "
+                    f"compute_diff per change, at most {self.LARGE_EDIT_LINES} lines each."
+                )
         return result
 
-    def stage(self, file_path: str, content: str) -> None:
-        """Start the round with ``content`` for ``file_path`` (e.g. an earlier round's edits)."""
+    def stage(self, file_path: str, content: str) -> bool:
+        """Start the round with ``content`` for ``file_path`` (e.g. an earlier round's edits).
+
+        False when the path lies outside the repository.
+        """
+        resolved = self.resolve(file_path)
+        if resolved is None:
+            return False
         with self._lock:
-            self._staged[file_path] = content
+            self._staged[resolved] = content
+        return True
 
     def changed_files(self) -> dict[str, str]:
         """Staged content of every file that now differs from disk."""
         with self._lock:
             return {
-                path: content
+                str(path): content
                 for path, content in self._staged.items()
-                if not Path(path).is_file() or Path(path).read_text(encoding="utf-8") != content
+                if not path.is_file() or path.read_text(encoding="utf-8") != content
             }
 
-    def tools(self) -> list[StructuredTool]:
-        return [
-            StructuredTool.from_function(self.read_file, name="read_file"),
-            StructuredTool.from_function(self.compute_diff, name="compute_diff"),
-        ]
+    def tools(self, *names: str):
+        """The fixer's tools: listing, budgeted windowed reads and working-copy edits."""
+        return super().tools(*(names or ("list_files", "read_file", "compute_diff")))

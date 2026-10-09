@@ -278,7 +278,7 @@ class TestLiveDDGSBackendConcurrency:
                 with lock:
                     constructions.append(kwargs)
 
-            def text(self, query, max_results, **_):
+            def text(self, query, max_results, **kwargs):
                 return [{"title": query, "href": f"https://x/{query}", "body": ""}]
 
         with patch("tools.search_backend.DDGS", FakeDDGS):
@@ -300,7 +300,7 @@ class TestLiveDDGSBackendConcurrency:
             def __init__(self, **kwargs):
                 pass
 
-            def text(self, query, max_results, **_):
+            def text(self, query, max_results, **kwargs):
                 nonlocal in_flight, peak
                 with lock:
                     in_flight += 1

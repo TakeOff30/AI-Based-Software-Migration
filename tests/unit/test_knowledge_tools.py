@@ -66,58 +66,26 @@ def test_cache_serves_the_second_lookup_without_network(monkeypatch):
 PAGE = "".join(f"line {i}\n" for i in range(1, 401))
 
 
-def test_read_page_returns_one_window_and_says_where_the_next_one_starts(monkeypatch):
-    """Snippets of about 150 characters never showed the agent a code example to pass on."""
-    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: PAGE)
+def test_a_page_window_says_where_the_next_one_starts():
+    window = knowledge.page_window(PAGE)
 
-    result = knowledge.read_page("https://oauthlib.readthedocs.io/en/latest/oauth1/client.html")
-
-    assert result["status"] == "success" and result["total_lines"] == 400
-    assert result["returned_lines"] == f"1-{knowledge.PAGE_WINDOW_LINES}"
-    assert result["content"].startswith("line 1\n")
-    assert f"start_line={knowledge.PAGE_WINDOW_LINES + 1}" in result["note"]
+    assert window["returned_lines"] == f"1-{knowledge.PAGE_WINDOW_LINES}" and window["total_lines"] == 400
+    assert window["content"].startswith("line 1\n")
+    assert f"start_line={knowledge.PAGE_WINDOW_LINES + 1}" in window["note"]
 
 
-def test_read_page_from_a_later_line(monkeypatch):
-    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: PAGE)
+def test_the_last_window_of_a_page_has_no_note():
+    window = knowledge.page_window(PAGE, start_line=391)
 
-    result = knowledge.read_page("https://x.org/doc", start_line=391)
-
-    assert result["returned_lines"] == "391-400" and "note" not in result
+    assert window["returned_lines"] == "391-400" and "note" not in window
 
 
-def test_read_page_reports_a_page_it_could_not_fetch(monkeypatch):
-    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: None)
-
-    assert knowledge.read_page("https://x.org/missing")["status"] == "error"
-
-
-def test_read_page_goes_through_the_lookup_cache(monkeypatch):
+def test_a_page_is_fetched_once_through_the_lookup_cache(monkeypatch):
     fetched = []
     monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: fetched.append(url) or PAGE)
     knowledge.configure(cache=DictCache())
 
-    knowledge.read_page("https://x.org/doc")
-    knowledge.read_page("https://x.org/doc", start_line=151)
+    knowledge.fetch_page_text("https://x.org/doc")
+    knowledge.fetch_page_text("https://x.org/doc/")
 
     assert fetched == ["https://x.org/doc"]
-
-
-def test_a_changelog_is_returned_one_window_at_a_time(monkeypatch):
-    """A GitHub changelog page put 20k tokens into one web-search turn."""
-
-    class Response:
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"info": {"project_urls": {"Changelog": "https://github.com/encode/httpx/blob/master/CHANGELOG.md"}}}
-
-    monkeypatch.setattr(knowledge.httpx, "get", lambda url, **kwargs: Response())
-    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: PAGE)
-
-    result = knowledge.fetch_changelog("httpx", "0.27.0", "0.28.1")
-
-    assert result["content_available"] is True
-    assert result["changelog_content"].count("\n") == knowledge.PAGE_WINDOW_LINES
-    assert "read_page" in result["note"]

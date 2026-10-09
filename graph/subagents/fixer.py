@@ -11,6 +11,7 @@ from deepagents.middleware.subagents import CompiledSubAgent
 from graph.blackboard_utils import merge_proposed
 from graph.subagent_results import parse_subagent_structured_output
 from graph.subgraphs.fixer_graph import compile_fixer_graph
+from graph.utils import summarize_test_snapshot
 from models import Blackboard, ProposedPatchBatch
 from utils.budget_tracker import BudgetTracker
 
@@ -70,9 +71,8 @@ def build_fixer_task(
     if board.manifest is not None:
         manifest_payload = board.manifest.model_dump(mode="json")
     prior_payload: Any = _summarize_prior_proposed(board.proposed)
-    last_test_payload: Any = None
-    if board.last_test is not None:
-        last_test_payload = board.last_test.model_dump(mode="json")
+    # The baseline is the failure signal until a patch was tested; then last_test supersedes it.
+    baseline_payload = summarize_test_snapshot(board.baseline) if board.last_test is None else None
     knowledge_payload = [n.model_dump(mode="json") for n in board.knowledge]
     payload = {
         "migration_spec": spec,
@@ -81,7 +81,8 @@ def build_fixer_task(
         "prior_proposed": prior_payload,
         "carry_over": _unapplied_patches(board),
         "fixer_directives": board.fixer_directives,
-        "last_test": last_test_payload,
+        "last_test": summarize_test_snapshot(board.last_test),
+        "baseline": baseline_payload,
         "wave_id": board.wave + 1,
         "orchestrator_instructions": orchestrator_instructions,
     }

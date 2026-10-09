@@ -11,6 +11,8 @@ class MigrationOutcome(BaseModel):
     reviewer_rounds: int
     fixer_iterations: int
     llm_calls: int
+    input_tokens: int = 0
+    output_tokens: int = 0
     budget_exceeded: Literal["llm_calls", "fixer_iterations"] | None = None
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
