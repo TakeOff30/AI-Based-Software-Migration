@@ -38,6 +38,7 @@ from graph.migrator_findings import classify_fixer_zero_patch_reason
 from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
 from models.research import research_digest_for
+from utils.code_retrieval import import_name_for
 from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
@@ -106,9 +107,18 @@ def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
     """
 
     def submit(**answer: Any) -> tuple[str, BaseModel]:
+        validated, feedback = schema.model_validate(answer), ""
+        if isinstance(validated, ResearchDigest):
+            validated, feedback = validated.accept()
+        if feedback:
+            return (
+                f"{schema.__name__} recorded, but {feedback} To keep those notes, rewrite them that way and "
+                f"call {schema.__name__} again with every note; otherwise reply with the word done.",
+                validated,
+            )
         return (
             f"{schema.__name__} recorded. Your work is done: reply with the word done.",
-            schema.model_validate(answer),
+            validated,
         )
 
     return StructuredTool.from_function(
@@ -289,7 +299,8 @@ def _digest_schema(board: Blackboard) -> type[ResearchDigest]:
     if spec.migration_type != "substitution":
         return ResearchDigest
     diff = spec.sbom_diff
-    return research_digest_for(list(dict.fromkeys([*spec.target_libraries, *diff.promoted, *diff.added])))
+    packages = list(dict.fromkeys([*spec.target_libraries, *diff.promoted, *diff.added]))
+    return research_digest_for(packages, modules=[import_name_for(package) for package in packages])
 
 
 def invoke_web_search(

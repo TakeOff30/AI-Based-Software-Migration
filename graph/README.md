@@ -92,8 +92,10 @@ answered with empty notes without searching.
 migrations only (a substitution has no version range; offered it, Gemini filled one turn with 757
 changelog calls on invented versions). It runs with `TransientModelRetry(on_exhausted="raise")` and
 `RepeatedCallGuard`, which never runs an exact call twice since all its tools only read. For a
-substitution its answer tool takes `research_digest_for(target libraries + promoted + added)`, so a note
-on a library the developer did not choose (Gemini kept advising `authlib`) is sent back. Raising matters: when
+substitution its answer tool takes `research_digest_for(target libraries + promoted + added)`: a note
+on a package the developer did not choose is sent back, and a note that uses another library's module
+(Gemini kept advising `authlib`, even filed under package `oauthlib`) is dropped, with the tool's reply
+naming it so the model can rewrite it. Raising matters: when
 every retry of a Gemini turn came back with `finish_reason` "error", the old quiet ending was
 followed by the JSON repair turn, and the model wrote a digest from memory without one search;
 now `run_web_search` returns an error to the orchestrator and nothing reaches the blackboard. The

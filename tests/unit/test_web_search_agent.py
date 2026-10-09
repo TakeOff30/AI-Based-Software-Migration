@@ -71,7 +71,7 @@ def test_a_substitution_digest_may_only_name_the_libraries_the_developer_chose()
     from models import ResearchDigest
     from models.research import research_digest_for
 
-    schema = research_digest_for(["httpx", "oauthlib"])
+    schema = research_digest_for(["httpx", "oauthlib"], modules=["httpx", "oauthlib"])
     note = {"package_name": "authlib", "breaking_change": "use authlib", "source": "https://docs.authlib.org"}
 
     with pytest.raises(ValidationError):
@@ -108,3 +108,42 @@ def test_the_web_search_agent_of_a_substitution_answers_in_the_restricted_schema
     with pytest.raises(ValidationError):
         schema.model_validate({"notes": [note], "summary": "s"})
     assert schema.model_validate({"notes": [{**note, "package_name": "httpx"}], "summary": "s"})
+
+
+def test_a_note_that_routes_through_another_library_is_dropped_whatever_package_it_names():
+    """Gemini 3.1 Flash-Lite filed `authlib.integrations.httpx_client.OAuth1Client` under
+    package_name "oauthlib", which the package enum allowed. Refusing the whole digest lost its
+    valid notes too, so only the offending notes are dropped, and the answer says which."""
+    from models.research import research_digest_for
+
+    schema = research_digest_for(["httpx", "oauthlib"], modules=["httpx", "oauthlib"])
+    base = {"package_name": "oauthlib", "breaking_change": "b", "source": "https://docs.authlib.org"}
+    allowed = {**base, "new_api": "oauthlib.oauth1.Client.sign",
+               "example": "import json\nimport httpx\nfrom oauthlib.oauth1 import Client\n\nclass OAuth1(httpx.Auth): ..."}
+    notes = [
+        {**base, "new_api": "authlib.integrations.httpx_client.OAuth1Client"},
+        {**base, "example": "from authlib.integrations.httpx_client import OAuth1Client\n"},
+        allowed,
+        {**base, "new_api": "Client.sign"},
+    ]
+
+    digest, feedback = schema.model_validate({"notes": notes, "summary": "s"}).accept()
+
+    assert [n.new_api for n in digest.notes] == ["oauthlib.oauth1.Client.sign", "Client.sign"]
+    assert "authlib" in feedback and "2 notes" in feedback
+
+
+def test_the_answer_tool_tells_the_model_which_notes_it_dropped():
+    from graph.orchestrator_delegate import _answer_tool
+    from models.research import research_digest_for
+
+    schema = research_digest_for(["httpx", "oauthlib"], modules=["httpx", "oauthlib"])
+    tool = _answer_tool(schema)
+    note = {"package_name": "oauthlib", "breaking_change": "b", "source": "s",
+            "new_api": "authlib.integrations.httpx_client.OAuth1Client"}
+
+    message = tool.invoke({"type": "tool_call", "id": "a", "name": tool.name,
+                           "args": {"notes": [note], "summary": "s"}})
+
+    assert "authlib" in message.content and "call ResearchDigest again" in message.content
+    assert message.artifact.notes == []
