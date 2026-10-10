@@ -91,6 +91,11 @@ The pipeline does not guarantee safety. It reports measured columns.
 
    - OSV advisory ranges give the nearest clean release. When a fix lands in a release
      carrying its own advisory, the next clean release is used instead.
+     Only published final releases are proposed (`RegistryService.stable_versions`): an
+     OSV `fixed` boundary can name a release that was removed (django 1.11.19, 2.0.11 and
+     2.1.6 return 404 on PyPI) or a pre-release (1.7c3). Such a version is not in OSV's
+     `versions` lists, so it looked clean, and its surface could not be installed, so it
+     counted as a full fit and ranked first.
    - The prior proposes every target `FusedPairIndex.targets()` knows for the source.
    - Libraries.io is queried with the source project's own keywords, read from its
      project page (`GET /api/{platform}/{name}`). No keywords, no search. Both lookups

@@ -125,3 +125,10 @@ class PyPIEcosystem(Ecosystem):
 
     def is_comparable(self, version: str) -> bool:
         return self.version_key(version)[0] == 0
+
+    def is_prerelease(self, version: str) -> bool:
+        """PEP 440 pre- and development releases; an unparseable string counts as one."""
+        try:
+            return Version(version).is_prerelease
+        except InvalidVersion:
+            return True

@@ -65,6 +65,34 @@ def test_maven_latest_skips_pre_releases(client_cls, tmp_path):
 
 
 @patch("candidate_retrieval.services.registry.httpx.Client")
+def test_pypi_stable_versions_leave_out_pre_releases_and_releases_without_files(client_cls, tmp_path):
+    client = client_cls.return_value.__enter__.return_value
+    client.get.return_value = _response(
+        json={
+            "info": {"version": "1.7"},
+            "releases": {
+                "1.6.5": [{"upload_time_iso_8601": "2014-06-01T00:00:00Z"}],
+                "1.7c3": [{"upload_time_iso_8601": "2014-08-01T00:00:00Z"}],
+                "1.7": [{"upload_time_iso_8601": "2014-09-01T00:00:00Z"}],
+                "1.11.19": [],
+            },
+        }
+    )
+    registry = RegistryService(PyPIEcosystem(), _store(tmp_path))
+
+    assert registry.stable_versions("django") == {"1.6.5", "1.7"}
+
+
+@patch("candidate_retrieval.services.registry.httpx.Client")
+def test_maven_stable_versions_leave_out_pre_releases(client_cls, tmp_path):
+    client = client_cls.return_value.__enter__.return_value
+    client.get.return_value = _response(text=MAVEN_METADATA)
+    registry = RegistryService(MavenEcosystem(), _store(tmp_path))
+
+    assert registry.stable_versions("org.apache.httpcomponents.client5:httpclient5") == {"5.4.4", "5.5"}
+
+
+@patch("candidate_retrieval.services.registry.httpx.Client")
 def test_an_unknown_package_has_no_latest_version(client_cls, tmp_path):
     client = client_cls.return_value.__enter__.return_value
     client.get.return_value = _response(status_code=404)

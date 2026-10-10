@@ -67,9 +67,17 @@ class RegistryService:
     def latest_version(self, name: str) -> str | None:
         """The newest stable release, or None when the registry does not know the package."""
         if self._ecosystem.name == "maven":
-            stable = [v for v in self._maven_versions(name) if not self._ecosystem.is_prerelease(v)]
-            return max(stable, key=self._ecosystem.version_key, default=None)
+            return max(self.stable_versions(name), key=self._ecosystem.version_key, default=None)
         return self._pypi_project(name).get("latest")
+
+    def stable_versions(self, name: str) -> set[str]:
+        """Published final releases. PyPI counts a release only while it still has files."""
+        published = (
+            self._maven_versions(name)
+            if self._ecosystem.name == "maven"
+            else self.release_dates(name)
+        )
+        return {version for version in published if not self._ecosystem.is_prerelease(version)}
 
     def release_dates(self, name: str) -> dict[str, str]:
         """PyPI only: each release's first upload time, ISO 8601."""

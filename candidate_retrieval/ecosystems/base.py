@@ -110,6 +110,10 @@ class Ecosystem(ABC):
         nearest fixed release is a comparison rather than a judgement.
         """
 
+    @abstractmethod
+    def is_prerelease(self, version: str) -> bool:
+        """An alpha, beta, release-candidate, development or snapshot build."""
+
     def is_comparable(self, version: str) -> bool:
         """Whether `version_key` places `version` by its meaning rather than as a fallback."""
         return True

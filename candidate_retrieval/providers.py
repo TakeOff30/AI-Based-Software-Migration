@@ -22,18 +22,26 @@ from candidate_retrieval.models import (
 )
 from candidate_retrieval.services.libraries_io import LibrariesIoService, search_libraries
 from candidate_retrieval.services.osv import OSVService
+from candidate_retrieval.services.registry import RegistryService
 
 logger = logging.getLogger(__name__)
 
 
 class OsvVersionProvider:
-    """Clean releases of the same library, straight from advisory ranges."""
+    """Clean releases of the same library, straight from advisory ranges.
 
-    def __init__(self, ecosystem: Ecosystem, osv: OSVService):
+    An OSV `fixed` boundary is not always a release you can install: django removed
+    1.11.19 from PyPI, and 1.7c3 is a release candidate. Only boundaries the registry
+    lists as published final releases are proposed.
+    """
+
+    def __init__(self, ecosystem: Ecosystem, osv: OSVService, releases: RegistryService):
         self._ecosystem = ecosystem
         self._osv = osv
+        self._releases = releases
 
     def candidates(self, source: PackageRef) -> LibraryCandidateList:
+        published = self._releases.stable_versions(source.name)
         return LibraryCandidateList(
             candidates=[
                 LibraryCandidate(
@@ -43,6 +51,7 @@ class OsvVersionProvider:
                     relation_label=RelationLabel.VERSION_UPGRADE,
                 )
                 for version in self._osv.fixed_versions_after(source)
+                if version in published
             ]
         )
 

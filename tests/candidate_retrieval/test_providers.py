@@ -19,7 +19,12 @@ from candidate_retrieval.models import (
     WebCandidate,
 )
 from candidate_retrieval.pipeline import CandidateRetrievalPipeline, merge_by_key
-from candidate_retrieval.providers import LibrariesIoProvider, LlmWebProvider, PriorProvider
+from candidate_retrieval.providers import (
+    LibrariesIoProvider,
+    LlmWebProvider,
+    OsvVersionProvider,
+    PriorProvider,
+)
 from candidate_retrieval.ranking import AnalogicalGate, RankingConfig, SecurityScorer
 from candidate_retrieval.services.api_surface import ApiObject
 from candidate_retrieval.services.libraries_io import LibrariesIoService
@@ -45,6 +50,32 @@ def substitution(name, *, source, evidence_ids, label=RelationLabel.COMPETITOR, 
         relation_label=label,
         evidence_ids=list(evidence_ids),
     )
+
+
+class _FixedVersions:
+    def __init__(self, versions):
+        self._versions = versions
+
+    def fixed_versions_after(self, ref):
+        return self._versions
+
+
+class _Published:
+    def __init__(self, versions):
+        self._versions = versions
+
+    def stable_versions(self, name):
+        return self._versions
+
+
+def test_version_candidates_are_only_fixed_releases_the_registry_published_as_stable():
+    # django removed 1.11.19 from PyPI and 1.7c3 is a release candidate; OSV still names both.
+    osv = _FixedVersions(["1.7c3", "1.11.19", "1.11.20", "2.2.28"])
+    provider = OsvVersionProvider(PYPI, osv, _Published({"1.7", "1.11.20", "2.2.28"}))
+
+    found = provider.candidates(PackageRef("pypi", "django", "1.5.1"))
+
+    assert [c.ref.version for c in found.candidates] == ["1.11.20", "2.2.28"]
 
 
 class TestPriorProvider:

@@ -238,7 +238,7 @@ def build_pipeline(
     advisories = AdvisoryScreen(osv=osv, exploitability=ExploitabilityService(store))
     return CandidateRetrievalPipeline(
         providers=[
-            OsvVersionProvider(ecosystem, osv),
+            OsvVersionProvider(ecosystem, osv, registry),
             PriorProvider(ecosystem, prior),
             LibrariesIoProvider(ecosystem, LibrariesIoService(ecosystem, store)),
             *(extra_providers or []),
