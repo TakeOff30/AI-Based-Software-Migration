@@ -156,7 +156,12 @@ FAKE_PACKAGE = '''
 CONSTANT = 3
 
 
-def read_table(source, *, lazy=False):
+def read_table(source, *rest, lazy=False, **options):
+    """Read a table from
+    `source`.
+
+    Longer notes that are not part of the summary.
+    """
     return source
 
 
@@ -165,6 +170,11 @@ def _private():
 
 
 class Frame:
+    """A table."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
     def filter(self, predicate):
         return self
 '''
@@ -195,8 +205,19 @@ class TestPyPIApiSurface:
         )
 
         assert surface["fakelib.read_table"].kind == "function"
-        assert surface["fakelib.read_table"].parameters == ("source", "lazy")
+        assert surface["fakelib.read_table"].parameters == ("source", "rest", "lazy", "options")
         assert "fakelib.CONSTANT" in surface
+
+    def test_records_the_signature_and_the_docstring_summary(self, tmp_path, installed):
+        surface = self.provider(tmp_path, "fakelib").surface_from_path(
+            installed, PyPIEcosystem().ref("fakelib", "1.0")
+        )
+
+        assert surface["fakelib.read_table"].signature == "(source, *rest, lazy, **options)"
+        assert surface["fakelib.read_table"].docstring == "Read a table from `source`."
+        assert surface["fakelib.Frame"].signature == "(rows)"
+        assert surface["fakelib.Frame"].docstring == "A table."
+        assert surface["fakelib.CONSTANT"].signature == ""
 
     def test_descends_into_classes(self, tmp_path, installed):
         surface = self.provider(tmp_path, "fakelib").surface_from_path(
@@ -220,6 +241,14 @@ class TestPyPIApiSurface:
             )
             == {}
         )
+
+    def test_a_surface_recorded_before_docstrings_still_loads(self, tmp_path):
+        store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.RECORD)
+        store.fetch("api_surface", "pypi/old@1.0", lambda: {"old.f": {"kind": "function", "parameters": ["x"]}})
+
+        surface = PyPIApiSurface(PyPIEcosystem(), store).surface(PyPIEcosystem().ref("old", "1.0"))
+
+        assert surface["old.f"] == ApiObject("old.f", "function", ("x",))
 
     def test_a_failed_install_yields_an_empty_surface(self, tmp_path, monkeypatch):
         import subprocess

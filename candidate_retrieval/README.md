@@ -116,6 +116,10 @@ The pipeline does not guarantee safety. It reports measured columns.
    `starlette.responses.HTMLResponse`. The surface leaves out
    copies of other libraries the candidate ships under a `vendor` or `vendored`
    package (dynaconf bundles ruamel.yaml and scored 1.0 against PyYAML through it).
+   Each `ApiObject` holds the path, kind, parameter names, a signature such as
+   `(code, *args, **kwargs)` and the first paragraph of its docstring, all read
+   statically. Surfaces recorded before October 2026 have empty signatures and
+   docstrings until they are re-recorded.
    The release is installed for a Python version its `requires_python` allows
    (`uv pip install --python-version`), newest first, when the running interpreter is
    excluded. griffe never imports it, so the interpreter does not matter: quart 0.23.1

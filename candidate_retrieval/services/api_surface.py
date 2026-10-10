@@ -38,18 +38,34 @@ class ApiObject:
     path: str
     kind: str
     parameters: tuple[str, ...] = ()
+    #: `(code, *args, **kwargs)`; empty for objects that are not callable.
+    signature: str = ""
+    #: First paragraph of the docstring.
+    docstring: str = ""
 
 
 def _as_surface(payload: dict) -> dict[str, ApiObject]:
+    # Surfaces recorded before October 2026 have no signature or docstring.
     return {
-        path: ApiObject(path=path, kind=entry["kind"], parameters=tuple(entry["parameters"]))
+        path: ApiObject(
+            path=path,
+            kind=entry["kind"],
+            parameters=tuple(entry["parameters"]),
+            signature=entry.get("signature", ""),
+            docstring=entry.get("docstring", ""),
+        )
         for path, entry in payload.items()
     }
 
 
 def _as_payload(surface: dict[str, ApiObject]) -> dict:
     return {
-        path: {"kind": obj.kind, "parameters": list(obj.parameters)}
+        path: {
+            "kind": obj.kind,
+            "parameters": list(obj.parameters),
+            "signature": obj.signature,
+            "docstring": obj.docstring,
+        }
         for path, obj in surface.items()
     }
 
@@ -208,7 +224,7 @@ def _install_for_inspection(
 
 
 def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:
-    """Walk public members, recording paths, kinds and parameter names."""
+    """Walk public members, recording paths, kinds, parameters and docstring summaries."""
     if depth > 4:
         return
     for member in obj.all_members.values():
@@ -216,14 +232,34 @@ def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:
             if not member.is_public:
                 continue
             kind = str(member.kind).split(".")[-1].lower()
-            parameters = (
-                [p.name for p in member.parameters] if hasattr(member, "parameters") else []
-            )
-            surface[member.path] = {"kind": kind, "parameters": parameters}
+            callable_ = hasattr(member, "parameters")
+            parameters = list(member.parameters) if callable_ else []
+            surface[member.path] = {
+                "kind": kind,
+                "parameters": [p.name for p in parameters],
+                "signature": _signature(parameters) if callable_ else "",
+                "docstring": _summary(member.docstring.value if member.docstring else ""),
+            }
             if kind in {"module", "class"}:
                 _collect(member, surface, depth + 1)
         except Exception:
             continue
+
+
+_STARS = {"var_positional": "*", "var_keyword": "**"}
+
+
+def _signature(parameters: list) -> str:
+    names = [
+        f"{_STARS.get(str(p.kind).split('.')[-1], '')}{p.name}"
+        for index, p in enumerate(parameters)
+        if not (index == 0 and p.name in {"self", "cls"})
+    ]
+    return f"({', '.join(names)})"
+
+
+def _summary(docstring: str) -> str:
+    return " ".join(docstring.strip().split("\n\n", 1)[0].split())
 
 
 class MavenApiSurface:
