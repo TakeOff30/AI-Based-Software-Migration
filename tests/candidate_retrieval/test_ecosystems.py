@@ -112,6 +112,27 @@ class TestUsedMembers:
 
         assert members == ["load", "load_all"]
 
+    def test_pypi_drops_extensions_reached_through_flask_ext(self):
+        """Flask < 1.0 redirected `flask.ext.login` to the Flask-Login distribution."""
+        rows = [
+            usage_row("ext", chain("flask", "ext"), line="1"),
+            usage_row("login", chain("flask", "ext", "login"), line="1"),
+            usage_row("LoginManager", chain("flask", "ext", "login", "LoginManager"), line="1"),
+            usage_row("ext", chain("flask", "ext"), line="2"),
+            usage_row("Flask", chain("flask", "Flask"), line="3"),
+        ]
+
+        members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "flask", "0.10.1"))
+
+        assert members == ["Flask"]
+
+    def test_pypi_keeps_an_ext_module_that_is_the_librarys_own(self):
+        rows = [usage_row("Extension", chain("jinja2", "ext", "Extension"))]
+
+        members = PyPIEcosystem().used_members(rows, PackageRef("pypi", "jinja2", "2.11.3"))
+
+        assert members == ["ext.Extension"]
+
     def test_maven_rows_carry_no_api_path_and_are_all_kept(self):
         """The Java query already matches only calls into the artifact's own packages."""
         rows = [usage_row("execute"), usage_row("HttpClients.createDefault")]

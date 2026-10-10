@@ -77,8 +77,9 @@ The pipeline does not guarantee safety. It reports measured columns.
    query and needs them as breaking-change surface. Each member is the dotted path
    from the import root (`responses.HTMLResponse`), and the query's row for every
    shorter node of the chain on the same line (`responses`) is dropped. Flask < 1.0's
-   `flask.ext.*` namespace is a plain attribute chain, so extension members still
-   count as Flask's.
+   `flask.ext.*` namespace redirected to extension distributions (`flask.ext.login` is
+   Flask-Login), so its members are dropped too: on sms2fa-flask they were 11 of 26,
+   and no Flask substitute can cover them.
 2. **Candidate providers** (`providers.py`). Each implements `CandidateProvider` from
    `pipeline.py` and returns candidates plus the `Evidence` they cite:
 

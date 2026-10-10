@@ -53,6 +53,10 @@ select loc.getFile().getAbsolutePath() as filePath,
        use.getPath() as apiPath
 """
 
+#: Import roots whose submodule is a redirect to other distributions: Flask < 1.0
+#: resolved `flask.ext.login` to Flask-Login, so those members are not Flask's API.
+_EXTENSION_NAMESPACES = {"flask": "ext"}
+
 
 class PyPIEcosystem(Ecosystem):
     """PyPI distributions.
@@ -91,7 +95,8 @@ class PyPIEcosystem(Ecosystem):
         as the library's API. Instance methods (`FastAPI().include_router`) go too. The
         query keeps them because the migration reviewer needs them as breaking-change
         surface. It also reports every node of a chain, so `responses` is dropped where
-        `responses.HTMLResponse` is used on the same line.
+        `responses.HTMLResponse` is used on the same line. Members under an extension
+        namespace (`flask.ext.*`) belong to other distributions and are dropped as well.
         """
         roots = "|".join(re.escape(prefix) for prefix in self.code_prefixes(ref))
         attribute_chain = re.compile(rf'moduleImport\("(?P<root>{roots})"\)(?:\.getMember\("[^"]+"\))+')
@@ -101,6 +106,9 @@ class PyPIEcosystem(Ecosystem):
             match = attribute_chain.fullmatch(api_path)
             if match:
                 path = dotted_api_path(api_path).removeprefix(f"{match['root']}.")
+                namespace = _EXTENSION_NAMESPACES.get(match["root"])
+                if namespace and (path == namespace or path.startswith(f"{namespace}.")):
+                    continue
                 paths_by_line.setdefault((row["filePath"], row["startLine"]), set()).add(path)
         return super().used_members(
             [

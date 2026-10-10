@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- **`flask.ext.*` members no longer count as Flask's API.** `PyPIEcosystem.used_members` drops paths under Flask < 1.0's extension namespace, which resolved to Flask-Login, Flask-Migrate, Flask-Script and Flask-SQLAlchemy. On sms2fa-flask (Flask 0.10.1) the measured list goes from 26 members to 15. The shared CodeQL query is unchanged.
 - **Version candidates are published final releases.** `OsvVersionProvider` keeps an OSV `fixed` boundary only when `RegistryService.stable_versions` lists it (PyPI releases that still have files, Maven `maven-metadata.xml`, pre-releases removed; `Ecosystem.is_prerelease` now exists for PyPI too). For django 1.5.1 it had proposed 1.11.19, 2.0.11 and 2.1.6, which PyPI no longer serves, and 1.7c3; they ranked first because an uninstallable version candidate counts as a full fit.
 
 ### Changed
