@@ -97,17 +97,21 @@ def _matches_at_module_level(member: str, path: str, surface: dict[str, ApiObjec
     return container not in surface or surface[container].kind == "module"
 
 
+def covered_members(members: list[str], surface: dict[str, ApiObject]) -> set[str]:
+    """The source's used members that the candidate exposes under the same name."""
+    paths = _own_paths(surface)
+    return {
+        member
+        for member in set(members)
+        if any(_matches_at_module_level(member, path, surface) for path in paths)
+    }
+
+
 def coverage(members: list[str], surface: dict[str, ApiObject]) -> float:
     """Share of the source's used API members that the candidate itself exposes."""
     if not members:
         return 0.0
-    paths = _own_paths(surface)
-    covered = sum(
-        1
-        for member in set(members)
-        if any(_matches_at_module_level(member, path, surface) for path in paths)
-    )
-    return covered / len(set(members))
+    return len(covered_members(members, surface)) / len(set(members))
 
 
 def verify_mapping(
@@ -131,11 +135,20 @@ class PyPIApiSurface:
         self._store = store
         self._timeout = timeout
 
-    def surface(self, ref: PackageRef) -> dict[str, ApiObject]:
-        key = f"pypi/{ref.name}@{ref.version}"
-        return _as_surface(self._store.fetch(SOURCE, key, lambda: self._extract(ref)))
+    def surface(self, ref: PackageRef, *, include_imported: bool = False) -> dict[str, ApiObject]:
+        """`include_imported` also keeps names a module imports without re-exporting them.
 
-    def surface_from_path(self, search_path: str | Path, ref: PackageRef) -> dict[str, ApiObject]:
+        Only the source library is read that way: Flask 0.10.1's `abort` is Werkzeug's,
+        imported into `flask`, and the project calls it as Flask's.
+        """
+        key = f"pypi/{ref.name}@{ref.version}" + ("+imported" if include_imported else "")
+        return _as_surface(
+            self._store.fetch(SOURCE, key, lambda: self._extract(ref, include_imported))
+        )
+
+    def surface_from_path(
+        self, search_path: str | Path, ref: PackageRef, *, include_imported: bool = False
+    ) -> dict[str, ApiObject]:
         """Public API of `ref` as installed under `search_path`. Static, no import."""
         import griffe
 
@@ -160,7 +173,7 @@ class PyPIApiSurface:
             surface: dict[str, dict] = {}
             unresolved: set[str] = set()
             for module in modules:
-                _collect(module, surface, unresolved)
+                _collect(module, surface, unresolved, include_imported=include_imported)
             pending = unresolved - loaded
             if not pending:
                 break
@@ -172,7 +185,7 @@ class PyPIApiSurface:
                     logger.info("re-exported package %s is not installed", package)
         return _as_surface(surface)
 
-    def _extract(self, ref: PackageRef) -> dict:
+    def _extract(self, ref: PackageRef, include_imported: bool = False) -> dict:
         requirement = f"{ref.name}=={ref.version}" if ref.version else ref.name
         python_version = (
             python_version_for(_requires_python(ref.name, ref.version), platform.python_version())
@@ -180,9 +193,9 @@ class PyPIApiSurface:
             else None
         )
         with tempfile.TemporaryDirectory(prefix="api_surface_") as target:
-            if not _install_for_inspection(requirement, target, self._timeout, python_version):
+            if not _install_for_inspection(ref.name, requirement, target, self._timeout, python_version):
                 return {}
-            return _as_payload(self.surface_from_path(target, ref))
+            return _as_payload(self.surface_from_path(target, ref, include_imported=include_imported))
 
 
 #: Newest first. griffe reads the files without importing them, so the interpreter
@@ -213,26 +226,28 @@ def _requires_python(name: str, version: str, *, timeout: float = 20.0) -> str |
         return None
 
 
-#: Wheels first: a released sdist may no longer build against current toolchains
-#: (PyYAML 5.4 fails on Cython 3), and a wheel is what users would install anyway.
-#: Source builds stay as a fallback for packages that publish no wheel.
-#: Dependencies are installed so re-exports can be resolved; wheels only, so no
-#: build script of an untrusted dependency runs. Without them, the candidate alone.
-_INSTALL_STRATEGIES = (
-    ("wheel with dependencies", ["--only-binary", ":all:"]),
-    ("wheel", ["--no-deps", "--only-binary", ":all:"]),
-    ("source", ["--no-deps"]),
-)
+# Wheels first: a released sdist may no longer build against current toolchains
+# (PyYAML 5.4 fails on Cython 3), and a wheel is what users would install anyway.
+# Source builds stay as a fallback for packages that publish no wheel.
+def _install_strategies(name: str) -> list[tuple[str, list[str]]]:
+    """Dependencies are installed so re-exports resolve, always as wheels, so no build
+    script of a dependency runs. Without them if that fails, the candidate alone."""
+    return [
+        ("wheel with dependencies", ["--only-binary", ":all:"]),
+        ("wheel", ["--no-deps", "--only-binary", ":all:"]),
+        ("source with dependencies", ["--only-binary", ":all:", "--no-binary", name]),
+        ("source", ["--no-deps"]),
+    ]
 
 #: How many packages deep a chain of re-exports is followed.
 _REEXPORT_DEPTH = 3
 
 
 def _install_for_inspection(
-    requirement: str, target: str, timeout: float, python_version: str | None = None
+    package: str, requirement: str, target: str, timeout: float, python_version: str | None = None
 ) -> bool:
     for_python = ["--python-version", python_version] if python_version else []
-    for name, extra_args in _INSTALL_STRATEGIES:
+    for name, extra_args in _install_strategies(package):
         try:
             subprocess.run(
                 ["uv", "pip", "install", "--target", target, *extra_args, *for_python, requirement],
@@ -251,16 +266,30 @@ def _install_for_inspection(
     return False
 
 
-def _collect(obj, surface: dict[str, dict], unresolved: set[str], depth: int = 0) -> None:
+def _collect(
+    obj,
+    surface: dict[str, dict],
+    unresolved: set[str],
+    depth: int = 0,
+    *,
+    include_imported: bool = False,
+) -> None:
     """Walk public members, recording paths, kinds, parameters and docstring summaries.
 
     Adds to `unresolved` the top-level package of every re-export whose target is not loaded.
+    With `include_imported`, imported names are recorded too, but not descended into.
     """
     if depth > 4:
         return
     for member in obj.all_members.values():
         try:
-            if not member.is_public:
+            imported = (
+                include_imported
+                and member.is_alias
+                and not member.is_public
+                and not member.name.startswith("_")
+            )
+            if not member.is_public and not imported:
                 continue
             kind = str(member.kind).split(".")[-1].lower()
             callable_ = hasattr(member, "parameters")
@@ -271,8 +300,8 @@ def _collect(obj, surface: dict[str, dict], unresolved: set[str], depth: int = 0
                 "signature": _signature(parameters) if callable_ else "",
                 "docstring": _summary(member.docstring.value if member.docstring else ""),
             }
-            if kind in {"module", "class"}:
-                _collect(member, surface, unresolved, depth + 1)
+            if kind in {"module", "class"} and not imported:
+                _collect(member, surface, unresolved, depth + 1, include_imported=include_imported)
         except AliasResolutionError:
             unresolved.add(member.target_path.split(".")[0])
         except Exception:
@@ -303,7 +332,8 @@ class MavenApiSurface:
         self._store = store
         self._timeout = timeout
 
-    def surface(self, ref: PackageRef) -> dict[str, ApiObject]:
+    def surface(self, ref: PackageRef, *, include_imported: bool = False) -> dict[str, ApiObject]:
+        """`include_imported` has no meaning for a jar; javap lists the artifact's own classes."""
         key = f"maven/{ref.name}@{ref.version}"
         return _as_surface(self._store.fetch(SOURCE, key, lambda: self._extract(ref)))
 

@@ -8,18 +8,30 @@ what reaches the ranking is a measured coverage number rather than a claim.
 from __future__ import annotations
 
 import logging
-from typing import Callable, Protocol
+from typing import Protocol
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
 from candidate_retrieval.models import GateResult, LibraryCandidate, RelationLabel
 from candidate_retrieval.ranking.config import RankingConfig, load_ranking_config
-from candidate_retrieval.services.api_surface import coverage, verify_mapping
+from candidate_retrieval.services.api_surface import ApiObject, covered_members, verify_mapping
 
 logger = logging.getLogger(__name__)
 
 
 class ApiSurfaceProvider(Protocol):
-    def surface(self, ref: PackageRef) -> dict: ...
+    def surface(self, ref: PackageRef, *, include_imported: bool = False) -> dict: ...
+
+
+class ApiMapper(Protocol):
+    """Proposes, for members the candidate does not expose by name, the API that replaces each."""
+
+    def propose(
+        self,
+        source: PackageRef,
+        candidate: PackageRef,
+        members: list[str],
+        surface: dict[str, ApiObject],
+    ) -> dict[str, str]: ...
 
 
 class PriorIndex(Protocol):
@@ -66,7 +78,7 @@ class AnalogicalGate:
         health: PackageHealth | None = None,
         advisories: ReleaseAdvisories | None = None,
         config: RankingConfig | None = None,
-        propose_mapping: Callable[[list[str], dict], dict[str, str]] | None = None,
+        mapper: ApiMapper | None = None,
     ):
         self._ecosystem = ecosystem
         self._api_surface = api_surface
@@ -75,7 +87,7 @@ class AnalogicalGate:
         self._health = health or AssumeHealthy()
         self._advisories = advisories
         self._config = config or load_ranking_config()
-        self._propose_mapping = propose_mapping
+        self._mapper = mapper
 
     def evaluate(
         self, source: PackageRef, candidates: list[LibraryCandidate]
@@ -113,7 +125,7 @@ class AnalogicalGate:
         if self._advisories is not None:
             drop_reasons.extend(self._advisories.drop_reasons(candidate.ref))
 
-        api_coverage, measured = self._coverage(candidate)
+        api_coverage, measured, api_mapping = self._coverage(source, candidate)
         if not measured and candidate.kind == "version":
             # A different release of the same library is analogical by construction —
             # OSV proposed it precisely because it is the same package. Coverage here
@@ -136,6 +148,7 @@ class AnalogicalGate:
         gate = GateResult(
             api_coverage=api_coverage,
             api_coverage_measured=measured,
+            api_mapping=api_mapping,
             prior_support=prior_support,
             evidence_count=len(candidate.evidence_ids),
             relation_label=candidate.relation_label,
@@ -148,15 +161,26 @@ class AnalogicalGate:
             logger.info("Gate dropped %s: %s", candidate.ref.name, "; ".join(drop_reasons))
         return candidate.model_copy(update={"gate": gate})
 
-    def _coverage(self, candidate: LibraryCandidate) -> tuple[float, bool]:
-        """Coverage of the source's used members, and whether it could be measured."""
+    def _coverage(
+        self, source: PackageRef, candidate: LibraryCandidate
+    ) -> tuple[float, bool, dict[str, str]]:
+        """Coverage of the source's used members, whether it was measured, and the verified mapping.
+
+        A member the candidate exposes under the same name is covered as it is; only the
+        rest go to the mapper, whose proposals must exist in the candidate's surface.
+        """
         surface = self._api_surface.surface(candidate.ref)
-        if not surface:
-            return 0.0, False
+        members = sorted(set(self._members))
+        if not surface or not members:
+            return 0.0, bool(surface), {}
 
-        if candidate.kind == "version" or self._propose_mapping is None:
-            return coverage(self._members, surface), True
-
-        verified = verify_mapping(self._propose_mapping(self._members, surface), surface)
-        measured = len(verified) / len(set(self._members)) if self._members else 0.0
-        return measured, True
+        named = covered_members(members, surface)
+        unmatched = [member for member in members if member not in named]
+        mapping: dict[str, str] = {}
+        if candidate.kind == "substitution" and self._mapper is not None and unmatched:
+            proposed = self._mapper.propose(source, candidate.ref, unmatched, surface)
+            mapping = verify_mapping(
+                {member: target for member, target in proposed.items() if member in unmatched},
+                surface,
+            )
+        return (len(named) + len(mapping)) / len(members), True, mapping

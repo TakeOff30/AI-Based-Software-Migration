@@ -158,25 +158,63 @@ class TestGateDrops:
         assert len(evaluated.gate.drop_reasons) == 3
 
 
+class _Mapper:
+    def __init__(self, proposed):
+        self.proposed = proposed
+        self.asked = []
+
+    def propose(self, source, candidate, members, surface):
+        self.asked.append(members)
+        return self.proposed
+
+
 class TestGateMapping:
     def test_a_proposed_mapping_is_verified_against_the_real_surface(self):
-        proposed = {"read_csv": "polars.read_csv", "DataFrame": "polars.Invented"}
+        mapper = _Mapper({"read_csv": "polars.scan_csv", "DataFrame": "polars.Invented"})
 
         evaluated = gate(
-            {"polars": ["polars.read_csv", "polars.DataFrame"]},
-            propose_mapping=lambda members, surface: proposed,
+            {"polars": ["polars.scan_csv", "polars.LazyFrame"]}, mapper=mapper
         )._evaluate(SOURCE, candidate("polars"))
 
-        # Only read_csv survives verification, so coverage is 1 of 2 members.
+        # Only scan_csv exists, so coverage is 1 of 2 members.
         assert evaluated.gate.api_coverage == 0.5
+        assert evaluated.gate.api_mapping == {"read_csv": "polars.scan_csv"}
 
     def test_a_fully_hallucinated_mapping_scores_zero(self):
         evaluated = gate(
-            {"polars": ["polars.read_csv"]},
-            propose_mapping=lambda members, surface: {"read_csv": "polars.nope"},
+            {"polars": ["polars.scan_csv"]}, mapper=_Mapper({"read_csv": "polars.nope"})
         )._evaluate(SOURCE, candidate("polars"))
 
         assert evaluated.gate.api_coverage == 0.0
+
+    def test_members_matched_by_name_are_covered_without_asking_the_mapper(self):
+        mapper = _Mapper({"DataFrame": "polars.LazyFrame"})
+
+        evaluated = gate(
+            {"polars": ["polars.read_csv", "polars.LazyFrame"]}, mapper=mapper
+        )._evaluate(SOURCE, candidate("polars"))
+
+        assert mapper.asked == [["DataFrame"]]
+        assert evaluated.gate.api_coverage == 1.0
+        assert evaluated.gate.api_mapping == {"DataFrame": "polars.LazyFrame"}
+
+    def test_the_mapper_cannot_claim_a_member_it_was_not_asked_about(self):
+        mapper = _Mapper({"read_csv": "polars.LazyFrame", "DataFrame": "polars.LazyFrame"})
+
+        evaluated = gate(
+            {"polars": ["polars.read_csv", "polars.LazyFrame"]}, mapper=mapper
+        )._evaluate(SOURCE, candidate("polars"))
+
+        assert evaluated.gate.api_mapping == {"DataFrame": "polars.LazyFrame"}
+
+    def test_version_candidates_are_measured_by_name_only(self):
+        mapper = _Mapper({"DataFrame": "pandas.Frame"})
+
+        gate({"pandas": ["pandas.read_csv", "pandas.Frame"]}, mapper=mapper)._evaluate(
+            SOURCE, candidate("pandas", kind="version", evidence=())
+        )
+
+        assert mapper.asked == []
 
 
 class TestGatePrior:

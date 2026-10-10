@@ -94,6 +94,9 @@ class GateResult(BaseModel):
     #: False when the candidate's API surface could not be extracted at all, which
     #: is a tooling limit rather than evidence against the candidate.
     api_coverage_measured: bool = True
+    #: Source member -> the candidate API that replaces it, for members whose name the
+    #: candidate does not have. Every target exists in the candidate's surface.
+    api_mapping: dict[str, str] = Field(default_factory=dict)
     prior_support: int = 0
     evidence_count: int = 0
     relation_label: RelationLabel = RelationLabel.COMPETITOR

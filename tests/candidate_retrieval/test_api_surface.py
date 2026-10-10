@@ -305,6 +305,24 @@ class TestPyPIApiSurface:
         assert surface["wrapper.RedirectResponse"].signature == "(url, status_code)"
         assert not any(path.startswith("upstream") for path in surface)
 
+    def test_imported_names_are_only_kept_when_asked_for(self, tmp_path):
+        """Flask 0.10.1 has `from werkzeug.exceptions import abort`: used as Flask's, not re-exported."""
+        site = tmp_path / "site"
+        (site / "upstream").mkdir(parents=True)
+        (site / "upstream" / "__init__.py").write_text(
+            'def abort(code):\n    """Raise an HTTPException."""\n', encoding="utf-8"
+        )
+        (site / "wrapper").mkdir()
+        (site / "wrapper" / "__init__.py").write_text(
+            "from upstream import abort\nfrom typing import Any\n", encoding="utf-8"
+        )
+        provider = self.provider(tmp_path, "wrapper")
+        ref = PyPIEcosystem().ref("wrapper", "1.0")
+
+        assert "wrapper.abort" not in provider.surface_from_path(site, ref)
+        with_imports = provider.surface_from_path(site, ref, include_imported=True)
+        assert with_imports["wrapper.abort"].docstring == "Raise an HTTPException."
+
     def test_dependencies_are_installed_as_wheels_before_falling_back_to_no_deps(
         self, tmp_path, monkeypatch
     ):
@@ -326,6 +344,30 @@ class TestPyPIApiSurface:
 
         assert "--no-deps" not in commands[0] and "--only-binary" in commands[0]
         assert "--no-deps" in commands[1]
+
+    def test_a_package_without_wheels_is_built_from_source_with_wheel_only_dependencies(
+        self, tmp_path, monkeypatch
+    ):
+        """Flask 0.10.1 is an sdist; its `abort` is Werkzeug's, so Werkzeug must be there."""
+        import subprocess
+
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            if len(commands) < 3:
+                raise subprocess.CalledProcessError(1, "uv", stderr="no wheel")
+
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
+        monkeypatch.setattr("candidate_retrieval.services.api_surface.subprocess.run", run)
+
+        self.provider(tmp_path, "flask").surface(PyPIEcosystem().ref("flask", "0.10.1"))
+
+        source_build = commands[2]
+        assert source_build[source_build.index("--no-binary") + 1] == "flask"
+        assert "--only-binary" in source_build and "--no-deps" not in source_build
 
 
 @pytest.mark.parametrize(

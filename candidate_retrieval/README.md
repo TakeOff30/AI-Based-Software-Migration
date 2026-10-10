@@ -132,8 +132,9 @@ The pipeline does not guarantee safety. It reports measured columns.
    excluded. griffe never imports it, so the interpreter does not matter: quart 0.23.1
    needs Python >= 3.13 and had an empty surface under 3.12. In the 2026-10-01
    evaluation 4 of the 108 empty PyPI surfaces had this cause.
-   A proposed API mapping is *verified* against that surface, so an invented target
-   is rejected.
+   With `--llm-mapping`, members a substitute does not expose by name are mapped
+   (see [API mapping](#api-mapping---llm-mapping)); every mapped target exists in the
+   candidate's surface, and coverage counts name matches plus mapped members.
    The co-migration prior is recorded here as `prior_support`.
    Two advisory facts also drop a candidate (`ranking/advisories.py`): a CVE open on
    the pinned release that is on CISA's Known Exploited Vulnerabilities catalog, and
@@ -232,7 +233,7 @@ uv run python -m candidate_retrieval.main maven ./app org.apache.httpcomponents:
 ```
 
 Useful flags: `--mode {live,record,replay}`, `--snapshot-id`, `--snapshot-dir`,
-`--top-k`, `--skip-codeql`, `--manifest`, `--no-prior`, `--llm-discovery`.
+`--top-k`, `--skip-codeql`, `--manifest`, `--no-prior`, `--llm-mapping`, `--llm-discovery`.
 
 `--skip-codeql` leaves no used members to cover, so every substitute fails the gate's
 coverage check and only version candidates remain.
@@ -308,7 +309,8 @@ are ignored with a warning rather than changing the ranking silently.
 | `evaluate.py` | Evaluation harness on PyMigBench migrations (see [Evaluation](#evaluation)) |
 | `snapshot/` | Record/replay store, frozen corpus, BM25, run manifest |
 | `services/` | OSV, deps.dev, EPSS/KEV, registry, Libraries.io, API surface, Scorecard CLI — all via the store |
-| `ranking/` | Gate, advisory drops and warnings, feature collection, security score, configuration |
+| `ranking/` | Gate, API mapping, advisory drops and warnings, feature collection, security score, configuration |
+| `prototypes/` | Measurements that informed a design, not used by the pipeline (`shortlist_recall.py`) |
 | `graph/` | LLM path: keyword extractor, orchestrator and `library_search` subagent |
 | `datasets/` | Fetching and fusing the co-migration prior and the import map |
 | `codeql_pack/{python,java}/` | One CodeQL pack per language |
@@ -417,9 +419,55 @@ docker run --rm --platform linux/amd64 --entrypoint uv \
 
 - **Rollout pooling.** `build_corpus` writes anchored and negative pages; pooling
   pages from live agent runs needs a run in `record` mode per source library.
-- **LLM API mapping.** The gate accepts a `propose_mapping` callable and verifies
-  its output, but no mapper is wired in, so substitution coverage is currently
-  measured by direct member matching.
+
+## API mapping (`--llm-mapping`)
+
+Substitutes that rename their API (Flask `abort` -> FastAPI `HTTPException`) match
+no member by name. `ranking/api_mapping.py` maps them; the gate calls it only for a
+substitution's members that do not match by name.
+
+```
+for each member the candidate lacks by name:
+    query     = "flask.abort(status, *args, **kwargs) | function | Raises an HTTPException ..."
+    shortlist = 10 candidate objects with the highest cosine similarity (jina code embedding)
+    choice    = LLM picks an option number, or null for no equivalent   # 5 members per call
+    target    = shortlist[choice]            # so it always exists in the candidate
+    rejected when the member is callable and the target is not (a class counts as callable)
+coverage = (name matches + mapped members) / used members
+```
+
+- The query side is the source library's surface read with `include_imported=True`:
+  Flask 0.10.1's `abort` is Werkzeug's, imported into `flask` without being
+  re-exported, and without its docstring `HTTPException` was not in the shortlist.
+  A member with no entry (`request.form`, an attribute of a proxy) is described by its
+  dotted path alone.
+- The candidate side is de-duplicated: one entry per object re-exported under several
+  paths (transformers lists 1.48M paths for 19k objects).
+- Each (source, candidate, members) result is recorded under `api_mapping/`, with
+  every member's shortlist, the LLM's choice and the target, so a replay needs neither
+  the model nor the LLM, and the mapping can be reviewed. The kept mapping is also in
+  the output, as `gate.api_mapping`.
+- The embedding model is `jinaai/jina-embeddings-v2-base-code`, pinned to a model
+  revision and to a revision of the repository holding its code, which runs on load
+  (`trust_remote_code`). Inputs are cut to 512 tokens. It needs the `mapping` extra
+  (`uv sync --extra mapping`: sentence-transformers < 6 and transformers < 5, which the
+  model's code requires); the Docker image does not include it. The LLM is the one
+  [LLM provider](#llm-provider) configures, at temperature 0.
+
+Why jina: `prototypes/shortlist_recall.py` ranks a target library's whole surface
+against 325 API pairs mined by PyMigBench and counts the true target in the top 10.
+
+| Ranker | recall@10 | pairs with different names (229) |
+|--------|-----------|----------------------------------|
+| Pig (difflib on names, Hungarian matching on parameters) | 0.60 | 0.43 |
+| bge-base-en-v1.5 (general text) | 0.64 | 0.51 |
+| CodeRankEmbed | 0.66 | 0.53 |
+| jina-embeddings-v2-base-code | 0.70 | 0.58 |
+| Pig + jina (reciprocal rank fusion) | 0.66 | 0.52 |
+
+Known misses: argparse `add_argument` -> click `option` (jina rank 73) and Flask 0.10.1
+`Flask` -> `FastAPI` (not in the top 10). A real but wrong API chosen by the LLM passes
+verification; only the kind check limits it.
 
 ## Runtime API surface (`services/runtime_surface.py`)
 

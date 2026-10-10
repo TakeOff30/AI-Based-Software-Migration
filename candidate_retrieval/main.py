@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -7,6 +9,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
@@ -44,6 +47,9 @@ from candidate_retrieval.services import (
     ScorecardService,
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
+
+if TYPE_CHECKING:
+    from candidate_retrieval.ranking.api_mapping import MappingChooser
 from utils.log_redaction import install_secret_redaction
 
 logging.basicConfig(
@@ -108,6 +114,11 @@ def _parse_args() -> argparse.Namespace:
         "--no-prior",
         action="store_true",
         help="Ignore the co-migration prior; every pair looks cold-start.",
+    )
+    parser.add_argument(
+        "--llm-mapping",
+        action="store_true",
+        help="Map renamed APIs with an embedding shortlist and an LLM choice (needs the `mapping` extra).",
     )
     parser.add_argument(
         "--llm-discovery",
@@ -222,6 +233,20 @@ def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
     return PyPIApiSurface(ecosystem, store)
 
 
+def _mapper(ecosystem: Ecosystem, store: SnapshotStore, api_surface, chooser):
+    if chooser is None:
+        return None
+    from candidate_retrieval.ranking.api_mapping import SentenceTransformerEmbedder, ShortlistApiMapper
+
+    return ShortlistApiMapper(
+        ecosystem,
+        api_surface=api_surface,
+        store=store,
+        embedder=SentenceTransformerEmbedder(),
+        chooser=chooser,
+    )
+
+
 def build_pipeline(
     ecosystem: Ecosystem,
     store: SnapshotStore,
@@ -230,9 +255,14 @@ def build_pipeline(
     source_members: list[str],
     config: RankingConfig,
     extra_providers: list[CandidateProvider] | None = None,
+    mapping_chooser: MappingChooser | None = None,
 ) -> CandidateRetrievalPipeline:
-    """The deterministic pipeline; `extra_providers` is where the LLM provider plugs in."""
+    """The deterministic pipeline; `extra_providers` is where the LLM provider plugs in.
+
+    With a `mapping_chooser`, the gate also maps renamed APIs (`--llm-mapping`).
+    """
     osv = OSVService(ecosystem, store)
+    api_surface = _api_surface(ecosystem, store)
     deps_dev = DepsDevService(ecosystem, store)
     registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
     advisories = AdvisoryScreen(osv=osv, exploitability=ExploitabilityService(store))
@@ -246,12 +276,13 @@ def build_pipeline(
         releases=registry,
         gate=AnalogicalGate(
             ecosystem,
-            api_surface=_api_surface(ecosystem, store),
+            api_surface=api_surface,
             source_members=source_members,
             prior=prior,
             health=registry,
             advisories=advisories,
             config=config,
+            mapper=_mapper(ecosystem, store, api_surface, mapping_chooser),
         ),
         features=FeatureCollector(
             ecosystem,
@@ -284,7 +315,7 @@ def main() -> int:
     recorder = ManifestRecorder(
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
-        model=os.getenv("MODEL", "unknown") if args.llm_discovery else None,
+        model=os.getenv("MODEL", "unknown") if args.llm_discovery or args.llm_mapping else None,
         corpus_id=corpus_id,
         ranking_weights=ranking_config.weight_values(),
     )
@@ -310,6 +341,7 @@ def main() -> int:
         source_members=ecosystem.used_members(codeql_rows, ref),
         config=ranking_config,
         extra_providers=[llm] if llm else None,
+        mapping_chooser=_mapping_chooser() if args.llm_mapping else None,
     )
 
     try:
@@ -337,6 +369,14 @@ def main() -> int:
     print(json.dumps(output, indent=2, default=str))
     logger.info("Pipeline complete: %d candidates", len(candidates.candidates))
     return 0
+
+
+def _mapping_chooser():
+    from candidate_retrieval.ranking.api_mapping import LlmMappingChooser
+    from utils.chat_models import make_chat_model
+
+    # Built on first use: a replay serves recorded choices and needs no MODEL.
+    return LlmMappingChooser(lambda: make_chat_model(temperature=0.0))
 
 
 def _default_manifest_path(args: argparse.Namespace) -> Path:
