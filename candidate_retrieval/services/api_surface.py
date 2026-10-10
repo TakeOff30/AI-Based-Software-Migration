@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
 from candidate_retrieval.snapshot import SnapshotStore
@@ -134,10 +136,43 @@ class PyPIApiSurface:
 
     def _extract(self, ref: PackageRef) -> dict:
         requirement = f"{ref.name}=={ref.version}" if ref.version else ref.name
+        python_version = (
+            python_version_for(_requires_python(ref.name, ref.version), platform.python_version())
+            if ref.version
+            else None
+        )
         with tempfile.TemporaryDirectory(prefix="api_surface_") as target:
-            if not _install_for_inspection(requirement, target, self._timeout):
+            if not _install_for_inspection(requirement, target, self._timeout, python_version):
                 return {}
             return _as_payload(self.surface_from_path(target, ref))
+
+
+#: Newest first. griffe reads the files without importing them, so the interpreter
+#: the files are installed for does not have to be the one running.
+_PYTHON_VERSIONS = ("3.14", "3.13", "3.12", "3.11", "3.10", "3.9", "3.8")
+
+
+def python_version_for(requires_python: str | None, running: str) -> str | None:
+    """The newest Python a release supports, when it does not support the running one."""
+    if not requires_python:
+        return None
+    try:
+        supported = SpecifierSet(requires_python)
+    except InvalidSpecifier:
+        return None
+    if supported.contains(running):
+        return None
+    return next((version for version in _PYTHON_VERSIONS if supported.contains(version)), None)
+
+
+def _requires_python(name: str, version: str, *, timeout: float = 20.0) -> str | None:
+    try:
+        response = httpx.get(f"https://pypi.org/pypi/{name}/{version}/json", follow_redirects=True, timeout=timeout)
+        response.raise_for_status()
+        return response.json()["info"].get("requires_python")
+    except Exception as exc:
+        logger.info("No requires_python for %s %s: %s", name, version, exc)
+        return None
 
 
 #: Wheels first: a released sdist may no longer build against current toolchains
@@ -149,11 +184,14 @@ _INSTALL_STRATEGIES = (
 )
 
 
-def _install_for_inspection(requirement: str, target: str, timeout: float) -> bool:
+def _install_for_inspection(
+    requirement: str, target: str, timeout: float, python_version: str | None = None
+) -> bool:
+    for_python = ["--python-version", python_version] if python_version else []
     for name, extra_args in _INSTALL_STRATEGIES:
         try:
             subprocess.run(
-                ["uv", "pip", "install", "--no-deps", "--target", target, *extra_args, requirement],
+                ["uv", "pip", "install", "--no-deps", "--target", target, *extra_args, *for_python, requirement],
                 check=True,
                 capture_output=True,
                 text=True,

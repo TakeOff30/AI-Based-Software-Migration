@@ -116,6 +116,11 @@ The pipeline does not guarantee safety. It reports measured columns.
    `starlette.responses.HTMLResponse`. The surface leaves out
    copies of other libraries the candidate ships under a `vendor` or `vendored`
    package (dynaconf bundles ruamel.yaml and scored 1.0 against PyYAML through it).
+   The release is installed for a Python version its `requires_python` allows
+   (`uv pip install --python-version`), newest first, when the running interpreter is
+   excluded. griffe never imports it, so the interpreter does not matter: quart 0.23.1
+   needs Python >= 3.13 and had an empty surface under 3.12. In the 2026-10-01
+   evaluation 4 of the 108 empty PyPI surfaces had this cause.
    A proposed API mapping is *verified* against that surface, so an invented target
    is rejected.
    The co-migration prior is recorded here as `prior_support`.

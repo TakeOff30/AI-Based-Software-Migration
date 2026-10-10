@@ -10,6 +10,7 @@ from candidate_retrieval.services.api_surface import (
     coverage,
     matches,
     parse_javap,
+    python_version_for,
     verify_mapping,
 )
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
@@ -224,6 +225,9 @@ class TestPyPIApiSurface:
         import subprocess
 
         monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
+        monkeypatch.setattr(
             "candidate_retrieval.services.api_surface.subprocess.run",
             lambda *a, **k: (_ for _ in ()).throw(
                 subprocess.CalledProcessError(1, "uv", stderr="no such package")
@@ -232,6 +236,38 @@ class TestPyPIApiSurface:
 
         provider = self.provider(tmp_path, "fakelib")
         assert provider.surface(PyPIEcosystem().ref("nonexistent-xyz", "9.9.9")) == {}
+
+    def test_a_release_for_a_newer_python_is_installed_for_that_python(self, tmp_path, monkeypatch):
+        """quart 0.23.1 needs Python >= 3.13; griffe never imports it, so 3.12 can read it."""
+        commands = []
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: ">=3.13"
+        )
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface.subprocess.run",
+            lambda command, **kwargs: commands.append(command),
+        )
+
+        self.provider(tmp_path, "quart").surface(PyPIEcosystem().ref("quart", "0.23.1"))
+
+        assert commands[0][-3:] == ["--python-version", "3.14", "quart==0.23.1"]
+
+
+@pytest.mark.parametrize(
+    "requires_python,running,expected",
+    [
+        (None, "3.12.14", None),
+        (">=3.8", "3.12.14", None),
+        (">=3.12.1", "3.12.14", None),
+        (">=3.13", "3.12.14", "3.14"),
+        (">=3.8,<3.12", "3.12.14", "3.11"),
+        ("not a specifier", "3.12.14", None),
+    ],
+)
+def test_python_version_for_a_release_is_only_set_when_the_running_one_is_excluded(
+    requires_python, running, expected
+):
+    assert python_version_for(requires_python, running) == expected
 
 
 def _jar(*entries: str) -> bytes:
