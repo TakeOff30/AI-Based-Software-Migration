@@ -133,3 +133,10 @@ def test_source_members_are_described_from_the_surface_with_imported_names(tmp_p
     mapper(tmp_path, FakeChooser({}), surface=surface).propose(SOURCE, CANDIDATE, ["abort"], TARGET_SURFACE)
 
     assert surface.asked == [("flask", True)]
+
+
+def test_the_llm_answer_is_a_flat_object_from_member_to_option_number():
+    """gemma4 answered `{"abort": 1, "flash": null}` to a nested schema three times out of three."""
+    from candidate_retrieval.ranking.api_mapping import MappingChoices
+
+    assert MappingChoices.model_validate({"abort": 1, "flash": None}).root == {"abort": 1, "flash": None}

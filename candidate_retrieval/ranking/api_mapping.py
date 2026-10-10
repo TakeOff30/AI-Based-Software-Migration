@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import RootModel
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
 from candidate_retrieval.ranking.gate import ApiSurfaceProvider
@@ -187,13 +187,8 @@ class SentenceTransformerEmbedder:
         )
 
 
-class MemberChoice(BaseModel):
-    member: str
-    choice: int | None = Field(description="Number of the option that does the same job, or null")
-
-
-class MappingChoices(BaseModel):
-    choices: list[MemberChoice]
+class MappingChoices(RootModel[dict[str, int | None]]):
+    """Source API name -> number of the option that does the same job, or null."""
 
 
 _PROMPT = """You map the API of one Python library to another for a code migration.
@@ -202,7 +197,8 @@ For each source API below, pick the numbered {candidate} API that does the same 
 so that code calling the source API could call it instead. The replacement may have a
 different name or design, for example a class you raise instead of a function you call.
 Answer null when none of the options does the same job. Do not pick an option only
-because its name looks similar. Return one entry per source API, using its exact name."""
+because its name looks similar. Answer with one JSON object that maps each source API
+name, exactly as written between backticks, to an option number or null."""
 
 
 class LlmMappingChooser:
@@ -233,7 +229,7 @@ class LlmMappingChooser:
                 logger.warning("%s: no mapping answer for %d members: %s", candidate, len(batch), exc)
                 continue
             asked = {question.member for question in batch}
-            chosen.update({c.member: c.choice for c in answer.choices if c.member in asked})
+            chosen.update({member: choice for member, choice in answer.root.items() if member in asked})
         return chosen
 
     def _render(self, questions: list[MappingQuestion]) -> str:
