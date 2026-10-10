@@ -431,11 +431,19 @@ for each member the candidate lacks by name:
     query     = "flask.abort(status, *args, **kwargs) | function | Raises an HTTPException ..."
     shortlist = 10 candidate objects with the highest cosine similarity (jina code embedding)
     choice    = LLM picks an option number, or null for no equivalent   # 5 members per call
+                and says whether the candidate serves the source's purpose at all
+    nothing is mapped when any call says it does not
     target    = shortlist[choice]            # so it always exists in the candidate
     rejected when the member is callable and the target is not (a class counts as callable)
 coverage = (name matches + mapped members) / used members
 ```
 
+- The purpose question exists because the LLM maps whatever it is shown: without it,
+  click (a command-line toolkit) covered 8 of sms2fa-flask's 15 Flask members
+  (`flash` -> `click.echo`, `redirect` -> `click.launch`), and scrapy, gradio and
+  cassandra-driver passed the gate for Django. Each answer is a JSON object
+  `{"same_purpose": ..., "choices": {member: option or null}}`; asked for a list of
+  `{member, choice}` entries, gemma4 answered with a flat object every time.
 - The query side is the source library's surface read with `include_imported=True`:
   Flask 0.10.1's `abort` is Werkzeug's, imported into `flask` without being
   re-exported, and without its docstring `HTTPException` was not in the shortlist.
@@ -443,7 +451,7 @@ coverage = (name matches + mapped members) / used members
   dotted path alone.
 - The candidate side is de-duplicated: one entry per object re-exported under several
   paths (transformers lists 1.48M paths for 19k objects).
-- Each (source, candidate, members) result is recorded under `api_mapping/`, with
+- Each (source, candidate, members, prompt) result is recorded under `api_mapping/`, with
   every member's shortlist, the LLM's choice and the target, so a replay needs neither
   the model nor the LLM, and the mapping can be reviewed. The kept mapping is also in
   the output, as `gate.api_mapping`.

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from candidate_retrieval.ecosystems import PackageRef, PyPIEcosystem
-from candidate_retrieval.ranking.api_mapping import ShortlistApiMapper
+from candidate_retrieval.ranking.api_mapping import LlmMappingChooser, MappingQuestion, ShortlistApiMapper
 from candidate_retrieval.services.api_surface import ApiObject
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
 
@@ -39,8 +39,9 @@ class FakeEmbedder:
 
 
 class FakeChooser:
-    def __init__(self, choices):
+    def __init__(self, choices, fingerprint="p1"):
         self.choices = choices
+        self.fingerprint = fingerprint
         self.questions = []
 
     def choose(self, source, candidate, questions):
@@ -49,6 +50,8 @@ class FakeChooser:
 
 
 class Explodes:
+    fingerprint = "p1"
+
     def encode(self, texts):
         raise AssertionError("a replay must not embed")
 
@@ -127,6 +130,18 @@ def test_a_replay_serves_the_recorded_mapping_without_the_model_or_the_llm(tmp_p
     assert replayed == {"abort": "fastapi.exceptions.HTTPException"}
 
 
+def test_a_changed_prompt_asks_again_instead_of_replaying_the_old_answers(tmp_path):
+    mapper(tmp_path, FakeChooser({"abort": 1}, fingerprint="p1")).propose(
+        SOURCE, CANDIDATE, ["abort"], TARGET_SURFACE
+    )
+
+    again = mapper(tmp_path, FakeChooser({}, fingerprint="p2")).propose(
+        SOURCE, CANDIDATE, ["abort"], TARGET_SURFACE
+    )
+
+    assert again == {}
+
+
 def test_source_members_are_described_from_the_surface_with_imported_names(tmp_path):
     surface = FixedSurface()
 
@@ -135,8 +150,44 @@ def test_source_members_are_described_from_the_surface_with_imported_names(tmp_p
     assert surface.asked == [("flask", True)]
 
 
-def test_the_llm_answer_is_a_flat_object_from_member_to_option_number():
-    """gemma4 answered `{"abort": 1, "flash": null}` to a nested schema three times out of three."""
-    from candidate_retrieval.ranking.api_mapping import MappingChoices
+class FakeChatModel:
+    """Answers each prompt with the next of `answers`, as `with_structured_output` would."""
 
-    assert MappingChoices.model_validate({"abort": 1, "flash": None}).root == {"abort": 1, "flash": None}
+    def __init__(self, answers):
+        self.answers = list(answers)
+
+    def with_structured_output(self, schema):
+        model = self
+
+        class Structured:
+            def invoke(self, prompt):
+                return schema.model_validate(model.answers.pop(0))
+
+        return Structured()
+
+
+def question(member):
+    return MappingQuestion(member, f"flask.{member} | function | ", ("click.echo(message) | function | ",))
+
+
+def chooser(*answers):
+    return LlmMappingChooser(lambda: FakeChatModel(answers), members_per_call=1)
+
+
+def test_the_llm_choices_are_kept_when_the_candidate_serves_the_same_purpose():
+    chosen = chooser(
+        {"same_purpose": True, "choices": {"flash": 1}},
+        {"same_purpose": True, "choices": {"redirect": None}},
+    ).choose(SOURCE, CANDIDATE, [question("flash"), question("redirect")])
+
+    assert chosen == {"flash": 1, "redirect": None}
+
+
+def test_a_candidate_with_a_different_purpose_gets_no_mapping_at_all():
+    """gemma4 mapped Flask's `flash` to click's `echo`; click is a command-line toolkit."""
+    chosen = chooser(
+        {"same_purpose": True, "choices": {"flash": 1}},
+        {"same_purpose": False, "choices": {"redirect": 1}},
+    ).choose(SOURCE, PackageRef("pypi", "click", "8.5.0"), [question("flash"), question("redirect")])
+
+    assert chosen == {}
