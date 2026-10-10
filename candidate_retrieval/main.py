@@ -25,6 +25,7 @@ from candidate_retrieval.providers import (
     PriorProvider,
 )
 from candidate_retrieval.ranking import (
+    AdvisoryScreen,
     AnalogicalGate,
     FeatureCollector,
     RankingConfig,
@@ -40,6 +41,7 @@ from candidate_retrieval.services import (
     OSVService,
     PyPIApiSurface,
     RegistryService,
+    ScorecardService,
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
 from utils.log_redaction import install_secret_redaction
@@ -233,6 +235,7 @@ def build_pipeline(
     osv = OSVService(ecosystem, store)
     deps_dev = DepsDevService(ecosystem, store)
     registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
+    advisories = AdvisoryScreen(osv=osv, exploitability=ExploitabilityService(store))
     return CandidateRetrievalPipeline(
         providers=[
             OsvVersionProvider(ecosystem, osv),
@@ -247,15 +250,16 @@ def build_pipeline(
             source_members=source_members,
             prior=prior,
             health=registry,
+            advisories=advisories,
             config=config,
         ),
         features=FeatureCollector(
             ecosystem,
-            osv=osv,
             deps_dev=deps_dev,
-            exploitability=ExploitabilityService(store),
+            scorecard=ScorecardService(store, deps_dev=deps_dev, registry=registry),
         ),
         ranker=SecurityScorer(config),
+        advisories=advisories,
     )
 
 

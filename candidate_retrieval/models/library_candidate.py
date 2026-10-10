@@ -103,18 +103,38 @@ class GateResult(BaseModel):
     drop_reasons: list[str] = Field(default_factory=list)
 
 
-class CandidateFeatures(BaseModel):
-    """Security and health columns, kept apart so no analysis sees only a total."""
+class EpssScore(BaseModel):
+    """Probability of exploitation in the next 30 days, as FIRST scored it on `date`."""
 
-    vd_cvss: float = 0.0
-    epss_exposure: float = 0.0
-    kev_hits: int = 0
-    open_vuln_count: int = 0
-    transitive_count: int = 0
-    scorecard_overall: float | None = None
+    epss: float
+    #: Share of all scored CVEs with a score at or below this one.
+    percentile: float
+    date: str
+
+
+class VulnerabilityWarning(BaseModel):
+    """An unfixed flaw on the recommended release. Shown to the reader, never scored."""
+
+    id: str
+    record_ids: list[str]
+    #: `unknown` when no advisory record of the flaw could be evaluated.
+    status: Literal["open", "unknown"]
+    #: None when the flaw has no CVE id or FIRST has not scored it.
+    epss: EpssScore | None = None
+
+
+class CandidateFeatures(BaseModel):
+    """Security and health columns, kept apart so no analysis sees only a total.
+
+    None means the data was not available, which the score treats as neutral.
+    """
+
+    #: Packages the candidate installs that the source library does not already bring in.
+    added_dependencies: int | None = None
+    #: OpenSSF Scorecard checks, 0-10, of the candidate's source repository.
     scorecard_maintained: float | None = None
-    shared_transitives_with_source: int = 0
-    dependents: int = 0
+    scorecard_code_review: float | None = None
+    scorecard_security_policy: float | None = None
 
 
 class LibraryCandidate(BaseModel):
@@ -125,6 +145,7 @@ class LibraryCandidate(BaseModel):
     gate: GateResult = Field(default_factory=GateResult)
     features: CandidateFeatures = Field(default_factory=CandidateFeatures)
     security_score: float | None = None
+    warnings: list[VulnerabilityWarning] = Field(default_factory=list)
     rationale_codes: list[RationaleCode] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
 

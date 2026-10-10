@@ -12,7 +12,12 @@ from dataclasses import dataclass, replace
 from typing import Iterable, Protocol
 
 from candidate_retrieval.ecosystems import PackageRef
-from candidate_retrieval.models import Evidence, LibraryCandidate, LibraryCandidateList
+from candidate_retrieval.models import (
+    Evidence,
+    LibraryCandidate,
+    LibraryCandidateList,
+    VulnerabilityWarning,
+)
 from candidate_retrieval.ranking.features import FeatureCollector
 
 logger = logging.getLogger(__name__)
@@ -36,6 +41,10 @@ class CandidateGate(Protocol):
     ) -> list[LibraryCandidate]:
         """Every candidate, each carrying its `GateResult`."""
         ...
+
+
+class ReleaseWarnings(Protocol):
+    def warnings(self, ref: PackageRef) -> list[VulnerabilityWarning]: ...
 
 
 class CandidateRanker(Protocol):
@@ -89,12 +98,14 @@ class CandidateRetrievalPipeline:
         gate: CandidateGate,
         features: FeatureCollector,
         ranker: CandidateRanker,
+        advisories: ReleaseWarnings,
     ):
         self._providers = list(providers)
         self._releases = releases
         self._gate = gate
         self._features = features
         self._ranker = ranker
+        self._advisories = advisories
 
     def _pin(self, candidate: LibraryCandidate) -> LibraryCandidate:
         """Pin an unversioned candidate to its latest release, so its metrics can be measured.
@@ -139,7 +150,11 @@ class CandidateRetrievalPipeline:
 
     def run(self, source: PackageRef, *, top_k: int = 10) -> LibraryCandidateList:
         trace = self.trace(source)
-        top = trace.ranked[:top_k]
+        # Warnings only for what the reader sees: each one costs an EPSS lookup per CVE.
+        top = [
+            candidate.model_copy(update={"warnings": self._advisories.warnings(candidate.ref)})
+            for candidate in trace.ranked[:top_k]
+        ]
         cited = {evidence_id for candidate in top for evidence_id in candidate.evidence_ids}
         return LibraryCandidateList(
             candidates=top,

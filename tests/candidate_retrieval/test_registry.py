@@ -71,3 +71,38 @@ def test_an_unknown_package_has_no_latest_version(client_cls, tmp_path):
     registry = RegistryService(PyPIEcosystem(), _store(tmp_path))
 
     assert registry.latest_version("unittest") is None
+
+
+def _pypi_project(home_page, project_urls):
+    return _response(
+        json={
+            "info": {"version": "1.0", "home_page": home_page, "project_urls": project_urls},
+            "releases": {"1.0": [{"upload_time_iso_8601": "2024-01-01T00:00:00Z"}]},
+        }
+    )
+
+
+@patch("candidate_retrieval.services.registry.httpx.Client")
+def test_the_source_repository_is_read_from_the_pypi_project_links(client_cls, tmp_path):
+    client = client_cls.return_value.__enter__.return_value
+    client.get.return_value = _pypi_project(
+        None,
+        {
+            "Funding": "https://github.com/sponsors/lepture",
+            "Source": "https://github.com/authlib/authlib.git",
+        },
+    )
+    registry = RegistryService(PyPIEcosystem(), _store(tmp_path))
+
+    assert registry.source_repository("authlib") == "github.com/authlib/authlib"
+
+
+@patch("candidate_retrieval.services.registry.httpx.Client")
+def test_a_repository_scorecard_cannot_scan_is_not_returned(client_cls, tmp_path):
+    client = client_cls.return_value.__enter__.return_value
+    client.get.return_value = _pypi_project(
+        None, {"Source": "https://sourceforge.net/p/ruamel-yaml/code/ci/default/tree/"}
+    )
+    registry = RegistryService(PyPIEcosystem(), _store(tmp_path))
+
+    assert registry.source_repository("ruamel-yaml") is None

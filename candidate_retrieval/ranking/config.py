@@ -20,21 +20,21 @@ _PIPELINE_TOML = Path(__file__).resolve().parent.parent.parent / "pipeline.toml"
 @dataclass(frozen=True)
 class FeatureWeight:
     weight: float
-    #: True when a larger value means a *safer* candidate (Scorecard, dependents).
+    #: True when a larger value means a *safer* candidate (Scorecard checks).
     higher_is_safer: bool = False
+    #: Compare log(1 + value), for counts where one large value would flatten the rest.
+    log_scale: bool = False
 
 
 #: Risk columns and their relative importance. Kept separate from the score so a
-#: reader can see what each number contributes.
+#: reader can see what each number contributes. The Scorecard weights follow
+#: Scorecard's own risk levels: Maintained and Code-Review are High (7.5),
+#: Security-Policy is Medium (5).
 DEFAULT_WEIGHTS: dict[str, FeatureWeight] = {
-    "vd_cvss": FeatureWeight(1.0),
-    "epss_exposure": FeatureWeight(1.0),
-    "kev_hits": FeatureWeight(1.0),
-    "open_vuln_count": FeatureWeight(0.5),
-    "transitive_count": FeatureWeight(0.5),
-    "shared_transitives_with_source": FeatureWeight(0.5),
-    "scorecard_overall": FeatureWeight(0.5, higher_is_safer=True),
-    "dependents": FeatureWeight(0.3, higher_is_safer=True),
+    "added_dependencies": FeatureWeight(1.5, log_scale=True),
+    "scorecard_maintained": FeatureWeight(1.5, higher_is_safer=True),
+    "scorecard_code_review": FeatureWeight(1.5, higher_is_safer=True),
+    "scorecard_security_policy": FeatureWeight(1.0, higher_is_safer=True),
 }
 
 

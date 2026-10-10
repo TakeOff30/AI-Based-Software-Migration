@@ -4,6 +4,7 @@
 FROM python:3.12-slim
 
 ARG CODEQL_VERSION=2.27.0
+ARG SCORECARD_VERSION=5.5.0
 # UV_NO_SYNC: the venv is synced --no-dev at build time; `uv run` would fetch the dev group on every start.
 ENV CODEQL_DIST=/opt/codeql \
     PATH="/opt/codeql:${PATH}" \
@@ -25,6 +26,11 @@ RUN curl -fsSL -o /tmp/codeql.zip \
     && codeql version \
     && codeql pack download codeql/python-all \
     && codeql pack download codeql/java-all
+
+# Scores repositories missing from deps.dev's Scorecard data; needs GITHUB_AUTH_TOKEN at run time.
+RUN curl -fsSL "https://github.com/ossf/scorecard/releases/download/v${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION}_linux_amd64.tar.gz" \
+    | tar -xz -C /usr/local/bin scorecard \
+    && scorecard version
 
 WORKDIR /app
 

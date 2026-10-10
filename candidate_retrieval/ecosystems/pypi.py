@@ -122,3 +122,6 @@ class PyPIEcosystem(Ecosystem):
             return (0, Version(version))
         except InvalidVersion:
             return (1, version)
+
+    def is_comparable(self, version: str) -> bool:
+        return self.version_key(version)[0] == 0

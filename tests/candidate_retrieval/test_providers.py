@@ -15,6 +15,7 @@ from candidate_retrieval.models import (
     RelationLabel,
     SearchQueries,
     SemanticKeywords,
+    VulnerabilityWarning,
     WebCandidate,
 )
 from candidate_retrieval.pipeline import CandidateRetrievalPipeline, merge_by_key
@@ -214,6 +215,15 @@ class _NoFeatures:
         return candidates
 
 
+class _Warnings:
+    def __init__(self):
+        self.asked = []
+
+    def warnings(self, ref):
+        self.asked.append(ref.name)
+        return [VulnerabilityWarning(id=f"CVE-{ref.name}", record_ids=[f"GHSA-{ref.name}"], status="open")]
+
+
 class _Surface:
     def surface(self, ref):
         return {f"{ref.name}.main": ApiObject(f"{ref.name}.main", "function")}
@@ -227,7 +237,7 @@ class _Releases:
         return self._latest.get(name)
 
 
-def _pipeline(*providers, releases=None, config=None):
+def _pipeline(*providers, releases=None, config=None, advisories=None):
     config = config or RankingConfig(min_coverage=0.2)
     return CandidateRetrievalPipeline(
         providers=list(providers),
@@ -235,6 +245,7 @@ def _pipeline(*providers, releases=None, config=None):
         gate=AnalogicalGate(PYPI, api_surface=_Surface(), source_members=["main"], config=config),
         features=_NoFeatures(),
         ranker=SecurityScorer(config),
+        advisories=advisories or _Warnings(),
     )
 
 
@@ -254,6 +265,22 @@ class TestPipelineRun:
 
         assert [c.ref.name for c in result.candidates] == ["pytest"]
         assert [item.id for item in result.evidence] == ["p1"]
+
+    def test_only_the_returned_candidates_carry_advisory_warnings(self):
+        found = LibraryCandidateList(
+            candidates=[
+                substitution("pytest", source="prior", evidence_ids=["p1"]),
+                substitution("ward", source="prior", evidence_ids=["p2"]),
+            ]
+        )
+        advisories = _Warnings()
+
+        result = _pipeline(_FixedProvider(found), advisories=advisories).run(SOURCE, top_k=1)
+
+        assert [(c.ref.name, [w.id for w in c.warnings]) for c in result.candidates] == [
+            ("pytest", ["CVE-pytest"])
+        ]
+        assert advisories.asked == ["pytest"]
 
     def test_the_trace_keeps_dropped_candidates_with_their_reasons(self):
         found = LibraryCandidateList(

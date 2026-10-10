@@ -9,6 +9,7 @@ from candidate_retrieval.services.exploitability import ExploitabilityService
 from candidate_retrieval.services.libraries_io import LibrariesIoService, search_libraries
 from candidate_retrieval.services.osv import Advisory, OSVService
 from candidate_retrieval.services.registry import RegistryService
+from candidate_retrieval.services.scorecard import ScorecardService
 
 __all__ = [
     "Advisory",
@@ -21,5 +22,6 @@ __all__ = [
     "OSVService",
     "PyPIApiSurface",
     "RegistryService",
+    "ScorecardService",
     "search_libraries",
 ]

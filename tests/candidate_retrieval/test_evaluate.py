@@ -67,28 +67,28 @@ class TestGoldOutcome:
 
 class TestSecurityDelta:
     def test_safer_means_better_somewhere_and_worse_nowhere(self):
-        source = CandidateFeatures(open_vuln_count=3, vd_cvss=21.0, scorecard_overall=4.0)
-        top = CandidateFeatures(open_vuln_count=0, vd_cvss=0.0, scorecard_overall=4.0)
+        source = CandidateFeatures(scorecard_maintained=0.0, scorecard_code_review=4.0)
+        top = CandidateFeatures(scorecard_maintained=10.0, scorecard_code_review=4.0)
 
         result = security_delta(source, top)
 
         assert result["verdict"] == "safer"
-        assert result["deltas"]["open_vuln_count"] == -3
-        assert result["deltas"]["scorecard_overall"] == 0
+        assert result["deltas"]["scorecard_maintained"] == 10
+        assert result["deltas"]["scorecard_code_review"] == 0
 
-    def test_a_lower_scorecard_is_worse_even_when_vulnerabilities_drop(self):
-        source = CandidateFeatures(open_vuln_count=2, scorecard_overall=7.5)
-        top = CandidateFeatures(open_vuln_count=0, scorecard_overall=3.0)
+    def test_a_worse_check_is_worse_even_when_another_improves(self):
+        source = CandidateFeatures(scorecard_maintained=0.0, scorecard_code_review=8.0)
+        top = CandidateFeatures(scorecard_maintained=10.0, scorecard_code_review=3.0)
 
         assert security_delta(source, top)["verdict"] == "worse"
 
     def test_a_missing_scorecard_is_not_compared(self):
-        source = CandidateFeatures(scorecard_overall=None)
-        top = CandidateFeatures(scorecard_overall=6.0)
+        source = CandidateFeatures(scorecard_security_policy=None)
+        top = CandidateFeatures(scorecard_security_policy=10.0)
 
         result = security_delta(source, top)
 
-        assert result["deltas"]["scorecard_overall"] is None
+        assert result["deltas"]["scorecard_security_policy"] is None
         assert result["verdict"] == "no_change"
 
 

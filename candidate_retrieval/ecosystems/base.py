@@ -110,6 +110,10 @@ class Ecosystem(ABC):
         nearest fixed release is a comparison rather than a judgement.
         """
 
+    def is_comparable(self, version: str) -> bool:
+        """Whether `version_key` places `version` by its meaning rather than as a fallback."""
+        return True
+
     def used_members(self, rows: list[dict[str, str]], ref: PackageRef) -> list[str]:
         """The distinct members of `ref`'s own API that the CodeQL usage rows name."""
         return sorted({row["memberName"] for row in rows if row.get("memberName")})

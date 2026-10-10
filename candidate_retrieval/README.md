@@ -50,6 +50,8 @@ candidate carries:
 - `gate` — API coverage, prior support, evidence count, and any drop reasons
 - `features` — the security columns, **kept separate**, never pre-collapsed
 - `security_score` — lower is safer
+- `warnings` — every unfixed flaw on the recommended release, with its EPSS score when
+  FIRST has one. Only the returned candidates carry them, and they are never scored
 - `evidence_ids` — ids of the records behind a substitute, resolved in the output's
   `evidence` list (dataset URL for the prior, package URL and rank for Libraries.io).
   With `--llm-discovery`, web candidates cite corpus `doc_id`s instead.
@@ -111,12 +113,50 @@ The pipeline does not guarantee safety. It reports measured columns.
    A proposed API mapping is *verified* against that surface, so an invented target
    is rejected.
    The co-migration prior is recorded here as `prior_support`.
+   Two advisory facts also drop a candidate (`ranking/advisories.py`): a CVE open on
+   the pinned release that is on CISA's Known Exploited Vulnerabilities catalog, and
+   an OpenSSF malicious-package report (OSV ids starting `MAL-`).
 6. **Ranking (no LLM)** — candidates are grouped into coverage bands of 0.1, best fit
    first, so a library that cannot replace the source never wins on security alone.
    A version candidate whose surface could not be extracted counts as a full fit: it
-   is the source library itself. Inside a band, security columns are min-max
-   normalised, flipped where larger means safer, and weighted. Ties break on exact
-   coverage, then prior, then name.
+   is the source library itself. Inside a band, four columns are min-max normalised
+   across the candidates, flipped where larger means safer, and weighted. A missing
+   value counts as 0.5. Ties break on exact coverage, then prior, then name.
+
+   | Column | Source | Weight |
+   |--------|--------|--------|
+   | `added_dependencies` | deps.dev dependency graph, minus the source's; compared as `log(1 + n)` so one heavy candidate does not flatten the rest | 1.5 |
+   | `scorecard_maintained` | OpenSSF Scorecard, High risk level | 1.5 |
+   | `scorecard_code_review` | OpenSSF Scorecard, High risk level | 1.5 |
+   | `scorecard_security_policy` | OpenSSF Scorecard, Medium risk level | 1.0 |
+
+   Advisory counts, CVSS sums and EPSS are not scored. On a latest release they are
+   almost always zero (3 of 497 kept candidate versions in the 2026-10-01 evaluation),
+   and when they are not they mostly reflect how many databases recorded a flaw.
+   Dependent counts are left out because they measure popularity.
+
+### Open advisories
+
+`OSVService.vulnerabilities_on` merges the OSV records that name each other as
+aliases into one flaw, named by its CVE: flask 0.10.1 has 8 records for 4 flaws. A
+flaw is open when any record that can be evaluated says so. A record whose range
+boundary PEP 440 cannot parse (PYSEC's `last_affected: 2.10.0-NA` on apache-airflow
+and torch) has no say, so the GHSA record of the same flaw decides; when no record
+can be evaluated, the flaw is reported as `unknown`. `open_vulns` and
+`fixed_versions_after` apply the same rule, so such a record no longer blocks a clean
+version candidate.
+
+### Scorecard
+
+The three checks come from deps.dev when OpenSSF's weekly scan covers the repository.
+That scan only covers about a million critical projects, so 128 of the 497 kept
+candidate versions in the 2026-10-01 evaluation had no Scorecard (altair among them).
+For those, `ScorecardService` finds the repository (deps.dev's source link, else the
+PyPI project links) and runs the Scorecard CLI on it with only the three checks. The
+CLI needs `GITHUB_AUTH_TOKEN` and supports GitHub and GitLab only, so ruamel-yaml on
+SourceForge stays unscored. On that evaluation this scored 92 more candidates, from
+74% to 93% coverage. A check Scorecard cannot decide (-1) counts as missing. CLI
+results go through the snapshot store, because Maintained looks at the last 90 days.
 
 `CandidateRetrievalPipeline.trace()` returns every stage's output, dropped candidates
 and their drop reasons included; `run()` returns the top `k` and the evidence they cite.
@@ -245,8 +285,8 @@ are ignored with a warning rather than changing the ranking silently.
 | `providers.py` | The four candidate providers |
 | `evaluate.py` | Evaluation harness on PyMigBench migrations (see [Evaluation](#evaluation)) |
 | `snapshot/` | Record/replay store, frozen corpus, BM25, run manifest |
-| `services/` | OSV, deps.dev, EPSS/KEV, registry, Libraries.io, API surface — all via the store |
-| `ranking/` | Gate, feature collection, security score, configuration |
+| `services/` | OSV, deps.dev, EPSS/KEV, registry, Libraries.io, API surface, Scorecard CLI — all via the store |
+| `ranking/` | Gate, advisory drops and warnings, feature collection, security score, configuration |
 | `graph/` | LLM path: keyword extractor, orchestrator and `library_search` subagent |
 | `datasets/` | Fetching and fusing the co-migration prior and the import map |
 | `codeql_pack/{python,java}/` | One CodeQL pack per language |
@@ -260,13 +300,13 @@ depends on the abstraction; the corpus implementation stays in this module.
 docker build -f candidate_retrieval/Dockerfile -t candidate-retrieval .
 ```
 
-The image carries the CodeQL CLI, both query packs and a JDK (the Java extractor
-needs one). CodeQL ships no Linux arm64 build, so on Apple Silicon add
+The image carries the CodeQL CLI, both query packs, a JDK (the Java extractor
+needs one) and the Scorecard CLI. CodeQL ships no Linux arm64 build, so on Apple Silicon add
 `--platform linux/amd64` to both `docker build` and `docker run`. Run against a mounted repo:
 
 ```bash
 docker run --rm \
-  -e LIBRARIES_IO_API_KEY \
+  -e LIBRARIES_IO_API_KEY -e GITHUB_AUTH_TOKEN \
   -v "$(pwd)/workspace:/workspace" \
   -v "$(pwd)/data:/app/data" \
   -v "$(pwd)/snapshots:/app/snapshots" \
@@ -336,16 +376,16 @@ It tries one migration per library pair, pairs in a seeded order, until `--n` (3
 run, and skips a record whose repository or commit is gone. Each run writes one row to
 `evaluation/results/candidate_retrieval_<timestamp>.jsonl` (gold target generated? kept?
 drop reasons, rank, candidates per provider, top pick against the source on each
-security column, time, store lookups) and a markdown summary beside it. `safer` means
-better on at least one security column and worse on none; a missing Scorecard is not
-compared. `--resume <jsonl>` keeps the migrations a stopped run finished and runs the
+Scorecard check, time, store lookups) and a markdown summary beside it. `safer` means
+better on at least one of the three Scorecard checks and worse on none; a missing
+check is not compared. `--resume <jsonl>` keeps the migrations a stopped run finished and runs the
 rest. In `record` mode a lookup that fails is not stored, so a later configuration can
 succeed where an earlier one failed; a second pass with `--mode replay` gives every
 configuration the same data. It needs CodeQL, so run it in the image:
 
 ```bash
 docker run --rm --platform linux/amd64 --entrypoint uv \
-  -e LIBRARIES_IO_API_KEY \
+  -e LIBRARIES_IO_API_KEY -e GITHUB_AUTH_TOKEN \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/snapshots:/app/snapshots" \
   -v "$(pwd)/workspace:/app/workspace" -v "$(pwd)/evaluation/results:/app/evaluation/results" \
   candidate-retrieval run python -m candidate_retrieval.evaluate --n 30

@@ -2,9 +2,9 @@
 
 No model participates. Candidates are grouped into coverage bands of 0.1, best fit
 first, so a library that cannot replace the source never wins on security alone.
-Inside a band, each column is min-max normalised across the candidate set, flipped
-where a larger value means safer, and combined with the configured weights; lower is
-safer. Columns are never collapsed before this point, so the per-column deltas stay
+Inside a band, each column is min-max normalised across the candidate set (counts
+marked `log_scale` as log(1 + n) first), flipped where a larger value means safer, and
+combined with the configured weights; lower is safer. Columns are never collapsed before this point, so the per-column deltas stay
 available for reporting.
 """
 
@@ -14,7 +14,7 @@ import logging
 import math
 
 from candidate_retrieval.models import CandidateFeatures, LibraryCandidate
-from candidate_retrieval.ranking.config import RankingConfig, load_ranking_config
+from candidate_retrieval.ranking.config import FeatureWeight, RankingConfig, load_ranking_config
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +22,11 @@ logger = logging.getLogger(__name__)
 NEUTRAL_RISK = 0.5
 
 
-def _column(features: CandidateFeatures, name: str) -> float | None:
+def _column(features: CandidateFeatures, name: str, spec: FeatureWeight) -> float | None:
     value = getattr(features, name, None)
-    return None if value is None else float(value)
+    if value is None:
+        return None
+    return math.log1p(value) if spec.log_scale else float(value)
 
 
 def coverage_band(candidate: LibraryCandidate) -> int:
@@ -46,7 +48,7 @@ class SecurityScorer:
     def score_all(self, candidates: list[LibraryCandidate]) -> dict[tuple, float]:
         """Risk score per candidate key; normalisation is relative to this set."""
         bounds = {
-            name: self._bounds(candidates, name) for name in self._config.weights
+            name: self._bounds(candidates, name, spec) for name, spec in self._config.weights.items()
         }
 
         scores: dict[tuple, float] = {}
@@ -58,16 +60,18 @@ class SecurityScorer:
             scores[candidate.key] = round(total, 6)
         return scores
 
-    def _bounds(self, candidates: list[LibraryCandidate], name: str) -> tuple[float, float]:
+    def _bounds(
+        self, candidates: list[LibraryCandidate], name: str, spec: FeatureWeight
+    ) -> tuple[float, float]:
         values = [
             value
-            for value in (_column(candidate.features, name) for candidate in candidates)
+            for value in (_column(candidate.features, name, spec) for candidate in candidates)
             if value is not None
         ]
         return (min(values), max(values)) if values else (0.0, 0.0)
 
     def _normalised_risk(self, features, name, bounds, spec) -> float:
-        value = _column(features, name)
+        value = _column(features, name, spec)
         if value is None:
             return NEUTRAL_RISK
 

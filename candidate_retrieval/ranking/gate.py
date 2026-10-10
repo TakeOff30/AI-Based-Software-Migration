@@ -43,6 +43,10 @@ class PackageHealth(Protocol):
     def is_typosquat(self, source: PackageRef, ref: PackageRef) -> bool: ...
 
 
+class ReleaseAdvisories(Protocol):
+    def drop_reasons(self, ref: PackageRef) -> list[str]: ...
+
+
 class AssumeHealthy:
     def is_yanked(self, ref: PackageRef) -> bool:
         return False
@@ -60,6 +64,7 @@ class AnalogicalGate:
         source_members: list[str],
         prior: PriorIndex | None = None,
         health: PackageHealth | None = None,
+        advisories: ReleaseAdvisories | None = None,
         config: RankingConfig | None = None,
         propose_mapping: Callable[[list[str], dict], dict[str, str]] | None = None,
     ):
@@ -68,6 +73,7 @@ class AnalogicalGate:
         self._members = list(source_members)
         self._prior = prior or EmptyPrior()
         self._health = health or AssumeHealthy()
+        self._advisories = advisories
         self._config = config or load_ranking_config()
         self._propose_mapping = propose_mapping
 
@@ -103,6 +109,9 @@ class AnalogicalGate:
         typosquat = self._health.is_typosquat(source, candidate.ref)
         if typosquat:
             drop_reasons.append("name too close to the source package")
+
+        if self._advisories is not None:
+            drop_reasons.extend(self._advisories.drop_reasons(candidate.ref))
 
         api_coverage, measured = self._coverage(candidate)
         if not measured and candidate.kind == "version":

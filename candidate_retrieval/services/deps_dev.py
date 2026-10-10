@@ -1,4 +1,4 @@
-"""Package metadata from deps.dev: dependency graphs, Scorecard, dependents.
+"""Package metadata from deps.dev: dependency graphs, source repositories, Scorecard.
 
 Everything goes through the snapshot store, so the attack-surface and maintenance
 columns a run scored on can be reproduced later even though the live API moves.
@@ -11,6 +11,7 @@ import logging
 import httpx
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
+from candidate_retrieval.services.scorecard import scorecard_checks
 from candidate_retrieval.snapshot import SnapshotStore
 
 logger = logging.getLogger(__name__)
@@ -62,31 +63,16 @@ class DepsDevService:
                 names.add(node_name)
         return names
 
-    def dependents(self, ref: PackageRef) -> int:
+    def source_repository(self, ref: PackageRef) -> str | None:
+        """The project key of the package's source repository, e.g. `github.com/vega/altair`."""
         if ref.version is None:
-            return 0
-        payload = self._get(f"{self._version_path(ref)}:dependents")
-        return int(payload.get("dependentCount") or 0)
+            return None
+        return _first_source_project(self._get(self._version_path(ref)))
 
-    def scorecard(self, ref: PackageRef) -> dict[str, float]:
-        """Scorecard overall and per-check scores for the package's source project."""
-        if ref.version is None:
-            return {}
-
-        version = self._get(self._version_path(ref))
-        project_key = _first_source_project(version)
-        if project_key is None:
-            return {}
-
-        project = self._get(f"/projects/{project_key.replace('/', '%2F')}")
-        scorecard = project.get("scorecard") or {}
-        scores = {"overall": _as_float(scorecard.get("overallScore"))}
-        for check in scorecard.get("checks", []) or []:
-            name = str(check.get("name", "")).lower().replace("-", "_")
-            score = _as_float((check.get("score") if isinstance(check, dict) else None))
-            if name and score is not None:
-                scores[name] = score
-        return {key: value for key, value in scores.items() if value is not None}
+    def project_scorecard(self, repository: str) -> dict[str, float]:
+        """Scorecard checks from OpenSSF's weekly scan; empty when the repository is not in it."""
+        project = self._get(f"/projects/{repository.replace('/', '%2F')}")
+        return scorecard_checks((project.get("scorecard") or {}).get("checks", []))
 
 
 def _first_source_project(version_payload: dict) -> str | None:
@@ -99,10 +85,3 @@ def _first_source_project(version_payload: dict) -> str | None:
         if key:
             return key
     return None
-
-
-def _as_float(value) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None

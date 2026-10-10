@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from candidate_retrieval.ecosystems import PackageRef, PyPIEcosystem
@@ -7,6 +9,7 @@ from candidate_retrieval.models import (
     RelationLabel,
 )
 from candidate_retrieval.ranking import (
+    DEFAULT_WEIGHTS,
     AnalogicalGate,
     RankingConfig,
     SecurityScorer,
@@ -129,6 +132,24 @@ class TestGateDrops:
 
         assert [c.ref.name for c in kept] == ["polars"]
 
+    def test_a_release_its_advisories_rule_out_is_dropped_with_their_reasons(self):
+        class Advisories:
+            def drop_reasons(self, ref):
+                return ["malicious package report MAL-1"] if ref.name == "evil" else []
+
+        surfaces = {
+            "evil": ["evil.read_csv", "evil.DataFrame"],
+            "polars": ["polars.read_csv", "polars.DataFrame"],
+        }
+        evaluated = gate(surfaces, advisories=Advisories()).evaluate(
+            SOURCE, [candidate("evil", version="1.0"), candidate("polars", version="1.0")]
+        )
+
+        assert [(c.ref.name, c.gate.passed, c.gate.drop_reasons) for c in evaluated] == [
+            ("evil", False, ["malicious package report MAL-1"]),
+            ("polars", True, []),
+        ]
+
     def test_every_drop_reason_is_recorded_not_just_the_first(self):
         evaluated = gate({})._evaluate(
             SOURCE, candidate("ghost", evidence=(), label=RelationLabel.UNRELATED)
@@ -178,23 +199,37 @@ class TestGatePrior:
 
 class TestSecurityScore:
     def test_lower_risk_sorts_first(self):
-        safe = candidate("safe", features=CandidateFeatures(vd_cvss=0.0, kev_hits=0))
-        risky = candidate("risky", features=CandidateFeatures(vd_cvss=9.8, kev_hits=2))
+        safe = candidate("safe", features=CandidateFeatures(added_dependencies=0, scorecard_maintained=10))
+        risky = candidate("risky", features=CandidateFeatures(added_dependencies=40, scorecard_maintained=0))
 
         ranked = SecurityScorer().rank([risky, safe])
 
         assert [c.ref.name for c in ranked] == ["safe", "risky"]
 
-    @pytest.mark.parametrize("column", ["vd_cvss", "epss_exposure", "kev_hits", "transitive_count"])
-    def test_each_risk_column_increases_the_score(self, column):
-        low = candidate("low", features=CandidateFeatures(**{column: 0}))
-        high = candidate("high", features=CandidateFeatures(**{column: 10}))
+    def test_more_added_dependencies_increase_the_score(self):
+        low = candidate("low", features=CandidateFeatures(added_dependencies=0))
+        high = candidate("high", features=CandidateFeatures(added_dependencies=10))
 
         scores = SecurityScorer().score_all([low, high])
 
         assert scores[low.key] < scores[high.key]
 
-    @pytest.mark.parametrize("column", ["scorecard_overall", "dependents"])
+    def test_added_dependencies_are_compared_on_a_log_scale(self):
+        """One heavy candidate must not make 0 and 9 added packages look the same."""
+        none = candidate("none", features=CandidateFeatures(added_dependencies=0))
+        few = candidate("few", features=CandidateFeatures(added_dependencies=9))
+        heavy = candidate("heavy", features=CandidateFeatures(added_dependencies=145))
+        only_dependencies = RankingConfig(weights={"added_dependencies": DEFAULT_WEIGHTS["added_dependencies"]})
+
+        scores = SecurityScorer(only_dependencies).score_all([none, few, heavy])
+
+        assert scores[none.key] == 0.0
+        assert scores[few.key] == pytest.approx(1.5 * math.log1p(9) / math.log1p(145))
+        assert scores[heavy.key] == 1.5
+
+    @pytest.mark.parametrize(
+        "column", ["scorecard_maintained", "scorecard_code_review", "scorecard_security_policy"]
+    )
     def test_columns_where_more_is_safer_are_inverted(self, column):
         weak = candidate("weak", features=CandidateFeatures(**{column: 1}))
         strong = candidate("strong", features=CandidateFeatures(**{column: 9}))
@@ -204,8 +239,8 @@ class TestSecurityScore:
         assert scores[strong.key] < scores[weak.key]
 
     def test_a_missing_column_is_neither_evidence_of_risk_nor_of_safety(self):
-        unknown = candidate("unknown", features=CandidateFeatures(scorecard_overall=None))
-        known = candidate("known", features=CandidateFeatures(scorecard_overall=5.0))
+        unknown = candidate("unknown", features=CandidateFeatures(scorecard_maintained=None))
+        known = candidate("known", features=CandidateFeatures(scorecard_maintained=5.0))
 
         scores = SecurityScorer().score_all([unknown, known])
 
@@ -213,9 +248,9 @@ class TestSecurityScore:
 
     def test_ranking_is_stable_across_repeated_calls(self):
         candidates = [
-            candidate("b", features=CandidateFeatures(vd_cvss=5.0)),
-            candidate("a", features=CandidateFeatures(vd_cvss=5.0)),
-            candidate("c", features=CandidateFeatures(vd_cvss=1.0)),
+            candidate("b", features=CandidateFeatures(added_dependencies=5)),
+            candidate("a", features=CandidateFeatures(added_dependencies=5)),
+            candidate("c", features=CandidateFeatures(added_dependencies=1)),
         ]
 
         runs = [[c.ref.name for c in SecurityScorer().rank(candidates)] for _ in range(5)]
@@ -234,8 +269,8 @@ class TestSecurityScore:
 
     def test_a_better_fit_outranks_a_safer_candidate(self):
         """numpy matched PyYAML's `load` and `dump` by name and won on popularity alone."""
-        popular = candidate("numpy", features=CandidateFeatures(dependents=168192))
-        fitting = candidate("ruamel-yaml", features=CandidateFeatures(dependents=7516))
+        popular = candidate("numpy", features=CandidateFeatures(scorecard_maintained=10))
+        fitting = candidate("ruamel-yaml", features=CandidateFeatures(scorecard_maintained=None))
         popular.gate.api_coverage = 0.2
         fitting.gate.api_coverage = 0.9
 
@@ -244,8 +279,8 @@ class TestSecurityScore:
         assert [c.ref.name for c in ranked] == ["ruamel-yaml", "numpy"]
 
     def test_within_a_coverage_band_the_safer_candidate_wins(self):
-        safer = candidate("safer", features=CandidateFeatures(vd_cvss=0.0))
-        riskier = candidate("riskier", features=CandidateFeatures(vd_cvss=9.8))
+        safer = candidate("safer", features=CandidateFeatures(added_dependencies=0))
+        riskier = candidate("riskier", features=CandidateFeatures(added_dependencies=30))
         safer.gate.api_coverage = 0.91
         riskier.gate.api_coverage = 0.99
 
@@ -266,22 +301,17 @@ class TestSecurityScore:
 
     def test_weights_change_the_order(self):
         heavy_deps = candidate(
-            "heavy", features=CandidateFeatures(vd_cvss=1.0, transitive_count=100)
+            "heavy", features=CandidateFeatures(added_dependencies=100, scorecard_maintained=10)
         )
-        vulnerable = candidate(
-            "vulnerable", features=CandidateFeatures(vd_cvss=9.0, transitive_count=1)
-        )
-
-        cvss_matters = merge_ranking_config({"weights": {"transitive_count": 0.0}})
-        deps_matter = merge_ranking_config(
-            {"weights": {"vd_cvss": 0.0, "transitive_count": 5.0}}
+        unmaintained = candidate(
+            "unmaintained", features=CandidateFeatures(added_dependencies=1, scorecard_maintained=0)
         )
 
-        assert SecurityScorer(cvss_matters).rank([heavy_deps, vulnerable])[0].ref.name == "heavy"
-        assert (
-            SecurityScorer(deps_matter).rank([heavy_deps, vulnerable])[0].ref.name
-            == "vulnerable"
-        )
+        maintenance_matters = merge_ranking_config({"weights": {"added_dependencies": 0.0}})
+        deps_matter = merge_ranking_config({"weights": {"scorecard_maintained": 0.0}})
+
+        assert SecurityScorer(maintenance_matters).rank([heavy_deps, unmaintained])[0].ref.name == "heavy"
+        assert SecurityScorer(deps_matter).rank([heavy_deps, unmaintained])[0].ref.name == "unmaintained"
 
 
 class TestRankingConfig:
@@ -291,7 +321,7 @@ class TestRankingConfig:
         assert "made_up_column" not in config.weights
 
     def test_non_numeric_values_fall_back_to_the_default(self):
-        config = merge_ranking_config({"weights": {"vd_cvss": "lots"}, "min_coverage": "half"})
+        config = merge_ranking_config({"weights": {"added_dependencies": "lots"}, "min_coverage": "half"})
 
-        assert config.weights["vd_cvss"].weight == 1.0
+        assert config.weights["added_dependencies"].weight == 1.5
         assert config.min_coverage == 0.2

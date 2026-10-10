@@ -7,6 +7,7 @@ A yanked PyPI release or a relocated Maven artifact is a free, deterministic
 from __future__ import annotations
 
 import logging
+import re
 from xml.etree import ElementTree
 
 import httpx
@@ -20,6 +21,12 @@ logger = logging.getLogger(__name__)
 PYPI_URL = "https://pypi.org/pypi"
 MAVEN_SEARCH_URL = "https://search.maven.org/solrsearch/select"
 SOURCE = "registry"
+
+_REPOSITORY_URL = re.compile(
+    r"https?://(?:www\.)?(?P<host>github\.com|gitlab\.com)/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)", re.I
+)
+#: First path segments that are GitHub pages, not repository owners.
+_NOT_OWNERS = {"sponsors", "orgs", "users", "settings", "marketplace"}
 
 
 class RegistryService:
@@ -68,6 +75,16 @@ class RegistryService:
         """PyPI only: each release's first upload time, ISO 8601."""
         return self._pypi_project(name).get("released", {})
 
+    def source_repository(self, name: str) -> str | None:
+        """PyPI only: the GitHub or GitLab repository the project links, e.g. `github.com/vega/altair`."""
+        if self._ecosystem.name != "pypi":
+            return None
+        for url in self._pypi_project(name).get("urls", []):
+            match = _REPOSITORY_URL.match(url or "")
+            if match and match["owner"].lower() not in _NOT_OWNERS:
+                return f"{match['host'].lower()}/{match['owner']}/{match['repo'].removesuffix('.git')}"
+        return None
+
     def _pypi_project(self, name: str) -> dict:
         def fetch() -> dict:
             with httpx.Client(timeout=self._timeout) as client:
@@ -76,8 +93,10 @@ class RegistryService:
                     return {}
                 response.raise_for_status()
                 payload = response.json()
+            info = payload["info"]
             return {
-                "latest": payload["info"]["version"],
+                "latest": info["version"],
+                "urls": [info.get("home_page") or "", *(info.get("project_urls") or {}).values()],
                 "released": {
                     version: min(file["upload_time_iso_8601"] for file in files)
                     for version, files in payload["releases"].items()

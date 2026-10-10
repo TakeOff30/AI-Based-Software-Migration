@@ -45,25 +45,19 @@ from candidate_retrieval.models import CandidateFeatures, LibraryCandidate
 from candidate_retrieval.pipeline import PipelineTrace
 from candidate_retrieval.ranking import FeatureCollector
 from candidate_retrieval.ranking.config import load_ranking_config
-from candidate_retrieval.services import (
-    DepsDevService,
-    ExploitabilityService,
-    OSVService,
-    RegistryService,
-)
+from candidate_retrieval.services import DepsDevService, RegistryService, ScorecardService
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
 
 logger = logging.getLogger(__name__)
 
 CONFIGS = ("A", "B", "C")
 
-#: Column -> whether a larger value is safer.
+#: Column -> whether a larger value is safer. Added dependencies are left out: the
+#: source adds nothing relative to itself, so the comparison would always favour it.
 SECURITY_COLUMNS = {
-    "open_vuln_count": False,
-    "vd_cvss": False,
-    "epss_exposure": False,
-    "kev_hits": False,
-    "scorecard_overall": True,
+    "scorecard_maintained": True,
+    "scorecard_code_review": True,
+    "scorecard_security_policy": True,
 }
 
 _REQUIREMENT_FILES = ("requirements*.txt", "setup.py", "setup.cfg", "pyproject.toml")
@@ -406,9 +400,8 @@ def main() -> int:
     deps_dev = DepsDevService(ecosystem, store)
     source_metrics = FeatureCollector(
         ecosystem,
-        osv=OSVService(ecosystem, store),
         deps_dev=deps_dev,
-        exploitability=ExploitabilityService(store),
+        scorecard=ScorecardService(store, deps_dev=deps_dev, registry=registry),
     )
     analyzer = CodeQLAnalyzer(ecosystem)
 

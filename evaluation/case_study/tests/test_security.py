@@ -1,4 +1,5 @@
 from candidate_retrieval.ecosystems import PyPIEcosystem
+from candidate_retrieval.services.exploitability import EpssScore
 from candidate_retrieval.services.osv import Advisory
 from evaluation.case_study.security import RiskScorer, security_delta
 
@@ -12,8 +13,9 @@ class FakeOSV:
 
 
 class FakeExploitability:
-    def epss(self, cve_id):
-        return {"CVE-1": 0.5, "CVE-2": 0.1}.get(cve_id, 0.0)
+    def epss_score(self, cve_id):
+        epss = {"CVE-1": 0.5, "CVE-2": 0.1}.get(cve_id)
+        return EpssScore(epss=epss, percentile=0.9, date="2026-10-10") if epss is not None else None
 
     def kev_ids(self):
         return {"CVE-1"}

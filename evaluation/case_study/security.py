@@ -31,7 +31,7 @@ class VulnerabilitySource(Protocol):
 
 
 class ExploitabilitySource(Protocol):
-    def epss(self, cve_id: str) -> float: ...
+    def epss_score(self, cve_id: str): ...
 
     def kev_ids(self) -> set[str]: ...
 
@@ -75,7 +75,8 @@ class RiskScorer:
                 vuln_ids.add(advisory.id)
                 cvss_sum += advisory.cvss_score or 0.0
                 for cve in advisory.cve_ids:
-                    epss_sum += self._exploitability.epss(cve)
+                    score = self._exploitability.epss_score(cve)
+                    epss_sum += score.epss if score else 0.0
                     kev_hits += cve in kev
         return SbomRisk(
             components=len(components),

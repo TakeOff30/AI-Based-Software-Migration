@@ -10,7 +10,7 @@ exactly as they stood when the snapshot was taken.
 from __future__ import annotations
 
 import logging
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 
 import httpx
 from pydantic import BaseModel, Field
@@ -39,6 +39,25 @@ class Advisory(BaseModel):
     @property
     def cve_ids(self) -> list[str]:
         return [alias for alias in self.aliases if alias.startswith("CVE-")]
+
+
+class Vulnerability(BaseModel):
+    """One flaw, merged across the advisory records that name each other as aliases.
+
+    GHSA and PYSEC often record the same flaw, so counting records counts it twice.
+    """
+
+    #: The lowest CVE id, else the lowest record id.
+    id: str
+    record_ids: list[str]
+    cve_ids: list[str] = Field(default_factory=list)
+    #: `unknown` when no record of the flaw has a range this ecosystem can compare.
+    status: Literal["open", "unknown"]
+
+    @property
+    def malicious(self) -> bool:
+        """An OpenSSF malicious-packages report, published in OSV under `MAL-` ids."""
+        return any(record_id.startswith("MAL-") for record_id in self.record_ids)
 
 
 def _cvss_score(severities: Iterable[dict]) -> float | None:
@@ -124,6 +143,48 @@ class OSVService:
             if any(self._affects(entry, ref.version) for entry in entries)
         ]
 
+    def vulnerabilities_on(self, ref: PackageRef) -> list[Vulnerability]:
+        """Distinct flaws open on `ref.version`, plus those no record lets us evaluate.
+
+        A flaw is open when any record that can be evaluated says so. A record whose
+        boundary cannot be compared (PYSEC's `last_affected: 2.10.0-NA`) has no say,
+        so the GHSA record of the same flaw decides.
+        """
+        if ref.version is None:
+            raise ValueError(f"vulnerabilities_on needs a pinned version, got {ref.name!r}")
+
+        pairs = self._relevant_entries(ref.name)
+        status_by_id = {
+            vuln.get("id", ""): self._record_status(entries, ref.version) for vuln, entries in pairs
+        }
+        found = []
+        for group in _group_by_alias([vuln for vuln, _ in pairs]):
+            statuses = [status_by_id[vuln.get("id", "")] for vuln in group]
+            if True in statuses:
+                status = "open"
+            elif False in statuses:
+                continue
+            else:
+                status = "unknown"
+            record_ids = sorted(vuln.get("id", "") for vuln in group)
+            cve_ids = sorted(
+                {
+                    name
+                    for vuln in group
+                    for name in [vuln.get("id", ""), *(vuln.get("aliases") or [])]
+                    if name.startswith("CVE-")
+                }
+            )
+            found.append(
+                Vulnerability(
+                    id=cve_ids[0] if cve_ids else record_ids[0],
+                    record_ids=record_ids,
+                    cve_ids=cve_ids,
+                    status=status,
+                )
+            )
+        return sorted(found, key=lambda vulnerability: vulnerability.id)
+
     def fixed_versions_after(self, ref: PackageRef) -> list[str]:
         """Clean releases newer than `ref.version`, when `ref.version` is vulnerable.
 
@@ -154,16 +215,29 @@ class OSVService:
         return sorted(clean, key=self._ecosystem.version_key)
 
     def _affects(self, entry: dict, version: str) -> bool:
+        return self._status(entry, version) is True
+
+    def _record_status(self, entries: list[dict], version: str) -> bool | None:
+        statuses = [self._status(entry, version) for entry in entries]
+        if True in statuses:
+            return True
+        return None if None in statuses else False
+
+    def _status(self, entry: dict, version: str) -> bool | None:
+        """Whether `entry` affects `version`; None when none of its ranges can be compared."""
         versions = entry.get("versions")
         if versions:
             return version in versions
-        return any(
+        statuses = [
             self._in_range(range_.get("events", []), version)
             for range_ in entry.get("ranges", [])
             if range_.get("type") in _ORDERED_RANGE_TYPES
-        )
+        ]
+        if True in statuses:
+            return True
+        return False if False in statuses else None
 
-    def _in_range(self, events: list[dict], version: str) -> bool:
+    def _in_range(self, events: list[dict], version: str) -> bool | None:
         key = self._ecosystem.version_key
         target = key(version)
 
@@ -171,6 +245,8 @@ class OSVService:
         for event in events:
             for kind, order in (("introduced", 0), ("fixed", 1), ("last_affected", 2)):
                 if kind in event:
+                    if not self._ecosystem.is_comparable(str(event[kind])):
+                        return None
                     boundaries.append((key(str(event[kind])), order))
 
         affected = False
@@ -182,6 +258,19 @@ class OSVService:
             elif order == 2 and boundary < target:
                 affected = False
         return affected
+
+
+def _group_by_alias(vulns: list[dict]) -> list[list[dict]]:
+    """Records that share an id or alias, transitively, form one group."""
+    groups: list[tuple[set[str], list[dict]]] = []
+    for vuln in vulns:
+        names = {vuln.get("id", ""), *(vuln.get("aliases") or [])}
+        touching = [group for group in groups if group[0] & names]
+        merged_names = names.union(*(group_names for group_names, _ in touching))
+        merged = [record for _, records in touching for record in records] + [vuln]
+        groups = [group for group in groups if all(group is not t for t in touching)]
+        groups.append((merged_names, merged))
+    return [records for _, records in groups]
 
 
 def _fixed_versions(entries: list[dict]) -> list[str]:
