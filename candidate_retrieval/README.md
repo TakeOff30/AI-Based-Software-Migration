@@ -116,6 +116,13 @@ The pipeline does not guarantee safety. It reports measured columns.
    `starlette.responses.HTMLResponse`. The surface leaves out
    copies of other libraries the candidate ships under a `vendor` or `vendored`
    package (dynaconf bundles ruamel.yaml and scored 1.0 against PyYAML through it).
+   Re-exports count as the candidate's API: `fastapi.responses.RedirectResponse` is
+   Starlette's class. The candidate is installed with its dependencies (wheels only, so
+   no dependency's build script runs; without dependencies if that fails), and when a
+   re-export points into a package griffe has not loaded, that package is loaded and the
+   surface collected again, up to three packages deep. An imported name is public when
+   the module lists it in `__all__` or imports it as `from x import Y as Y`
+   (`griffe-public-redundant-aliases`). FastAPI 0.143.0 went from 923 objects to 5,268.
    Each `ApiObject` holds the path, kind, parameter names, a signature such as
    `(code, *args, **kwargs)` and the first paragraph of its docstring, all read
    statically. Surfaces recorded before October 2026 have empty signatures and

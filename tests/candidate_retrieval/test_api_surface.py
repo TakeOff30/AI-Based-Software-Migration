@@ -281,6 +281,52 @@ class TestPyPIApiSurface:
 
         assert commands[0][-3:] == ["--python-version", "3.14", "quart==0.23.1"]
 
+    def test_names_re_exported_from_a_dependency_are_part_of_the_surface(self, tmp_path):
+        """`fastapi.responses.RedirectResponse` is Starlette's class, re-exported."""
+        site = tmp_path / "site"
+        (site / "upstream").mkdir(parents=True)
+        (site / "upstream" / "__init__.py").write_text("", encoding="utf-8")
+        (site / "upstream" / "responses.py").write_text(
+            'class RedirectResponse:\n    """Redirect to a URL."""\n\n'
+            "    def __init__(self, url, status_code=307):\n        self.url = url\n",
+            encoding="utf-8",
+        )
+        (site / "wrapper").mkdir()
+        (site / "wrapper" / "__init__.py").write_text(
+            "from upstream.responses import RedirectResponse as RedirectResponse\n", encoding="utf-8"
+        )
+
+        surface = self.provider(tmp_path, "wrapper").surface_from_path(
+            site, PyPIEcosystem().ref("wrapper", "1.0")
+        )
+
+        assert surface["wrapper.RedirectResponse"].kind == "class"
+        assert surface["wrapper.RedirectResponse"].docstring == "Redirect to a URL."
+        assert surface["wrapper.RedirectResponse"].signature == "(url, status_code)"
+        assert not any(path.startswith("upstream") for path in surface)
+
+    def test_dependencies_are_installed_as_wheels_before_falling_back_to_no_deps(
+        self, tmp_path, monkeypatch
+    ):
+        import subprocess
+
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            if "--no-deps" not in command:
+                raise subprocess.CalledProcessError(1, "uv", stderr="conflict")
+
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
+        monkeypatch.setattr("candidate_retrieval.services.api_surface.subprocess.run", run)
+
+        self.provider(tmp_path, "fastapi").surface(PyPIEcosystem().ref("fastapi", "0.143.0"))
+
+        assert "--no-deps" not in commands[0] and "--only-binary" in commands[0]
+        assert "--no-deps" in commands[1]
+
 
 @pytest.mark.parametrize(
     "requires_python,running,expected",

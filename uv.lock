@@ -20,6 +20,7 @@ dependencies = [
     { name = "ddgs" },
     { name = "deepagents" },
     { name = "griffe" },
+    { name = "griffe-public-redundant-aliases" },
     { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-ollama" },
@@ -48,6 +49,7 @@ requires-dist = [
     { name = "ddgs", specifier = ">=9.13.0" },
     { name = "deepagents", specifier = ">=0.6.2" },
     { name = "griffe", specifier = ">=1.5" },
+    { name = "griffe-public-redundant-aliases", specifier = ">=0.3.2" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "langchain", specifier = ">=1.2.17" },
     { name = "langchain-ollama", specifier = ">=1.1.0" },
@@ -498,7 +500,7 @@ resolution-markers = [
     "python_full_version < '3.12'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/58/01/1253e6698a07380cd31a736d248a3f2a50a7c88779a1813da27503cadc2a/contourpy-1.3.3.tar.gz", hash = "sha256:083e12155b210502d0bca491432bb04d56dc3432f95a979b429f2848c3dbe880", size = 13466174, upload-time = "2025-07-26T12:03:12.549Z" }
 wheels = [
@@ -585,7 +587,7 @@ resolution-markers = [
     "python_full_version == '3.12.*'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/83/5a/a55177dd22553a277388e8a1b3220e92de91bacb28356cdc73caa240121d/contourpy-1.4.0.tar.gz", hash = "sha256:20156f5a1ac4f8ce02656e39a61e82164a3d359796dc8026f75b062783d500e1", size = 13323726, upload-time = "2026-09-11T19:05:05.808Z" }
 wheels = [
@@ -1027,6 +1029,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d5/03/75ca4d08a7eff164292d42cf72c7c510423b3414e66205f0ba5b35ad3034/griffe-2.3.0.tar.gz", hash = "sha256:aa5634c0d7802583ecd29a7fe335c02d462ffdf5ce8f51426a3d326f374e6d93", size = 247493, upload-time = "2026-09-04T15:08:15.364Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/61/f9/8bfacdb992aed404a3a53694689759841635bce93b86ddb621c1d7f2558c/griffe-2.3.0-py3-none-any.whl", hash = "sha256:92a41ff72eb1eb316cdcb7248a608f1313f9fbc6e35d5cffa5cf7c813b7db70b", size = 5072, upload-time = "2026-09-04T15:08:14.074Z" },
+]
+
+[[package]]
+name = "griffe-public-redundant-aliases"
+version = "0.3.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "griffelib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/48/4753cc471252ea776f8981b2eff8d5835c966d574bd0fbcd0ffd8433ae19/griffe_public_redundant_aliases-0.3.2.tar.gz", hash = "sha256:718214549788b7a958e47a147c4aec90907651836abaab2f079802290e1b422c", size = 30096, upload-time = "2026-10-06T09:07:24.715Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f3/6c/314113b858242cf49a9fd93dc8da5ef6dbb3aab23fa2bcaef8d20a268f3f/griffe_public_redundant_aliases-0.3.2-py3-none-any.whl", hash = "sha256:d8d2d8a2b899f83b16da48350affcf331c202f2fa656904218cb47d951866feb", size = 9150, upload-time = "2026-10-06T09:07:23.445Z" },
 ]
 
 [[package]]

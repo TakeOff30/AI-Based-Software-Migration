@@ -21,6 +21,7 @@ dependencies = [
     "bm25s>=0.2",
     "langchain-openai>=1.6.2",
     "matplotlib>=3.11.2",
+    "griffe-public-redundant-aliases>=0.3.2",
 ]
 
 [build-system]

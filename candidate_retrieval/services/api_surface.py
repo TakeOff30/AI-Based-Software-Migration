@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from griffe import AliasResolutionError
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
@@ -138,16 +139,37 @@ class PyPIApiSurface:
         """Public API of `ref` as installed under `search_path`. Static, no import."""
         import griffe
 
-        surface: dict[str, dict] = {}
+        loader = griffe.GriffeLoader(
+            search_paths=[str(search_path)],
+            allow_inspection=False,
+            # `from starlette.responses import RedirectResponse as RedirectResponse` is a
+            # public re-export; griffe alone treats every imported name as private.
+            extensions=griffe.load_extensions("griffe_public_redundant_aliases"),
+        )
+        modules = []
         for root in self._ecosystem.code_prefixes(ref):
             try:
-                module = griffe.load(
-                    root, search_paths=[str(search_path)], allow_inspection=False
-                )
+                modules.append(loader.load(root))
             except Exception as exc:
                 logger.warning("griffe could not load %s: %s", root, exc)
-                continue
-            _collect(module, surface)
+
+        # A re-export (`fastapi.responses.RedirectResponse`) resolves only once the
+        # package it points into (`starlette`) is loaded, which may re-export further.
+        loaded: set[str] = set()
+        for _ in range(_REEXPORT_DEPTH):
+            surface: dict[str, dict] = {}
+            unresolved: set[str] = set()
+            for module in modules:
+                _collect(module, surface, unresolved)
+            pending = unresolved - loaded
+            if not pending:
+                break
+            for package in pending:
+                loaded.add(package)
+                try:
+                    loader.load(package)
+                except Exception:
+                    logger.info("re-exported package %s is not installed", package)
         return _as_surface(surface)
 
     def _extract(self, ref: PackageRef) -> dict:
@@ -194,10 +216,16 @@ def _requires_python(name: str, version: str, *, timeout: float = 20.0) -> str |
 #: Wheels first: a released sdist may no longer build against current toolchains
 #: (PyYAML 5.4 fails on Cython 3), and a wheel is what users would install anyway.
 #: Source builds stay as a fallback for packages that publish no wheel.
+#: Dependencies are installed so re-exports can be resolved; wheels only, so no
+#: build script of an untrusted dependency runs. Without them, the candidate alone.
 _INSTALL_STRATEGIES = (
-    ("wheel", ["--only-binary", ":all:"]),
-    ("source", []),
+    ("wheel with dependencies", ["--only-binary", ":all:"]),
+    ("wheel", ["--no-deps", "--only-binary", ":all:"]),
+    ("source", ["--no-deps"]),
 )
+
+#: How many packages deep a chain of re-exports is followed.
+_REEXPORT_DEPTH = 3
 
 
 def _install_for_inspection(
@@ -207,7 +235,7 @@ def _install_for_inspection(
     for name, extra_args in _INSTALL_STRATEGIES:
         try:
             subprocess.run(
-                ["uv", "pip", "install", "--no-deps", "--target", target, *extra_args, *for_python, requirement],
+                ["uv", "pip", "install", "--target", target, *extra_args, *for_python, requirement],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -223,8 +251,11 @@ def _install_for_inspection(
     return False
 
 
-def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:
-    """Walk public members, recording paths, kinds, parameters and docstring summaries."""
+def _collect(obj, surface: dict[str, dict], unresolved: set[str], depth: int = 0) -> None:
+    """Walk public members, recording paths, kinds, parameters and docstring summaries.
+
+    Adds to `unresolved` the top-level package of every re-export whose target is not loaded.
+    """
     if depth > 4:
         return
     for member in obj.all_members.values():
@@ -241,7 +272,9 @@ def _collect(obj, surface: dict[str, dict], depth: int = 0) -> None:
                 "docstring": _summary(member.docstring.value if member.docstring else ""),
             }
             if kind in {"module", "class"}:
-                _collect(member, surface, depth + 1)
+                _collect(member, surface, unresolved, depth + 1)
+        except AliasResolutionError:
+            unresolved.add(member.target_path.split(".")[0])
         except Exception:
             continue
 
