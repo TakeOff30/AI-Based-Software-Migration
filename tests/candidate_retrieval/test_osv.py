@@ -205,6 +205,89 @@ class TestSaferVersions:
         assert osv.fixed_versions_after(PyPIEcosystem().ref("x", "2.0")) == []
 
 
+def _record(record_id, aliases, events, name="apache-airflow"):
+    return {
+        "id": record_id,
+        "aliases": aliases,
+        "affected": [
+            {
+                "package": {"name": name, "ecosystem": "PyPI"},
+                "ranges": [{"type": "ECOSYSTEM", "events": events}],
+            }
+        ],
+    }
+
+
+# The same flaw recorded twice; PYSEC closes its range with a boundary PEP 440 cannot parse.
+AIRFLOW_PAYLOAD = {
+    "vulns": [
+        _record(
+            "GHSA-airf",
+            ["CVE-2024-45498", "PYSEC-2024-266"],
+            [{"introduced": "0"}, {"fixed": "2.10.1"}],
+        ),
+        _record(
+            "PYSEC-2024-266",
+            ["CVE-2024-45498", "GHSA-airf"],
+            [{"introduced": "0"}, {"last_affected": "2.10.0-NA"}],
+        ),
+    ]
+}
+
+
+class TestVulnerabilities:
+    def test_records_sharing_an_alias_are_one_vulnerability_named_by_its_cve(self, tmp_path):
+        osv, _ = service(tmp_path, AIRFLOW_PAYLOAD)
+
+        found = osv.vulnerabilities_on(PyPIEcosystem().ref("apache-airflow", "2.9.0"))
+
+        assert [v.id for v in found] == ["CVE-2024-45498"]
+        assert found[0].record_ids == ["GHSA-airf", "PYSEC-2024-266"]
+        assert found[0].status == "open"
+
+    def test_an_unparseable_boundary_defers_to_the_record_that_can_be_evaluated(self, tmp_path):
+        osv, _ = service(tmp_path, AIRFLOW_PAYLOAD)
+
+        assert osv.vulnerabilities_on(PyPIEcosystem().ref("apache-airflow", "3.3.2")) == []
+        assert osv.open_vulns(PyPIEcosystem().ref("apache-airflow", "3.3.2")) == []
+
+    def test_a_vulnerability_no_record_can_evaluate_is_unknown_not_open(self, tmp_path):
+        payload = {"vulns": [AIRFLOW_PAYLOAD["vulns"][1]]}
+        osv, _ = service(tmp_path, payload)
+
+        found = osv.vulnerabilities_on(PyPIEcosystem().ref("apache-airflow", "3.3.2"))
+
+        assert [(v.id, v.status) for v in found] == [("CVE-2024-45498", "unknown")]
+
+    def test_an_unparseable_boundary_does_not_block_a_clean_release(self, tmp_path):
+        osv, _ = service(tmp_path, AIRFLOW_PAYLOAD)
+
+        safer = osv.fixed_versions_after(PyPIEcosystem().ref("apache-airflow", "2.9.0"))
+
+        assert safer == ["2.10.1"]
+
+    def test_a_vulnerability_without_a_cve_is_named_by_its_lowest_record_id(self, tmp_path):
+        payload = {
+            "vulns": [
+                _record("PYSEC-2", ["GHSA-1"], [{"introduced": "0"}], name="x"),
+                _record("GHSA-1", ["PYSEC-2"], [{"introduced": "0"}], name="x"),
+            ]
+        }
+        osv, _ = service(tmp_path, payload)
+
+        found = osv.vulnerabilities_on(PyPIEcosystem().ref("x", "1.0"))
+
+        assert [(v.id, v.cve_ids) for v in found] == [("GHSA-1", [])]
+
+    def test_a_malicious_package_report_is_flagged(self, tmp_path):
+        payload = {"vulns": [_record("MAL-2025-1", [], [{"introduced": "0"}], name="x")]}
+        osv, _ = service(tmp_path, payload)
+
+        found = osv.vulnerabilities_on(PyPIEcosystem().ref("x", "1.0"))
+
+        assert found[0].malicious
+
+
 class TestMaven:
     def test_queries_osv_with_group_and_artifact(self, tmp_path):
         payload = {

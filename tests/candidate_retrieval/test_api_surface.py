@@ -2,13 +2,16 @@ from pathlib import Path
 
 import pytest
 
-from candidate_retrieval.ecosystems import PyPIEcosystem
+from candidate_retrieval.ecosystems import MavenEcosystem, PackageRef, PyPIEcosystem
 from candidate_retrieval.services.api_surface import (
+    MavenJarClassLister,
     ApiObject,
     PyPIApiSurface,
     coverage,
     matches,
+    library_members,
     parse_javap,
+    python_version_for,
     verify_mapping,
 )
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
@@ -57,6 +60,42 @@ class TestCoverage:
 
     def test_an_empty_surface_covers_nothing(self):
         assert coverage(["read_csv"], {}) == 0.0
+
+    def test_a_method_of_a_class_does_not_cover_a_module_level_member(self):
+        """`yaml.dump` is a module function; `numpy.bool.dump` pickles an array."""
+        surface = {
+            "numpy.bool": ApiObject("numpy.bool", "class"),
+            "numpy.bool.dump": ApiObject("numpy.bool.dump", "function"),
+            "numpy.load": ApiObject("numpy.load", "function"),
+        }
+
+        assert coverage(["dump", "load"], surface) == 0.5
+
+    def test_a_qualified_member_matches_the_same_path_under_any_module(self):
+        """FastAPI's `responses.HTMLResponse` is Starlette's, re-exported."""
+        surface = {
+            "starlette.responses": ApiObject("starlette.responses", "module"),
+            "starlette.responses.HTMLResponse": ApiObject("starlette.responses.HTMLResponse", "class"),
+            "litestar.Response.HTMLResponse": ApiObject("litestar.Response.HTMLResponse", "attribute"),
+        }
+
+        assert coverage(["responses.HTMLResponse"], surface) == 1.0
+        assert coverage(["Response.HTMLResponse"], surface) == 1.0
+        assert coverage(["HTMLResponse"], {"litestar.Response.HTMLResponse": surface["litestar.Response.HTMLResponse"],
+                                           "litestar.Response": ApiObject("litestar.Response", "class")}) == 0.0
+
+    def test_a_vendored_copy_of_another_library_is_not_the_candidates_api(self):
+        """dynaconf ships ruamel.yaml under `dynaconf.vendor`, which made it a 1.0 match for PyYAML."""
+        surface = {
+            path: ApiObject(path, "function")
+            for path in (
+                "dynaconf.vendor.ruamel.yaml.main.safe_load",
+                "botocore.vendored.requests.get",
+                "dynaconf.DataDict.get",
+            )
+        }
+
+        assert coverage(["safe_load", "get"], surface) == 0.5
 
 
 class TestVerifyMapping:
@@ -118,7 +157,12 @@ FAKE_PACKAGE = '''
 CONSTANT = 3
 
 
-def read_table(source, *, lazy=False):
+def read_table(source, *rest, lazy=False, **options):
+    """Read a table from
+    `source`.
+
+    Longer notes that are not part of the summary.
+    """
     return source
 
 
@@ -127,6 +171,11 @@ def _private():
 
 
 class Frame:
+    """A table."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
     def filter(self, predicate):
         return self
 '''
@@ -157,8 +206,19 @@ class TestPyPIApiSurface:
         )
 
         assert surface["fakelib.read_table"].kind == "function"
-        assert surface["fakelib.read_table"].parameters == ("source", "lazy")
+        assert surface["fakelib.read_table"].parameters == ("source", "rest", "lazy", "options")
         assert "fakelib.CONSTANT" in surface
+
+    def test_records_the_signature_and_the_docstring_summary(self, tmp_path, installed):
+        surface = self.provider(tmp_path, "fakelib").surface_from_path(
+            installed, PyPIEcosystem().ref("fakelib", "1.0")
+        )
+
+        assert surface["fakelib.read_table"].signature == "(source, *rest, lazy, **options)"
+        assert surface["fakelib.read_table"].docstring == "Read a table from `source`."
+        assert surface["fakelib.Frame"].signature == "(rows)"
+        assert surface["fakelib.Frame"].docstring == "A table."
+        assert surface["fakelib.CONSTANT"].signature == ""
 
     def test_descends_into_classes(self, tmp_path, installed):
         surface = self.provider(tmp_path, "fakelib").surface_from_path(
@@ -183,9 +243,20 @@ class TestPyPIApiSurface:
             == {}
         )
 
+    def test_a_surface_recorded_before_docstrings_still_loads(self, tmp_path):
+        store = SnapshotStore(root=tmp_path, snapshot_id="s", mode=SnapshotMode.RECORD)
+        store.fetch("api_surface", "pypi/old@1.0", lambda: {"old.f": {"kind": "function", "parameters": ["x"]}})
+
+        surface = PyPIApiSurface(PyPIEcosystem(), store).surface(PyPIEcosystem().ref("old", "1.0"))
+
+        assert surface["old.f"] == ApiObject("old.f", "function", ("x",))
+
     def test_a_failed_install_yields_an_empty_surface(self, tmp_path, monkeypatch):
         import subprocess
 
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
         monkeypatch.setattr(
             "candidate_retrieval.services.api_surface.subprocess.run",
             lambda *a, **k: (_ for _ in ()).throw(
@@ -195,3 +266,218 @@ class TestPyPIApiSurface:
 
         provider = self.provider(tmp_path, "fakelib")
         assert provider.surface(PyPIEcosystem().ref("nonexistent-xyz", "9.9.9")) == {}
+
+    def test_a_release_for_a_newer_python_is_installed_for_that_python(self, tmp_path, monkeypatch):
+        """quart 0.23.1 needs Python >= 3.13; griffe never imports it, so 3.12 can read it."""
+        commands = []
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: ">=3.13"
+        )
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface.subprocess.run",
+            lambda command, **kwargs: commands.append(command),
+        )
+
+        self.provider(tmp_path, "quart").surface(PyPIEcosystem().ref("quart", "0.23.1"))
+
+        assert commands[0][-3:] == ["--python-version", "3.14", "quart==0.23.1"]
+
+    def test_names_re_exported_from_a_dependency_are_part_of_the_surface(self, tmp_path):
+        """`fastapi.responses.RedirectResponse` is Starlette's class, re-exported."""
+        site = tmp_path / "site"
+        (site / "upstream").mkdir(parents=True)
+        (site / "upstream" / "__init__.py").write_text("", encoding="utf-8")
+        (site / "upstream" / "responses.py").write_text(
+            'class RedirectResponse:\n    """Redirect to a URL."""\n\n'
+            "    def __init__(self, url, status_code=307):\n        self.url = url\n",
+            encoding="utf-8",
+        )
+        (site / "wrapper").mkdir()
+        (site / "wrapper" / "__init__.py").write_text(
+            "from upstream.responses import RedirectResponse as RedirectResponse\n", encoding="utf-8"
+        )
+
+        surface = self.provider(tmp_path, "wrapper").surface_from_path(
+            site, PyPIEcosystem().ref("wrapper", "1.0")
+        )
+
+        assert surface["wrapper.RedirectResponse"].kind == "class"
+        assert surface["wrapper.RedirectResponse"].docstring == "Redirect to a URL."
+        assert surface["wrapper.RedirectResponse"].signature == "(url, status_code)"
+        assert not any(path.startswith("upstream") for path in surface)
+
+    def test_a_package_that_imports_itself_is_not_walked_again(self, tmp_path):
+        """litellm/main.py has `import litellm`, which gave 19,034 `litellm.litellm...` paths."""
+        site = tmp_path / "site"
+        (site / "pkg").mkdir(parents=True)
+        (site / "pkg" / "__init__.py").write_text("from pkg.main import *\n", encoding="utf-8")
+        (site / "pkg" / "main.py").write_text(
+            "import pkg as pkg\n\n__all__ = ['pkg', 'complete']\n\ndef complete(model):\n    return model\n",
+            encoding="utf-8",
+        )
+
+        surface = self.provider(tmp_path, "pkg").surface_from_path(site, PyPIEcosystem().ref("pkg", "1.0"))
+
+        assert "pkg.main.complete" in surface
+        assert not any(path.startswith(("pkg.pkg.", "pkg.main.pkg.")) for path in surface)
+
+    def test_imported_names_are_only_kept_when_asked_for(self, tmp_path):
+        """Flask 0.10.1 has `from werkzeug.exceptions import abort`: used as Flask's, not re-exported."""
+        site = tmp_path / "site"
+        (site / "upstream").mkdir(parents=True)
+        (site / "upstream" / "__init__.py").write_text(
+            'def abort(code):\n    """Raise an HTTPException."""\n', encoding="utf-8"
+        )
+        (site / "wrapper").mkdir()
+        (site / "wrapper" / "__init__.py").write_text(
+            "from upstream import abort\nfrom typing import Any\n", encoding="utf-8"
+        )
+        provider = self.provider(tmp_path, "wrapper")
+        ref = PyPIEcosystem().ref("wrapper", "1.0")
+
+        assert "wrapper.abort" not in provider.surface_from_path(site, ref)
+        with_imports = provider.surface_from_path(site, ref, include_imported=True)
+        assert with_imports["wrapper.abort"].docstring == "Raise an HTTPException."
+
+    def test_dependencies_are_installed_as_wheels_before_falling_back_to_no_deps(
+        self, tmp_path, monkeypatch
+    ):
+        import subprocess
+
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            if "--no-deps" not in command:
+                raise subprocess.CalledProcessError(1, "uv", stderr="conflict")
+
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
+        monkeypatch.setattr("candidate_retrieval.services.api_surface.subprocess.run", run)
+
+        self.provider(tmp_path, "fastapi").surface(PyPIEcosystem().ref("fastapi", "0.143.0"))
+
+        assert "--no-deps" not in commands[0] and "--only-binary" in commands[0]
+        assert "--no-deps" in commands[1]
+
+    def test_a_package_without_wheels_is_built_from_source_with_wheel_only_dependencies(
+        self, tmp_path, monkeypatch
+    ):
+        """Flask 0.10.1 is an sdist; its `abort` is Werkzeug's, so Werkzeug must be there."""
+        import subprocess
+
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            if len(commands) < 3:
+                raise subprocess.CalledProcessError(1, "uv", stderr="no wheel")
+
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._requires_python", lambda name, version: None
+        )
+        monkeypatch.setattr("candidate_retrieval.services.api_surface.subprocess.run", run)
+
+        self.provider(tmp_path, "flask").surface(PyPIEcosystem().ref("flask", "0.10.1"))
+
+        source_build = commands[2]
+        assert source_build[source_build.index("--no-binary") + 1] == "flask"
+        assert "--only-binary" in source_build and "--no-deps" not in source_build
+
+
+@pytest.mark.parametrize(
+    "requires_python,running,expected",
+    [
+        (None, "3.12.14", None),
+        (">=3.8", "3.12.14", None),
+        (">=3.12.1", "3.12.14", None),
+        (">=3.13", "3.12.14", "3.14"),
+        (">=3.8,<3.12", "3.12.14", "3.11"),
+        ("not a specifier", "3.12.14", None),
+    ],
+)
+def test_python_version_for_a_release_is_only_set_when_the_running_one_is_excluded(
+    requires_python, running, expected
+):
+    assert python_version_for(requires_python, running) == expected
+
+
+def _jar(*entries: str) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, b"")
+    return buffer.getvalue()
+
+
+class TestMavenJarClassLister:
+    HTTPCLIENT = PackageRef("maven", "org.apache.httpcomponents:httpclient", "4.5.13")
+
+    def test_code_prefixes_come_from_the_jar_and_replay_without_a_download(self, tmp_path, monkeypatch):
+        downloads = []
+
+        def download(coordinates, version):
+            downloads.append((coordinates, version))
+            return _jar(
+                "META-INF/MANIFEST.MF",
+                "org/apache/http/HttpEntity.class",
+                "org/apache/http/client/HttpClient.class",
+                "org/apache/http/impl/client/HttpClients.class",
+            )
+
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_jar", download)
+        record = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+        replay = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.REPLAY)
+
+        recorded = MavenEcosystem(class_lister=MavenJarClassLister(record)).code_prefixes(self.HTTPCLIENT)
+        replayed = MavenEcosystem(class_lister=MavenJarClassLister(replay)).code_prefixes(self.HTTPCLIENT)
+
+        assert recorded == replayed == ["org.apache.http"]
+        assert downloads == [("org.apache.httpcomponents:httpclient", "4.5.13")]
+
+    def test_a_missing_jar_fails_instead_of_recording_no_classes(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_jar", lambda *a: None)
+        store = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+
+        with pytest.raises(LookupError):
+            MavenJarClassLister(store).class_entries(self.HTTPCLIENT)
+
+        assert store.content_hashes() == {}
+
+
+LITELLM_SURFACE = {
+    "litellm": ApiObject("litellm", "module"),
+    "litellm.model_cost": ApiObject("litellm.model_cost", "attribute"),
+    "litellm.acompletion": ApiObject("litellm.acompletion", "function"),
+    "litellm.api": ApiObject("litellm.api", "module"),
+    "litellm.api.get": ApiObject("litellm.api.get", "function"),
+    "litellm.request": ApiObject("litellm.request", "attribute"),
+}
+
+
+@pytest.mark.parametrize(
+    "member,expected",
+    [
+        # `model_cost` is a dict; `items` is the dict's method, not litellm's API
+        ("model_cost.items", "model_cost"),
+        # `get` is a function of the `api` module
+        ("api.get", "api.get"),
+        # `form` is not a method of any built-in type, so it belongs to the library
+        ("request.form", "request.form"),
+        # nothing in the surface says what `unknown` is
+        ("unknown.keys", "unknown.keys"),
+        ("acompletion", "acompletion"),
+    ],
+)
+def test_a_built_in_method_called_on_a_library_attribute_is_not_a_member(member, expected):
+    assert library_members([member], LITELLM_SURFACE) == [expected]
+
+
+def test_members_that_collapse_into_the_same_attribute_are_counted_once():
+    members = ["model_cost", "model_cost.items", "model_cost.keys", "acompletion"]
+
+    assert library_members(members, LITELLM_SURFACE) == ["acompletion", "model_cost"]

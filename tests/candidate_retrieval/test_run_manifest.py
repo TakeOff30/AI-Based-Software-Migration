@@ -40,14 +40,13 @@ class TestRecording:
 
 class TestManifestContent:
     def test_pins_the_inputs_a_reader_needs_to_reproduce_the_run(self):
-        rec = recorder(corpus_id="pypi/2026-09-13", ranking_weights={"vd_cvss": 0.5})
+        rec = recorder(ranking_weights={"vd_cvss": 0.5})
         rec.set_store_hashes({"osv": "a" * 64})
 
         manifest = rec.finish()
 
         assert manifest.snapshot_id == "2026-09-13"
         assert manifest.mode == SnapshotMode.REPLAY
-        assert manifest.corpus_id == "pypi/2026-09-13"
         assert manifest.model == "test-model"
         assert manifest.store_hashes == {"osv": "a" * 64}
         assert manifest.ranking_weights == {"vd_cvss": 0.5}

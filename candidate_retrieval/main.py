@@ -1,7 +1,11 @@
+from __future__ import annotations
+
 import argparse
+import hashlib
 import json
 import logging
 import os
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -14,29 +18,42 @@ from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
 from candidate_retrieval.datasets import FusedPairIndex, load_package_to_import
 from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
 from candidate_retrieval.datasets.import_map import SALM_IMPORT_MAP
-from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, for_name
-from candidate_retrieval.graph.keyword_extractor import extract_keywords
+from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, PackageRef, for_name
 from candidate_retrieval.pipeline import CandidateRetrievalPipeline
+from candidate_retrieval.providers import (
+    LibrariesIoProvider,
+    OsvVersionProvider,
+    PriorProvider,
+)
 from candidate_retrieval.ranking import (
+    AdvisoryScreen,
     AnalogicalGate,
-    EmptyPrior,
     FeatureCollector,
+    RankingConfig,
     SecurityScorer,
+)
+from candidate_retrieval.ranking.api_mapping import (
+    LlmMappingChooser,
+    MappingChooser,
+    SentenceTransformerEmbedder,
+    ShortlistApiMapper,
 )
 from candidate_retrieval.ranking.config import load_ranking_config
 from candidate_retrieval.services import (
     DepsDevService,
     ExploitabilityService,
+    LibrariesIoService,
     MavenApiSurface,
+    MavenJarClassLister,
     OSVService,
     PyPIApiSurface,
     RegistryService,
-    search_libraries,
+    ScorecardService,
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
-from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
+from utils.agent_utils import make_chat_model
+from utils.llm_config import load_llm_settings
 from utils.log_redaction import install_secret_redaction
-from tools.search_backend import set_search_backend
 
 logging.basicConfig(
     level=logging.INFO,
@@ -71,13 +88,13 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--snapshot-id",
         default=date.today().isoformat(),
-        help="Names the snapshot and the corpus a run reads (default: today).",
+        help="Names the snapshot a run reads and records (default: today).",
     )
     parser.add_argument(
         "--snapshot-dir",
         type=Path,
         default=DEFAULT_SNAPSHOT_DIR,
-        help="Root holding recorded lookups and frozen corpora.",
+        help="Root holding recorded lookups.",
     )
     parser.add_argument(
         "--manifest",
@@ -104,54 +121,81 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _load_prior(args: argparse.Namespace):
-    """The prior is a gate feature and a tie-break, never a requirement.
+def _load_prior(args: argparse.Namespace) -> FusedPairIndex:
+    """The prior is a candidate source and a tie-break, never a requirement.
 
-    Its absence is a supported configuration, not an error: a pair with no recorded
-    migration history is exactly the cold-start case web discovery exists to cover.
+    Its absence is a supported configuration, not an error: an empty index proposes
+    nothing and gives every pair zero support, which is the cold-start case.
     """
     path = Path(args.data_dir) / PRIOR_FILENAME
     if args.no_prior or not path.exists():
         logger.info("Running without a co-migration prior (%s)", path)
-        return EmptyPrior()
+        return FusedPairIndex()
 
     prior = FusedPairIndex.load(path)
     logger.info("Loaded co-migration prior: %s", prior.stats())
     return prior
 
 
-def _load_import_map(args: argparse.Namespace) -> dict[str, str]:
-    path = Path(args.data_dir) / "salmc" / SALM_IMPORT_MAP
+def load_import_map(data_dir: Path) -> dict[str, str]:
+    path = Path(data_dir) / "salmc" / SALM_IMPORT_MAP
     return load_package_to_import(path) if path.exists() else {}
 
 
-def _codeql_rows(args: argparse.Namespace, ecosystem: Ecosystem, ref) -> list[dict[str, str]]:
+def _clean_head(repo: Path | str) -> str | None:
+    """The commit `repo` is checked out at, or None when its tree differs from that commit."""
+
+    def git(*args: str) -> str:
+        # The repo is often mounted into a container whose user does not own it.
+        return subprocess.run(
+            ["git", "-c", f"safe.directory={Path(repo).resolve()}", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    try:
+        head, changes = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        logger.warning("No git commit for %s (%s)", repo, exc)
+        return None
+    return None if changes else head
+
+
+def recorded_codeql_rows(
+    analyzer: CodeQLAnalyzer,
+    ecosystem: Ecosystem,
+    ref: PackageRef,
+    repo: Path | str,
+    store: SnapshotStore,
+) -> list[dict[str, str]]:
+    """CodeQL usage rows, kept in the snapshot store per commit and query.
+
+    Java extraction downloads dependency jars from Maven Central, so the rows depend on
+    the network like any registry lookup. A repo with uncommitted changes is analysed
+    fresh and not recorded, because no commit names what was analysed.
+    """
+    prefixes = ecosystem.code_prefixes(ref)
+    logger.info("CodeQL analysis repo=%s prefixes=%s", repo, prefixes)
+
+    def analyse() -> list[dict[str, str]]:
+        return analyzer.analyse(repo, prefixes, label=ref.name)
+
+    commit = _clean_head(repo)
+    if commit is None:
+        logger.info("CodeQL rows for %s are not recorded: no clean commit", repo)
+        return analyse()
+    query = hashlib.sha256(ecosystem.codeql_query(prefixes).encode("utf-8")).hexdigest()[:16]
+    return store.fetch("codeql", f"{ecosystem.name}/{commit}/{query}", analyse)
+
+
+def _codeql_rows(
+    args: argparse.Namespace, ecosystem: Ecosystem, ref: PackageRef, store: SnapshotStore
+) -> list[dict[str, str]]:
     if args.skip_codeql:
         logger.info("Skipping CodeQL analysis")
         return []
-
-    prefixes = ecosystem.code_prefixes(ref)
-    logger.info("CodeQL analysis repo=%s prefixes=%s", args.target_repo, prefixes)
-    return CodeQLAnalyzer(ecosystem).analyse(args.target_repo, prefixes, label=ref.name)
-
-
-def _corpus_dir(args: argparse.Namespace) -> Path:
-    return Path(args.snapshot_dir) / "corpus" / args.snapshot_id / args.ecosystem
-
-
-def _install_search_backend(args: argparse.Namespace) -> tuple[str | None, set[str] | None]:
-    """Point `web_search` at the frozen corpus when replaying.
-
-    Returns the corpus id for the manifest and the citable doc ids, or `(None, None)`
-    in live mode, where results carry no ids and citations cannot be verified.
-    """
-    if args.mode != SnapshotMode.REPLAY.value:
-        return None, None
-
-    corpus = FrozenCorpus.open(_corpus_dir(args))
-    set_search_backend(CorpusSearchBackend(corpus))
-    logger.info("Replaying against corpus %s (%d documents)", corpus.corpus_id, corpus.size)
-    return corpus.corpus_id, corpus.doc_ids
+    return recorded_codeql_rows(CodeQLAnalyzer(ecosystem), ecosystem, ref, args.target_repo, store)
 
 
 def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
@@ -160,71 +204,96 @@ def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
     return PyPIApiSurface(ecosystem, store)
 
 
+def _mapper(ecosystem: Ecosystem, store: SnapshotStore, api_surface, chooser: MappingChooser):
+    return ShortlistApiMapper(
+        ecosystem,
+        api_surface=api_surface,
+        store=store,
+        embedder=SentenceTransformerEmbedder(),
+        chooser=chooser,
+    )
+
+
+def build_pipeline(
+    ecosystem: Ecosystem,
+    store: SnapshotStore,
+    *,
+    prior: FusedPairIndex,
+    source_members: list[str],
+    config: RankingConfig,
+    mapping_chooser: MappingChooser,
+) -> CandidateRetrievalPipeline:
+    """The pipeline; `mapping_chooser` picks the API mappings of renamed members."""
+    osv = OSVService(ecosystem, store)
+    api_surface = _api_surface(ecosystem, store)
+    deps_dev = DepsDevService(ecosystem, store)
+    registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
+    advisories = AdvisoryScreen(osv=osv, exploitability=ExploitabilityService(store))
+    return CandidateRetrievalPipeline(
+        providers=[
+            OsvVersionProvider(ecosystem, osv, registry),
+            PriorProvider(ecosystem, prior),
+            LibrariesIoProvider(ecosystem, LibrariesIoService(ecosystem, store)),
+        ],
+        releases=registry,
+        gate=AnalogicalGate(
+            ecosystem,
+            api_surface=api_surface,
+            source_members=source_members,
+            prior=prior,
+            health=registry,
+            advisories=advisories,
+            dependencies=deps_dev,
+            config=config,
+            mapper=_mapper(ecosystem, store, api_surface, mapping_chooser),
+        ),
+        features=FeatureCollector(
+            ecosystem,
+            deps_dev=deps_dev,
+            scorecard=ScorecardService(store, deps_dev=deps_dev, registry=registry),
+        ),
+        ranker=SecurityScorer(config),
+        advisories=advisories,
+    )
+
+
 def main() -> int:
     args = _parse_args()
-    ecosystem = for_name(args.ecosystem, import_map=_load_import_map(args))
-    ref = ecosystem.ref(args.library_name, args.library_version)
-
-    corpus_id, known_evidence_ids = _install_search_backend(args)
     store = SnapshotStore(
         root=Path(args.snapshot_dir) / "store",
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
     )
+    ecosystem = for_name(
+        args.ecosystem,
+        import_map=load_import_map(args.data_dir),
+        class_lister=MavenJarClassLister(store),
+    )
+    ref = ecosystem.ref(args.library_name, args.library_version)
+
+    require_mapping_model(args.mode)
     ranking_config = load_ranking_config()
     recorder = ManifestRecorder(
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
-        model=os.getenv("MODEL", "unknown"),
-        corpus_id=corpus_id,
+        model=_configured_model(),
         ranking_weights=ranking_config.weight_values(),
     )
 
-    codeql_rows = _codeql_rows(args, ecosystem, ref)
+    codeql_rows = _codeql_rows(args, ecosystem, ref, store)
     logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
 
-    semantic, search_queries = extract_keywords(
-        codeql_rows, ref.name, args.library_version, k_queries=6
-    )
-    libraries_io_hits = search_libraries(
-        semantic.keywords, platform=ecosystem.libraries_io_platform
-    )
-
-    osv = OSVService(ecosystem, store)
-    deps_dev = DepsDevService(ecosystem, store)
-    registry = RegistryService(ecosystem, store, deps_dev=deps_dev)
-
-    pipeline = CandidateRetrievalPipeline(
+    pipeline = build_pipeline(
         ecosystem,
-        osv=osv,
-        gate=AnalogicalGate(
-            ecosystem,
-            api_surface=_api_surface(ecosystem, store),
-            source_members=[row["memberName"] for row in codeql_rows if row.get("memberName")],
-            prior=_load_prior(args),
-            health=registry,
-            config=ranking_config,
-        ),
-        features=FeatureCollector(
-            ecosystem,
-            osv=osv,
-            deps_dev=deps_dev,
-            exploitability=ExploitabilityService(store),
-        ),
-        ranker=SecurityScorer(ranking_config),
+        store,
+        prior=_load_prior(args),
+        source_members=ecosystem.used_members(codeql_rows, ref),
+        config=ranking_config,
+        mapping_chooser=mapping_chooser([recorder.callback_handler(stage="api_mapping")]),
     )
 
     try:
-        candidates = pipeline.run(
-            ref,
-            search_queries=search_queries,
-            libraries_io_hits=libraries_io_hits,
-            capabilities=semantic.capabilities,
-            codeql_rows=codeql_rows,
-            top_k=args.top_k,
-            known_evidence_ids=known_evidence_ids,
-            callbacks=[recorder.callback_handler(stage="candidate_retrieval")],
-        )
+        candidates = pipeline.run(ref, top_k=args.top_k)
     except Exception as exc:
         recorder.record_error(f"{type(exc).__name__}: {exc}")
         recorder.set_store_hashes(store.content_hashes())
@@ -234,24 +303,45 @@ def main() -> int:
     recorder.set_store_hashes(store.content_hashes())
     manifest_path = recorder.write(args.manifest or _default_manifest_path(args))
 
-    print(
-        json.dumps(
-            {
-                "ecosystem": ecosystem.name,
-                "source": {"name": ref.name, "version": args.library_version},
-                "snapshot_id": args.snapshot_id,
-                "corpus_id": corpus_id,
-                "manifest": str(manifest_path),
-                "codeql_rows": len(codeql_rows),
-                "keywords": semantic.model_dump(),
-                "candidates": candidates.model_dump(),
-            },
-            indent=2,
-            default=str,
-        )
-    )
+    output = {
+        "ecosystem": ecosystem.name,
+        "source": {"name": ref.name, "version": args.library_version},
+        "snapshot_id": args.snapshot_id,
+        "manifest": str(manifest_path),
+        "codeql_rows": len(codeql_rows),
+        "candidates": candidates.model_dump(),
+    }
+    print(json.dumps(output, indent=2, default=str))
     logger.info("Pipeline complete: %d candidates", len(candidates.candidates))
     return 0
+
+
+def mapping_chooser(callbacks: list | None = None) -> LlmMappingChooser:
+    """The configured chat model, built on first use: a replay serves recorded choices."""
+
+    def make_model():
+        model = make_chat_model(temperature=0.0)
+        model.callbacks = list(callbacks or [])
+        return model
+
+    return LlmMappingChooser(make_model)
+
+
+def _configured_model() -> str | None:
+    try:
+        return load_llm_settings().model
+    except ValueError:
+        return None
+
+
+def require_mapping_model(mode: str) -> None:
+    """Fails before CodeQL and every lookup run, not when the first mapping is asked."""
+    if mode == SnapshotMode.REPLAY.value:
+        return
+    try:
+        load_llm_settings()
+    except ValueError as exc:
+        raise SystemExit(f"The chat model that chooses API mappings is not configured: {exc}") from exc
 
 
 def _default_manifest_path(args: argparse.Namespace) -> Path:

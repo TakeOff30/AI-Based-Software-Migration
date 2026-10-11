@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 from packaging.version import InvalidVersion, Version
 
 from candidate_retrieval.ecosystems.base import Ecosystem, PackageRef, validated_prefixes
-from utils.code_retrieval import import_name_for
+from utils.code_retrieval import dotted_api_path, import_name_for
 
 #: Every *use* of a member, not only calls. Restricting this to `getACall()` missed
 #: `from numpy import NaN` — a constant is never called — and a benchmark migration
@@ -52,6 +53,10 @@ select loc.getFile().getAbsolutePath() as filePath,
        use.getPath() as apiPath
 """
 
+#: Import roots whose submodule is a redirect to other distributions: Flask < 1.0
+#: resolved `flask.ext.login` to Flask-Login, so those members are not Flask's API.
+_EXTENSION_NAMESPACES = {"flask": "ext"}
+
 
 class PyPIEcosystem(Ecosystem):
     """PyPI distributions.
@@ -82,6 +87,39 @@ class PyPIEcosystem(Ecosystem):
     def purl_path(self, ref: PackageRef) -> str:
         return self.canonical(ref.name)
 
+    def used_members(self, rows: list[dict[str, str]], ref: PackageRef) -> list[str]:
+        """Dotted paths from the library's own import, reached by attribute access only.
+
+        The query also follows returned values, subclasses and annotated instances, so
+        `yaml.load(f).get` and a pydantic model's `password` field would otherwise count
+        as the library's API. Instance methods (`FastAPI().include_router`) go too. The
+        query keeps them because the migration reviewer needs them as breaking-change
+        surface. It also reports every node of a chain, so `responses` is dropped where
+        `responses.HTMLResponse` is used on the same line. Members under an extension
+        namespace (`flask.ext.*`) belong to other distributions and are dropped as well.
+        """
+        roots = "|".join(re.escape(prefix) for prefix in self.code_prefixes(ref))
+        attribute_chain = re.compile(rf'moduleImport\("(?P<root>{roots})"\)(?:\.getMember\("[^"]+"\))+')
+        paths_by_line: dict[tuple[str, str], set[str]] = {}
+        for row in rows:
+            api_path = row.get("apiPath") or ""
+            match = attribute_chain.fullmatch(api_path)
+            if match:
+                path = dotted_api_path(api_path).removeprefix(f"{match['root']}.")
+                namespace = _EXTENSION_NAMESPACES.get(match["root"])
+                if namespace and (path == namespace or path.startswith(f"{namespace}.")):
+                    continue
+                paths_by_line.setdefault((row["filePath"], row["startLine"]), set()).add(path)
+        return super().used_members(
+            [
+                {"memberName": path}
+                for paths in paths_by_line.values()
+                for path in paths
+                if not any(other.startswith(f"{path}.") for other in paths)
+            ],
+            ref,
+        )
+
     def codeql_query(self, prefixes: list[str]) -> str:
         roots = ", ".join(f'"{prefix}"' for prefix in validated_prefixes(prefixes))
         return _QUERY_TEMPLATE.format(roots=roots)
@@ -92,3 +130,13 @@ class PyPIEcosystem(Ecosystem):
             return (0, Version(version))
         except InvalidVersion:
             return (1, version)
+
+    def is_comparable(self, version: str) -> bool:
+        return self.version_key(version)[0] == 0
+
+    def is_prerelease(self, version: str) -> bool:
+        """PEP 440 pre- and development releases; an unparseable string counts as one."""
+        try:
+            return Version(version).is_prerelease
+        except InvalidVersion:
+            return True

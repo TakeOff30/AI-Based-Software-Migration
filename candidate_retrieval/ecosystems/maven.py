@@ -122,6 +122,12 @@ class MavenEcosystem(Ecosystem):
         """Java databases index source without compiling the client project."""
         return ["--build-mode=none"]
 
+    def is_prerelease(self, version: str) -> bool:
+        """An alpha, beta, milestone, release-candidate or snapshot build."""
+        return any(
+            token[0] == 0 and token[2] < _RELEASE_RANK for token in self.version_key(version)
+        )
+
     def version_key(self, version: str) -> tuple:
         """Maven release order.
 

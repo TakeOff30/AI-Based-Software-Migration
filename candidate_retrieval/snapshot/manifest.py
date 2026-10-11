@@ -2,8 +2,8 @@
 
 Reproducibility has a floor that LLM sampling cannot break: whatever the model
 returned, the run must stay *auditable*. The manifest records what data the run
-read (store hashes, corpus), what the model was asked and answered, and which
-tools it called, so any candidate can be traced back to its evidence.
+read (store hashes), and what the API-mapping model was asked and answered, so any
+candidate can be traced back to its evidence.
 """
 
 from __future__ import annotations
@@ -39,10 +39,10 @@ class ToolCallRecord(BaseModel):
 class RunManifest(BaseModel):
     snapshot_id: str
     mode: SnapshotMode
-    model: str
+    #: The chat model that chose API mappings; None in a replay without MODEL set.
+    model: str | None = None
     started_at: datetime
     finished_at: datetime
-    corpus_id: str | None = None
     store_hashes: dict[str, str] = Field(default_factory=dict)
     ranking_weights: dict[str, float] = Field(default_factory=dict)
     llm_calls: list[LLMCall] = Field(default_factory=list)
@@ -62,14 +62,12 @@ class ManifestRecorder:
         *,
         snapshot_id: str,
         mode: SnapshotMode,
-        model: str,
-        corpus_id: str | None = None,
+        model: str | None = None,
         ranking_weights: dict[str, float] | None = None,
     ):
         self._snapshot_id = snapshot_id
         self._mode = mode
         self._model = model
-        self._corpus_id = corpus_id
         self._ranking_weights = dict(ranking_weights or {})
         self._store_hashes: dict[str, str] = {}
         self._llm_calls: list[LLMCall] = []
@@ -100,7 +98,6 @@ class ManifestRecorder:
             snapshot_id=self._snapshot_id,
             mode=self._mode,
             model=self._model,
-            corpus_id=self._corpus_id,
             started_at=self._started_at,
             finished_at=_now(),
             store_hashes=self._store_hashes,

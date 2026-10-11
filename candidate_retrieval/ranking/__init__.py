@@ -1,3 +1,4 @@
+from candidate_retrieval.ranking.advisories import AdvisoryScreen
 from candidate_retrieval.ranking.config import (
     DEFAULT_WEIGHTS,
     FeatureWeight,
@@ -15,6 +16,7 @@ from candidate_retrieval.ranking.security_score import SecurityScorer
 
 __all__ = [
     "DEFAULT_WEIGHTS",
+    "AdvisoryScreen",
     "AnalogicalGate",
     "AssumeHealthy",
     "EmptyPrior",

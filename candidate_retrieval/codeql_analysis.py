@@ -94,12 +94,20 @@ class CodeQLAnalyzer:
         query_path = pack_dir / f"find_{_artifact_slug(label)}_query.ql"
         query_path.write_text(self._ecosystem.codeql_query(prefixes), encoding="utf-8")
 
-        subprocess.run(
-            ["codeql", "pack", "install", str(pack_dir)],
-            check=True,
+        # `pack install` contacts the registry even when every pack is cached, so an
+        # offline (replay) run would fail here; resolving the library path does not.
+        resolved = subprocess.run(
+            ["codeql", "resolve", "library-path", f"--query={query_path}"],
             capture_output=True,
             text=True,
         )
+        if resolved.returncode != 0:
+            subprocess.run(
+                ["codeql", "pack", "install", str(pack_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
         return pack_dir, query_path
 
     def query(self, prefixes: list[str], db_path: str, *, label: str) -> list[dict[str, str]]:
