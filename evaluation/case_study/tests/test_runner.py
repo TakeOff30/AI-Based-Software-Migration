@@ -67,6 +67,7 @@ def _local_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "upstream" / "acme" / "app"
     (repo / "pkg").mkdir(parents=True)
     (repo / "pkg" / "client.py").write_text("import requests\n\ndef fetch(u):\n    return requests.get(u)\n", encoding="utf-8")
+    (repo / "deps.txt").write_text("requests 2.31.0\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
     subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "add", "-A"], cwd=repo, check=True)
     subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "init"], cwd=repo, check=True)
@@ -273,3 +274,47 @@ def test_uses_left_under_a_removed_import_count_as_residual(harness, monkeypatch
 
     assert outcome["residual_refs"] == 1 and outcome["landed"] is False
     assert "requests" in (run_dir / "R_dangling.csv").read_text()
+
+
+class _NoAdvisories:
+    def __init__(self, *args):
+        pass
+
+    def open_vulns(self, ref):
+        return []
+
+    def epss(self, cve_id):
+        return 0.0
+
+    def kev_ids(self):
+        return set()
+
+
+def test_sboms_compare_the_untouched_environment_with_the_migrated_one(harness, monkeypatch):
+    """nanobot pilot 2: `trivy fs` found no lock file, and it read the source tree after
+    setup.patch had already swapped the dependencies, so both SBOMs were empty."""
+    subject, subject_path, settings, journal = harness
+    (subject_path.parent / "setup.patch").write_text(
+        "--- deps.txt\n+++ deps.txt\n@@ -1 +1 @@\n-requests 2.31.0\n+httpx 0.27.0\n", encoding="utf-8"
+    )
+    pip_list = """python3 -c 'import json; n, v = open("deps.txt").read().split(); print(json.dumps([{"name": n, "version": v}]))'"""
+    subject_path.write_text(
+        subject_path.read_text().replace("[build]\n", f'[build]\nsetup_patches = ["setup.patch"]\nsbom_command = """{pip_list}"""\n'),
+        encoding="utf-8",
+    )
+    subject = Subject.load(subject_path)
+    monkeypatch.setattr(runner_module, "OSVService", _NoAdvisories)
+    monkeypatch.setattr(runner_module, "ExploitabilityService", _NoAdvisories)
+    settings.pipeline = _fake_pipeline_factory(edit=True)
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    run_dir = settings.study_dir / "cs_local" / "rep1"
+    from evaluation.case_study.security import sbom_components
+
+    assert sbom_components(run_dir / "sbom_source.json") == {"requests": "2.31.0"}
+    assert sbom_components(run_dir / "sbom_twin.json") == {"httpx": "0.27.0"}
+    security = json.loads((run_dir / "outcome.json").read_text())["security"]
+    assert security["source"]["components"] == 1 and security["twin"]["components"] == 1

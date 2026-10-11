@@ -7,6 +7,8 @@ netted against eliminated ones. A gain counts only if the migration landed.
 
 from __future__ import annotations
 
+import json
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -141,6 +143,17 @@ def security_delta(source: SbomRisk, twin: SbomRisk, *, landed: bool, target_cve
 
 def sbom_components(path: Path) -> dict[str, str]:
     return SBOM.from_cyclonedx_json(path).as_dict()
+
+
+def write_pip_sbom(pip_list_output: str, output: Path) -> None:
+    """CycloneDX SBOM of an installed environment from `pip list --format json` (its last line)."""
+    packages = json.loads(pip_list_output.strip().splitlines()[-1])
+    components = []
+    for package in packages:
+        purl = f"pkg:pypi/{package['name'].lower()}@{package['version']}"
+        components.append({"type": "library", "name": package["name"], "version": package["version"], "purl": purl, "bom-ref": purl})
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5", "components": components}, indent=2), encoding="utf-8")
 
 
 def generate_sbom(repo_dir: Path, output: Path) -> bool:

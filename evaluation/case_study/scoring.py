@@ -201,8 +201,8 @@ def off_target_edits(diff_text: str, required: set[Site], ecosystem: str) -> lis
 
 # --- test counts and completeness -------------------------------------------------
 
-_PYTEST_SUMMARY = re.compile(r"(\d+)\s+passed(?:,\s*(\d+)\s+failed)?", re.IGNORECASE)
-_PYTEST_FAILED_ONLY = re.compile(r"(\d+)\s+failed", re.IGNORECASE)
+# pytest's summary, its last line with outcome counts, lists them in any order: "1 failed, 594 passed, ...".
+_PYTEST_OUTCOME = re.compile(r"(\d+)\s+(passed|failed|errors?)\b", re.IGNORECASE)
 _UNITTEST_RAN = re.compile(r"Ran\s+(\d+)\s+tests?", re.IGNORECASE)
 _SUREFIRE = re.compile(r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)(?:,\s*Skipped:\s*(\d+))?")
 
@@ -229,14 +229,12 @@ def parse_test_counts(raw_output: str, ecosystem: str) -> TestCounts:
         failed = failures + errors
         return TestCounts(total=total, passed=total - failed, failed=failed)
 
-    summaries = _PYTEST_SUMMARY.findall(tail)
-    if summaries:
-        passed, failed = (int(x or 0) for x in summaries[-1])
-        return TestCounts(total=passed + failed, passed=passed, failed=failed)
-    failed_only = _PYTEST_FAILED_ONLY.findall(tail)
-    if failed_only:
-        failed = int(failed_only[-1])
-        return TestCounts(total=failed, passed=0, failed=failed)
+    final_lines = [line for line in tail.splitlines() if _PYTEST_OUTCOME.search(line)]
+    if final_lines:
+        counts = {"passed": 0, "failed": 0}
+        for number, outcome in _PYTEST_OUTCOME.findall(final_lines[-1]):
+            counts["passed" if outcome.lower() == "passed" else "failed"] += int(number)
+        return TestCounts(total=counts["passed"] + counts["failed"], **counts)
     ran = _UNITTEST_RAN.search(tail)
     if ran:
         total = int(ran.group(1))

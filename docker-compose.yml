@@ -75,5 +75,23 @@ services:
       - pypi-timemachine
       - ollama-pull
 
+  # Case-study harness (evaluation/case_study). The repo is mounted at its host path because the
+  # harness passes checkout paths to `docker run -v` on the host daemon. Test containers are siblings.
+  case-study:
+    build:
+      context: .
+      dockerfile: evaluation/case_study/Dockerfile
+    env_file:
+      - .env
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    working_dir: ${PWD}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${PWD}:${PWD}
+    entrypoint: ["python", "-m", "evaluation.case_study.run"]
+    depends_on:
+      - pypi-timemachine
+
 volumes:
   ollama_models:

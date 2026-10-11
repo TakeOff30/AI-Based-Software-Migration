@@ -11,10 +11,12 @@ pipeline's own retry rounds may run a shortened suite (`round_maxfail`).
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import subprocess
+import tarfile
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -31,7 +33,7 @@ from tools.search_backend import LiveDDGSBackend, RecordedSearchBackend, set_sea
 
 from .measure import codeql_usage_rows, dangling_uses, ecosystem_object, measure_subject, read_rows_csv, write_rows_csv
 from .scoring import RunScores, UsageRow, score_run
-from .security import RiskScorer, generate_sbom, sbom_components, security_delta
+from .security import RiskScorer, generate_sbom, sbom_components, security_delta, write_pip_sbom
 from .study import Journal
 from .subject import Subject, SubjectMeasurement, Tier, TierThresholds, assign_tier
 from .trace import TraceCallbackHandler, TraceRecorder
@@ -198,6 +200,18 @@ class CaseStudyRunner:
             _git(["apply", "-p0", str(patch)], checkout)
         return checkout
 
+    def untouched_checkout(self, subject: Subject) -> Path:
+        """The base commit without the setup patches: the environment before the developer's change."""
+        tree = self._s.workspace_dir / subject.id / "untouched" / subject.checkout_name
+        if not tree.exists():
+            archive = subprocess.run(
+                ["git", "archive", "--format=tar", "HEAD"], cwd=self.source_checkout(subject), check=True, capture_output=True
+            ).stdout
+            tree.mkdir(parents=True)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                tar.extractall(tree, filter="data")
+        return tree
+
     def prepare(self, subject: Subject, subject_path: Path) -> tuple[SubjectMeasurement, list[UsageRow], Tier]:
         """Measure the subject on its untouched tree; writes <id>.measured.json and <id>.R_pre.csv."""
         source = self.source_checkout(subject)
@@ -258,19 +272,22 @@ class CaseStudyRunner:
             raise RuntimeError(f"docker build failed for {subject.id}:\n{proc.stdout}\n{proc.stderr}")
         return tag
 
-    def _test_command(self, subject: Subject, target: Path, image: str | None, *, env: dict[str, str] | None = None) -> str:
+    def _test_command(
+        self, subject: Subject, target: Path, image: str | None, *, env: dict[str, str] | None = None, command: str | None = None
+    ) -> str:
         env = env or {}
+        command = subject.build.test_command if command is None else command
         if image is None:
             prefix = " ".join(f"{key}={value}" for key, value in env.items())
-            return f"{prefix} {subject.build.test_command}".strip()
+            return f"{prefix} {command}".strip()
         flags = "".join(f" -e {key}={value}" for key, value in env.items())
-        command = (
+        docker = (
             f"docker run --rm --network {subject.build.network} --user {_CURRENT_UID_GID}{flags}"
             f" -v {target.resolve()}:{subject.build.workdir} {image}"
         )
-        if subject.build.test_command:
-            command += f" sh -c {json.dumps(subject.build.test_command)}"
-        return command
+        if command:
+            docker += f" sh -c {json.dumps(command)}"
+        return docker
 
     def _round_env(self) -> dict[str, str]:
         return {ROUND_MAXFAIL_ENV: str(self._s.round_maxfail)} if self._s.round_maxfail else {}
@@ -291,6 +308,7 @@ class CaseStudyRunner:
             scan_paths=list(subject.migration.scope) or None,
             source_libraries=list(subject.migration.source_libraries),
             target_libraries=list(subject.migration.target_libraries),
+            test_edit_policy=subject.migration.test_edit_policy,
         )
 
     def _freeze_lookups(self, subject: Subject) -> None:
@@ -369,7 +387,7 @@ class CaseStudyRunner:
         self._write_baseline_output(run_dir, updates)
         if target is not None:
             oracle = self._oracle_run(subject, target, image, run_dir, record)
-            self._write_post_run_artifacts(subject, source, target, run_dir, updates, required_rows, record, outcome, oracle)
+            self._write_post_run_artifacts(subject, source, target, image, run_dir, updates, required_rows, record, outcome, oracle)
         (run_dir / "run.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
         self._journal.log("run_finished", run_id=run_id, termination_reason=reason, wall_time_s=record["wall_time_s"])
         if image:
@@ -411,6 +429,7 @@ class CaseStudyRunner:
         subject: Subject,
         source: Path,
         target: Path,
+        image: str | None,
         run_dir: Path,
         updates: StateUpdateWriter,
         required_rows: list[UsageRow],
@@ -442,7 +461,7 @@ class CaseStudyRunner:
             write_rows_csv(dangling, run_dir / "R_dangling.csv")
             residual_rows = residual_rows + dangling
 
-        twin_versions = self._sboms(source, target, run_dir, record)
+        twin_versions = self._sboms(subject, target, image, run_dir, record)
         scores = score_run(
             ecosystem=subject.ecosystem,
             migration_type=subject.migration.migration_type,
@@ -461,13 +480,28 @@ class CaseStudyRunner:
         outcome_payload["security"] = self._security(subject, run_dir, scores, record)
         (run_dir / "outcome.json").write_text(json.dumps(outcome_payload, indent=2, default=str), encoding="utf-8")
 
-    def _sboms(self, source: Path, target: Path, run_dir: Path, record: dict[str, Any]) -> dict[str, str] | None:
-        """Environment SBOMs of both trees; None for the twin when Trivy is unavailable or fails."""
+    def _sboms(
+        self, subject: Subject, target: Path, image: str | None, run_dir: Path, record: dict[str, Any]
+    ) -> dict[str, str] | None:
+        """SBOMs of the environment before the developer's change and of the migrated tree.
+
+        None for the twin when neither `sbom_command` nor Trivy is available, or either fails.
+        """
+        source = self.untouched_checkout(subject)
         try:
-            if not generate_sbom(source, run_dir / "sbom_source.json"):
+            if subject.build.sbom_command:
+                for tree, name in ((source, "sbom_source.json"), (target, "sbom_twin.json")):
+                    listed = subprocess.run(
+                        self._test_command(subject, tree, image, command=subject.build.sbom_command),
+                        shell=True, cwd=tree, check=True, capture_output=True, text=True,
+                        timeout=subject.build.test_timeout_s,
+                    )
+                    write_pip_sbom(listed.stdout, run_dir / name)
+            elif not generate_sbom(source, run_dir / "sbom_source.json"):
                 record["sbom_note"] = "trivy not installed; SBOM columns skipped"
                 return None
-            generate_sbom(target, run_dir / "sbom_twin.json")
+            else:
+                generate_sbom(target, run_dir / "sbom_twin.json")
             return sbom_components(run_dir / "sbom_twin.json")
         except Exception as exc:
             record["sbom_error"] = f"{type(exc).__name__}: {exc}"

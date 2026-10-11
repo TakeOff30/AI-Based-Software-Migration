@@ -38,6 +38,9 @@ class MigrationSection(BaseModel):
     #: Repo-relative directories the migration covers. R and the residual check count
     #: only sites under them; empty means the whole repository.
     scope: list[str] = Field(default_factory=list)
+    #: "harness_only" lets the migrator edit test setup that imports the outgoing library;
+    #: the pipeline reverts any edit to test names, asserts, expected values or skips.
+    test_edit_policy: Literal["forbid", "harness_only"] = "forbid"
 
     @model_validator(mode="after")
     def substitution_names_both_libraries(self) -> "MigrationSection":
@@ -90,6 +93,10 @@ class BuildSection(BaseModel):
     #: Patches applied (`git apply -p0`) to the checkout before anything runs, e.g.
     #: a benchmark's dependency unpin and test update.
     setup_patches: list[Path] = Field(default_factory=list)
+    #: Run like `test_command`, once on the base commit without the setup patches and once on
+    #: the migrated tree; prints `pip list --format json`. The two lists are the environment
+    #: SBOMs the security delta compares. Empty: `trivy fs`, which reads only lock files.
+    sbom_command: str = ""
 
     @model_validator(mode="after")
     def command_or_image(self) -> "BuildSection":

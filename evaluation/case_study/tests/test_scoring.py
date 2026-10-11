@@ -170,3 +170,16 @@ def test_version_bump_does_not_read_remaining_uses_as_leftovers() -> None:
     assert scores.residual_refs == 1            # still reported as exposure
     assert scores.migration_complete is True and scores.landed is True
     assert scores.attribution == "none"
+
+
+def test_pytest_counts_read_failures_listed_before_passes():
+    """nanobot pilot 4: pytest printed '1 failed, 594 passed' and the score recorded 0 failed."""
+    from evaluation.case_study.scoring import parse_test_counts
+
+    out = "FAILED tests/a.py::t\n1 failed, 594 passed, 1 deselected, 4 warnings in 38.69s\n"
+    collection = "ERROR tests/b.py\n!!!! Interrupted: 3 errors during collection !!!!\n1 deselected, 3 errors in 1.05s\n"
+
+    counts = parse_test_counts(out, "pypi")
+    assert (counts.total, counts.passed, counts.failed) == (595, 594, 1)
+    broken = parse_test_counts(collection, "pypi")
+    assert (broken.total, broken.passed, broken.failed) == (3, 0, 3)
