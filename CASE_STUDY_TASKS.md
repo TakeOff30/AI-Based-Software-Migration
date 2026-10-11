@@ -7,7 +7,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | Task | Status | Branch | Outputs |
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
-| T1 repo search | todo | cs/T1 | |
+| T1 repo search | in progress | cs/T1 | |
 | T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
