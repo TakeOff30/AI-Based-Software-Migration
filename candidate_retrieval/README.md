@@ -269,7 +269,7 @@ are ignored with a warning rather than changing the ranking silently.
 | `snapshot/` | Record/replay store, run manifest |
 | `services/` | OSV, deps.dev, EPSS/KEV, registry, Libraries.io, API surface, Scorecard CLI — all via the store |
 | `ranking/` | Gate, API mapping, advisory drops and warnings, feature collection, security score, configuration |
-| `prototypes/` | Measurements that informed a design, not used by the pipeline (`shortlist_recall.py`) |
+| `prototypes/` | Measurements that informed a design, not used by the pipeline (`shortlist_recall.py`, `mapping_agreement.py`) |
 | `datasets/` | Fetching and fusing the co-migration prior and the import map |
 | `codeql_pack/{python,java}/` | One CodeQL pack per language |
 
@@ -425,6 +425,20 @@ against 325 API pairs mined by PyMigBench and counts the true target in the top 
 | CodeRankEmbed | 0.66 | 0.53 |
 | jina-embeddings-v2-base-code | 0.70 | 0.58 |
 | Pig + jina (reciprocal rank fusion) | 0.66 | 0.52 |
+
+`prototypes/mapping_agreement.py` then measures the whole mapping on those pairs, as
+agreement with the API the developers used (like Pig's candidate evaluation), plus one
+negative pair per library pair from another PyMigBench domain:
+
+| Model | Pairs mapped as the developer did | API offered: picked it | When it picks, right | Negatives rejected |
+|-------|-----------------------------------|------------------------|----------------------|--------------------|
+| gemma4:31b-cloud | 134/271 (0.49) | 63/121 (0.52) | 63/78 (0.81) | 61/61 |
+| gemini-3.8-flash | 151/271 (0.56) | 80/121 (0.66) | 80/89 (0.90) | 61/61 |
+
+Pig's top-ranked API, with no LLM, is the developers' choice for 55 of the 121. The name
+step agrees in 71 of 107 pairs. Agreement is a lower bound: developers sometimes chose
+another API that also works (`bottle.static_file` -> `flask.send_file` instead of
+`send_from_directory`).
 
 Known misses: argparse `add_argument` -> click `option` (jina rank 73) and Flask 0.10.1
 `Flask` -> `FastAPI` (not in the top 10). A real but wrong API chosen by the LLM passes
