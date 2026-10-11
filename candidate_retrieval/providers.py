@@ -1,9 +1,7 @@
 """Candidate providers: each turns one data source into candidates plus the evidence they cite.
 
-The default providers read data records only (OSV ranges, the co-migration prior,
+The providers read data records only (OSV ranges, the co-migration prior,
 Libraries.io), so their output is reproducible from the snapshot store.
-`LlmWebProvider` is the LLM discovery path, built only on `--llm-discovery`; its
-modules are imported inside it so a default run never loads them.
 """
 
 from __future__ import annotations
@@ -18,9 +16,8 @@ from candidate_retrieval.models import (
     LibraryCandidate,
     LibraryCandidateList,
     RelationLabel,
-    SemanticKeywords,
 )
-from candidate_retrieval.services.libraries_io import LibrariesIoService, search_libraries
+from candidate_retrieval.services.libraries_io import LibrariesIoService
 from candidate_retrieval.services.osv import OSVService
 from candidate_retrieval.services.registry import RegistryService
 
@@ -154,63 +151,3 @@ class LibrariesIoProvider:
             "Libraries.io: %d hits for %d keywords of %s", len(candidates), len(keywords), source.name
         )
         return LibraryCandidateList(candidates=candidates, evidence=evidence)
-
-
-class LlmWebProvider:
-    """LLM discovery: keyword extraction, a Libraries.io search on those keywords, Deep Agents.
-
-    Disabled by default; see the module README for why.
-    """
-
-    def __init__(
-        self,
-        ecosystem: Ecosystem,
-        *,
-        codeql_rows: list[dict[str, str]],
-        top_k: int,
-        known_evidence_ids: set[str] | None,
-        callbacks: list,
-    ):
-        self._ecosystem = ecosystem
-        self._codeql_rows = codeql_rows
-        self._top_k = top_k
-        self._known_evidence_ids = known_evidence_ids
-        self._callbacks = callbacks
-        self.semantic: SemanticKeywords | None = None
-
-    def candidates(self, source: PackageRef) -> LibraryCandidateList:
-        from candidate_retrieval.graph.keyword_extractor import extract_keywords
-        from candidate_retrieval.run import discover_web_candidates
-
-        version = source.version or ""
-        self.semantic, search_queries = extract_keywords(
-            self._codeql_rows, source.name, version, k_queries=6
-        )
-        libraries_io_hits = search_libraries(
-            self.semantic.keywords, platform=self._ecosystem.libraries_io_platform
-        )
-        web_candidates = discover_web_candidates(
-            self._ecosystem,
-            source.name,
-            version,
-            search_queries,
-            libraries_io_hits,
-            capabilities=self.semantic.capabilities,
-            codeql_rows=self._codeql_rows,
-            top_k=self._top_k,
-            known_evidence_ids=self._known_evidence_ids,
-            callbacks=self._callbacks,
-        )
-        return LibraryCandidateList(
-            candidates=[
-                LibraryCandidate(
-                    ref=PackageRef(self._ecosystem.name, found.name, found.version),
-                    kind="substitution",
-                    sources=["web"],
-                    relation_label=found.relation_label,
-                    evidence_ids=list(found.evidence_ids),
-                )
-                for found in web_candidates
-                if found.name != source.name
-            ]
-        )

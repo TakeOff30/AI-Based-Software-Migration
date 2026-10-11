@@ -9,7 +9,6 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
@@ -20,10 +19,9 @@ from candidate_retrieval.datasets import FusedPairIndex, load_package_to_import
 from candidate_retrieval.datasets.fetch import DEFAULT_DATA_DIR, PRIOR_FILENAME
 from candidate_retrieval.datasets.import_map import SALM_IMPORT_MAP
 from candidate_retrieval.ecosystems import ECOSYSTEM_NAMES, Ecosystem, PackageRef, for_name
-from candidate_retrieval.pipeline import CandidateProvider, CandidateRetrievalPipeline
+from candidate_retrieval.pipeline import CandidateRetrievalPipeline
 from candidate_retrieval.providers import (
     LibrariesIoProvider,
-    LlmWebProvider,
     OsvVersionProvider,
     PriorProvider,
 )
@@ -33,6 +31,12 @@ from candidate_retrieval.ranking import (
     FeatureCollector,
     RankingConfig,
     SecurityScorer,
+)
+from candidate_retrieval.ranking.api_mapping import (
+    LlmMappingChooser,
+    MappingChooser,
+    SentenceTransformerEmbedder,
+    ShortlistApiMapper,
 )
 from candidate_retrieval.ranking.config import load_ranking_config
 from candidate_retrieval.services import (
@@ -47,9 +51,7 @@ from candidate_retrieval.services import (
     ScorecardService,
 )
 from candidate_retrieval.snapshot import ManifestRecorder, SnapshotMode, SnapshotStore
-
-if TYPE_CHECKING:
-    from candidate_retrieval.ranking.api_mapping import MappingChooser
+from utils.chat_models import make_chat_model
 from utils.log_redaction import install_secret_redaction
 
 logging.basicConfig(
@@ -85,13 +87,13 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--snapshot-id",
         default=date.today().isoformat(),
-        help="Names the snapshot and the corpus a run reads (default: today).",
+        help="Names the snapshot a run reads and records (default: today).",
     )
     parser.add_argument(
         "--snapshot-dir",
         type=Path,
         default=DEFAULT_SNAPSHOT_DIR,
-        help="Root holding recorded lookups and frozen corpora.",
+        help="Root holding recorded lookups.",
     )
     parser.add_argument(
         "--manifest",
@@ -114,16 +116,6 @@ def _parse_args() -> argparse.Namespace:
         "--no-prior",
         action="store_true",
         help="Ignore the co-migration prior; every pair looks cold-start.",
-    )
-    parser.add_argument(
-        "--llm-mapping",
-        action="store_true",
-        help="Map renamed APIs with an embedding shortlist and an LLM choice (needs the `mapping` extra).",
-    )
-    parser.add_argument(
-        "--llm-discovery",
-        action="store_true",
-        help="Also run LLM web discovery (off by default; see the README for why).",
     )
     return parser.parse_args()
 
@@ -205,39 +197,13 @@ def _codeql_rows(
     return recorded_codeql_rows(CodeQLAnalyzer(ecosystem), ecosystem, ref, args.target_repo, store)
 
 
-def _corpus_dir(args: argparse.Namespace) -> Path:
-    return Path(args.snapshot_dir) / "corpus" / args.snapshot_id / args.ecosystem
-
-
-def _install_search_backend(args: argparse.Namespace) -> tuple[str | None, set[str] | None]:
-    """Point `web_search` at the frozen corpus when replaying.
-
-    Returns the corpus id for the manifest and the citable doc ids, or `(None, None)`
-    in live mode, where results carry no ids and citations cannot be verified.
-    """
-    if args.mode != SnapshotMode.REPLAY.value:
-        return None, None
-
-    from candidate_retrieval.snapshot.corpus import CorpusSearchBackend, FrozenCorpus
-    from tools.search_backend import set_search_backend
-
-    corpus = FrozenCorpus.open(_corpus_dir(args))
-    set_search_backend(CorpusSearchBackend(corpus))
-    logger.info("Replaying against corpus %s (%d documents)", corpus.corpus_id, corpus.size)
-    return corpus.corpus_id, corpus.doc_ids
-
-
 def _api_surface(ecosystem: Ecosystem, store: SnapshotStore):
     if ecosystem.name == "maven":
         return MavenApiSurface(ecosystem, store)
     return PyPIApiSurface(ecosystem, store)
 
 
-def _mapper(ecosystem: Ecosystem, store: SnapshotStore, api_surface, chooser):
-    if chooser is None:
-        return None
-    from candidate_retrieval.ranking.api_mapping import SentenceTransformerEmbedder, ShortlistApiMapper
-
+def _mapper(ecosystem: Ecosystem, store: SnapshotStore, api_surface, chooser: MappingChooser):
     return ShortlistApiMapper(
         ecosystem,
         api_surface=api_surface,
@@ -254,13 +220,9 @@ def build_pipeline(
     prior: FusedPairIndex,
     source_members: list[str],
     config: RankingConfig,
-    extra_providers: list[CandidateProvider] | None = None,
-    mapping_chooser: MappingChooser | None = None,
+    mapping_chooser: MappingChooser,
 ) -> CandidateRetrievalPipeline:
-    """The deterministic pipeline; `extra_providers` is where the LLM provider plugs in.
-
-    With a `mapping_chooser`, the gate also maps renamed APIs (`--llm-mapping`).
-    """
+    """The pipeline; `mapping_chooser` picks the API mappings of renamed members."""
     osv = OSVService(ecosystem, store)
     api_surface = _api_surface(ecosystem, store)
     deps_dev = DepsDevService(ecosystem, store)
@@ -271,7 +233,6 @@ def build_pipeline(
             OsvVersionProvider(ecosystem, osv, registry),
             PriorProvider(ecosystem, prior),
             LibrariesIoProvider(ecosystem, LibrariesIoService(ecosystem, store)),
-            *(extra_providers or []),
         ],
         releases=registry,
         gate=AnalogicalGate(
@@ -309,40 +270,25 @@ def main() -> int:
     )
     ref = ecosystem.ref(args.library_name, args.library_version)
 
-    corpus_id, known_evidence_ids = (
-        _install_search_backend(args) if args.llm_discovery else (None, None)
-    )
+    require_mapping_model(args.mode)
     ranking_config = load_ranking_config()
     recorder = ManifestRecorder(
         snapshot_id=args.snapshot_id,
         mode=SnapshotMode(args.mode),
-        model=os.getenv("MODEL", "unknown") if args.llm_discovery or args.llm_mapping else None,
-        corpus_id=corpus_id,
+        model=os.getenv("MODEL"),
         ranking_weights=ranking_config.weight_values(),
     )
 
     codeql_rows = _codeql_rows(args, ecosystem, ref, store)
     logger.info("CodeQL phase complete: %d usage rows", len(codeql_rows))
 
-    llm = (
-        LlmWebProvider(
-            ecosystem,
-            codeql_rows=codeql_rows,
-            top_k=args.top_k,
-            known_evidence_ids=known_evidence_ids,
-            callbacks=[recorder.callback_handler(stage="candidate_retrieval")],
-        )
-        if args.llm_discovery
-        else None
-    )
     pipeline = build_pipeline(
         ecosystem,
         store,
         prior=_load_prior(args),
         source_members=ecosystem.used_members(codeql_rows, ref),
         config=ranking_config,
-        extra_providers=[llm] if llm else None,
-        mapping_chooser=_mapping_chooser() if args.llm_mapping else None,
+        mapping_chooser=mapping_chooser([recorder.callback_handler(stage="api_mapping")]),
     )
 
     try:
@@ -360,24 +306,30 @@ def main() -> int:
         "ecosystem": ecosystem.name,
         "source": {"name": ref.name, "version": args.library_version},
         "snapshot_id": args.snapshot_id,
-        "corpus_id": corpus_id,
         "manifest": str(manifest_path),
         "codeql_rows": len(codeql_rows),
         "candidates": candidates.model_dump(),
     }
-    if llm and llm.semantic:
-        output["keywords"] = llm.semantic.model_dump()
     print(json.dumps(output, indent=2, default=str))
     logger.info("Pipeline complete: %d candidates", len(candidates.candidates))
     return 0
 
 
-def _mapping_chooser():
-    from candidate_retrieval.ranking.api_mapping import LlmMappingChooser
-    from utils.chat_models import make_chat_model
+def mapping_chooser(callbacks: list | None = None) -> LlmMappingChooser:
+    """The configured chat model, built on first use: a replay serves recorded choices."""
 
-    # Built on first use: a replay serves recorded choices and needs no MODEL.
-    return LlmMappingChooser(lambda: make_chat_model(temperature=0.0))
+    def make_model():
+        model = make_chat_model(temperature=0.0)
+        model.callbacks = list(callbacks or [])
+        return model
+
+    return LlmMappingChooser(make_model)
+
+
+def require_mapping_model(mode: str) -> None:
+    """Fails before CodeQL and every lookup run, not when the first mapping is asked."""
+    if mode != SnapshotMode.REPLAY.value and not os.getenv("MODEL"):
+        raise SystemExit("MODEL must name the chat model that chooses API mappings (see the README).")
 
 
 def _default_manifest_path(args: argparse.Namespace) -> Path:

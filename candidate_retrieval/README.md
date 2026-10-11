@@ -7,27 +7,10 @@ Two properties shape the design:
 
 - **Reproducible.** Every external lookup goes through a snapshot store. A `replay`
   run performs no network I/O at all and prints the same candidates byte for byte.
-- **No LLM by default.** Candidates come from data records: OSV advisory ranges, the
-  co-migration prior and Libraries.io. Every substitute cites the record behind it.
-  Ordering is deterministic: API fit first, then a formula over security metrics.
-
-## LLM discovery is disabled by default
-
-The LLM path (keyword extractor, a Libraries.io search on its keywords, and the Deep
-Agents orchestrator with its `library_search` subagents) is still in the module, but a
-run only builds it with `--llm-discovery`. Without the flag, `candidate_retrieval.graph`
-and `candidate_retrieval.run` are never imported. It is off for three reasons:
-
-- **Package hallucination.** A model can name a package that does not exist, and an
-  attacker can register that name (slopsquatting).
-- **Search poisoning.** The agents read web pages, and anyone can publish a page that
-  recommends a malicious package.
-- **Non-reproducible output.** Sampling changes the candidates from run to run, so a
-  result cannot be re-derived from the snapshot.
-
-To turn it back on, pass `--llm-discovery` and configure a model (see
-[LLM provider](#llm-provider)). In `replay` mode the agents then search the frozen
-corpus, and the manifest records the model, the corpus id, and every prompt and tool call.
+- **Candidates come from data records only.** OSV advisory ranges, the co-migration
+  prior and Libraries.io propose them, and every substitute cites the record behind it.
+  An LLM is used in one place, to choose API mappings for renamed members
+  ([API mapping](#api-mapping)); its answers are recorded, so a replay needs no model.
 
 ## Input
 
@@ -45,17 +28,16 @@ candidate carries:
 
 - `ref` — ecosystem, name, version
 - `kind` — `version` (same library, safer release) or `substitution`
-- `relation_label` — `OFFICIAL_SUCCESSOR`, `MODERN_REPLACEMENT`, `COMPETITOR`,
-  `VERSION_UPGRADE`
-- `gate` — API coverage, prior support, evidence count, and any drop reasons
+- `relation_label` — `VERSION_UPGRADE` (OSV), `MODERN_REPLACEMENT` (prior),
+  `COMPETITOR` (Libraries.io)
+- `gate` — API coverage, the API mapping behind it, prior support, evidence count, and
+  any drop reasons
 - `features` — the security columns, **kept separate**, never pre-collapsed
 - `security_score` — lower is safer
 - `warnings` — every unfixed flaw on the recommended release, with its EPSS score when
   FIRST has one. Only the returned candidates carry them, and they are never scored
 - `evidence_ids` — ids of the records behind a substitute, resolved in the output's
   `evidence` list (dataset URL for the prior, package URL and rank for Libraries.io).
-  With `--llm-discovery`, web candidates cite corpus `doc_id`s instead.
-- `rationale_codes` — from the closed He et al. (ESEC/FSE 2021) taxonomy
 
 The pipeline does not guarantee safety. It reports measured columns.
 
@@ -94,7 +76,6 @@ The pipeline does not guarantee safety. It reports measured columns.
    | `OsvVersionProvider` | version | `VERSION_UPGRADE` | none needed |
    | `PriorProvider` | substitution | `MODERN_REPLACEMENT` | one per dataset that recorded the pair, with its support |
    | `LibrariesIoProvider` | substitution | `COMPETITOR` | package URL and rank, one per keyword |
-   | `LlmWebProvider` (`--llm-discovery` only) | substitution | from the LLM | corpus `doc_id`s |
 
    - OSV advisory ranges give the nearest clean release. When a fix lands in a release
      carrying its own advisory, the next clean release is used instead.
@@ -114,7 +95,7 @@ The pipeline does not guarantee safety. It reports measured columns.
    to measure. A name the registry does not know stays unpinned.
 4. **Merge.** One candidate per `(name, version)`. The first provider to name it sets
    its kind and label; sources and evidence are unioned.
-5. **Analogical gate (no LLM)** — drops `UNRELATED`, uncited, yanked and typosquat
+5. **Analogical gate** — drops uncited, yanked and typosquat
    candidates, and anything below `min_coverage`. Coverage is measured against the
    candidate's real API surface (griffe for PyPI, `javap` for Maven). A member must
    start at module level there too: `yaml.dump` is not covered by `numpy.bool.dump`,
@@ -141,8 +122,8 @@ The pipeline does not guarantee safety. It reports measured columns.
    excluded. griffe never imports it, so the interpreter does not matter: quart 0.23.1
    needs Python >= 3.13 and had an empty surface under 3.12. In the 2026-10-01
    evaluation 4 of the 108 empty PyPI surfaces had this cause.
-   With `--llm-mapping`, members a substitute does not expose by name are mapped
-   (see [API mapping](#api-mapping---llm-mapping)); every mapped target exists in the
+   Members a substitute does not expose by name are mapped (see
+   [API mapping](#api-mapping)); every mapped target exists in the
    candidate's surface, and coverage counts name matches plus mapped members.
    The co-migration prior is recorded here as `prior_support`.
    Two advisory facts also drop a candidate (`ranking/advisories.py`): a CVE open on
@@ -155,7 +136,7 @@ The pipeline does not guarantee safety. It reports measured columns.
    no graph for is not checked, and dependencies behind an optional extra are not seen.
    A candidate already dropped for any reason is measured by name only, so the mapper
    spends no LLM calls on it.
-6. **Ranking (no LLM)** — candidates are grouped into coverage bands of 0.1, best fit
+6. **Ranking** — candidates are grouped into coverage bands of 0.1, best fit
    first, so a library that cannot replace the source never wins on security alone.
    A version candidate whose surface could not be extracted counts as a full fit: it
    is the source library itself. Inside a band, four columns are min-max normalised
@@ -202,41 +183,17 @@ and their drop reasons included; `run()` returns the top `k` and the evidence th
 
 ## Modes
 
-| Mode | Snapshot store | `web_search` backend (`--llm-discovery` only) |
-|------|----------------|-----------------------------------------------|
-| `live` | calls through | DuckDuckGo |
-| `record` | calls through once, keeps every answer | DuckDuckGo + every hit written to the corpus |
-| `replay` | serves recorded answers only, fails on a miss | BM25 over the frozen corpus |
+| Mode | Snapshot store |
+|------|----------------|
+| `live` | calls through |
+| `record` | calls through once, keeps every answer |
+| `replay` | serves recorded answers only, fails on a miss |
 
 CodeQL rows are recorded too, under the repo's commit and a hash of the query. Java
 extraction (`--build-mode=none`) downloads the project's dependency jars from Maven
 Central to resolve types; offline it found 0 usage rows where online it found 71, so a
 Maven replay must not re-run it. A repo with uncommitted changes is analysed fresh and
 not recorded.
-
-The corpus below is only read with `--llm-discovery`. It holds web pages, not
-migration records, so recovering a library that has no recorded migration history is
-still the agent's own work.
-
-### Corpus layout
-
-```
-snapshots/corpus/<snapshot_id>/<ecosystem>/
-  meta.json      snapshot id, ecosystem, built_at, n_docs, sha256(docs.jsonl), defaults
-  docs.jsonl     {doc_id, url, title, text, origin, anchor_lib, query, fetched_at}
-  bm25/          serialised index
-  queries.jsonl  build-time queries -> doc ids (analysis only)
-```
-
-`doc_id` is the sha256 of the canonical URL, so the same page always gets the same
-id. `origin` is `anchored` (per-library pages, which guarantee gold targets are
-reachable), `negative` (hard negatives) or `rollout` (pooled from live agent runs).
-
-Retrieval uses `bm25s`. `snapshot/bm25.py` wraps it to add the two things this
-pipeline needs on top of scoring: doc ids as the retrieval unit, so a hit can be
-cited, and an explicit tie-break on `(-score, doc_id)` so two runs on the same
-corpus return the same order. Its tokenizer keeps underscores, so `read_csv` stays
-one term instead of splitting into two common words.
 
 ## Run
 
@@ -249,7 +206,10 @@ uv run python -m candidate_retrieval.main maven ./app org.apache.httpcomponents:
 ```
 
 Useful flags: `--mode {live,record,replay}`, `--snapshot-id`, `--snapshot-dir`,
-`--top-k`, `--skip-codeql`, `--manifest`, `--no-prior`, `--llm-mapping`, `--llm-discovery`.
+`--top-k`, `--skip-codeql`, `--manifest`, `--no-prior`.
+
+`live` and `record` runs need `MODEL` (see [LLM provider](#llm-provider)) and stop at
+once without it; a `replay` run does not.
 
 `--skip-codeql` leaves no used members to cover, so every substitute fails the gate's
 coverage check and only version candidates remain.
@@ -260,19 +220,9 @@ Build the prior first:
 uv run python -m candidate_retrieval.datasets.fetch
 ```
 
-With `--llm-discovery`, a `replay` run also needs a corpus:
-
-```bash
-uv run python -m candidate_retrieval.build_corpus pypi --from-prior --snapshot-id 2026-09-13
-```
-
-`--from-prior` anchors on every library the prior mentions, so each known migration
-target has pages in the corpus and a miss is attributable to the agent. Pass a
-libraries file as well to add distractors.
-
 ### LLM provider
 
-Only used with `--llm-discovery`. Any OpenAI-compatible endpoint or a local Ollama server. `LLM_PROVIDER` picks one;
+The model that chooses API mappings. Any OpenAI-compatible endpoint or a local Ollama server. `LLM_PROVIDER` picks one;
 unset, it is inferred — OpenAI-compatible when `OPENAI_API_BASE` is set, else Ollama.
 
 ```bash
@@ -290,24 +240,17 @@ The client appends `/chat/completions` to `OPENAI_API_BASE`, so each call is
 $OPENROUTER_API_KEY`, `Content-Type: application/json`, and the two attribution
 headers when they are set.
 
-The pipeline needs **tool calling** (the orchestrator delegates through tools) and
-**structured output** (every extractor validates against a Pydantic schema). Many
-free-tier models provide neither, so check before spending a run:
-
-```bash
-uv run python -m candidate_retrieval.smoke
-```
-
-It reports the resolved provider and then probes chat, structured output and tool
-calling, failing with the provider's own error rather than deep inside an
-orchestration.
+The model must support structured output: each answer is validated against a
+Pydantic schema. gemma4:31b-cloud through Ollama works
+(`--add-host=host.docker.internal:host-gateway -e OLLAMA_BASE_URL=http://host.docker.internal:11434 -e MODEL=gemma4:31b-cloud`
+in Docker).
 
 ## Run manifest
 
 Every run writes one, under `snapshots/runs/<snapshot_id>/`: the snapshot id, a
-content hash per data source and the ranking weights. With `--llm-discovery` it also
-holds the model, the corpus id, and every prompt, response and tool call; without it
-`model` is `null`. A run that fails still writes its manifest, with the error recorded.
+content hash per data source, the ranking weights, the model, and every prompt and
+response of the API-mapping LLM. A run that fails still writes its manifest, with the
+error recorded.
 
 ## Configuration
 
@@ -321,18 +264,14 @@ are ignored with a warning rather than changing the ranking silently.
 |------|------|
 | `ecosystems/` | Naming, code prefixes, version order, CodeQL query per ecosystem |
 | `pipeline.py` | `CandidateProvider`, the merge, pinning, gate and ranking in order |
-| `providers.py` | The four candidate providers |
+| `providers.py` | The three candidate providers |
 | `evaluate.py` | Evaluation harness on PyMigBench migrations (see [Evaluation](#evaluation)) |
-| `snapshot/` | Record/replay store, frozen corpus, BM25, run manifest |
+| `snapshot/` | Record/replay store, run manifest |
 | `services/` | OSV, deps.dev, EPSS/KEV, registry, Libraries.io, API surface, Scorecard CLI — all via the store |
 | `ranking/` | Gate, API mapping, advisory drops and warnings, feature collection, security score, configuration |
 | `prototypes/` | Measurements that informed a design, not used by the pipeline (`shortlist_recall.py`) |
-| `graph/` | LLM path: keyword extractor, orchestrator and `library_search` subagent |
 | `datasets/` | Fetching and fusing the co-migration prior and the import map |
 | `codeql_pack/{python,java}/` | One CodeQL pack per language |
-
-`tools/search_backend.py` lives at the repo root because `tools.knowledge.web_search`
-depends on the abstraction; the corpus implementation stays in this module.
 
 ## Docker
 
@@ -354,8 +293,10 @@ docker run --rm \
   pypi /workspace/repos/source/brmc__shortbus watchdog 0.8.3
 ```
 
-With `--llm-discovery`, also pass the model settings, for example
-`--add-host=host.docker.internal:host-gateway -e OLLAMA_BASE_URL=http://host.docker.internal:11435 -e MODEL=gemma4:31b-cloud`.
+A `record` or `live` run also needs the model settings, for example
+`--add-host=host.docker.internal:host-gateway -e OLLAMA_BASE_URL=http://host.docker.internal:11434 -e MODEL=gemma4:31b-cloud`.
+The image holds a CPU build of torch for the embedding model; under `linux/amd64`
+emulation on Apple Silicon, embedding a large surface is slow.
 
 ## Co-migration prior
 
@@ -426,17 +367,14 @@ configuration the same data. It needs CodeQL, so run it in the image:
 ```bash
 docker run --rm --platform linux/amd64 --entrypoint uv \
   -e LIBRARIES_IO_API_KEY -e GITHUB_AUTH_TOKEN \
+  --add-host=host.docker.internal:host-gateway \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 -e MODEL=gemma4:31b-cloud \
   -v "$(pwd)/data:/app/data" -v "$(pwd)/snapshots:/app/snapshots" \
   -v "$(pwd)/workspace:/app/workspace" -v "$(pwd)/evaluation/results:/app/evaluation/results" \
   candidate-retrieval run python -m candidate_retrieval.evaluate --n 30
 ```
 
-## Not implemented yet
-
-- **Rollout pooling.** `build_corpus` writes anchored and negative pages; pooling
-  pages from live agent runs needs a run in `record` mode per source library.
-
-## API mapping (`--llm-mapping`)
+## API mapping
 
 Substitutes that rename their API (Flask `abort` -> FastAPI `HTTPException`) match
 no member by name. `ranking/api_mapping.py` maps them; the gate calls it only for a
@@ -473,10 +411,9 @@ coverage = (name matches + mapped members) / used members
   the output, as `gate.api_mapping`.
 - The embedding model is `jinaai/jina-embeddings-v2-base-code`, pinned to a model
   revision and to a revision of the repository holding its code, which runs on load
-  (`trust_remote_code`). Inputs are cut to 512 tokens. It needs the `mapping` extra
-  (`uv sync --extra mapping`: sentence-transformers < 6 and transformers < 5, which the
-  model's code requires); the Docker image does not include it. The LLM is the one
-  [LLM provider](#llm-provider) configures, at temperature 0.
+  (`trust_remote_code`). Inputs are cut to 512 tokens. The model's code requires
+  transformers < 5. The LLM is the one [LLM provider](#llm-provider) configures, at
+  temperature 0.
 
 Why jina: `prototypes/shortlist_recall.py` ranks a target library's whole surface
 against 325 API pairs mined by PyMigBench and counts the true target in the top 10.

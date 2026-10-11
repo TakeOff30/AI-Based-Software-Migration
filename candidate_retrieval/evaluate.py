@@ -1,4 +1,4 @@
-"""Evaluate the default (no-LLM) pipeline on PyMigBench migrations.
+"""Evaluate the pipeline on PyMigBench migrations.
 
 Each migration names a source library S, the target G its developers moved to, the
 repository and the migration commit. The project is checked out at the commit's
@@ -39,7 +39,9 @@ from candidate_retrieval.main import (
     DEFAULT_SNAPSHOT_DIR,
     build_pipeline,
     load_import_map,
+    mapping_chooser,
     recorded_codeql_rows,
+    require_mapping_model,
 )
 from candidate_retrieval.models import CandidateFeatures, LibraryCandidate
 from candidate_retrieval.pipeline import PipelineTrace
@@ -334,7 +336,7 @@ def render_report(summary: dict[str, dict], meta: dict) -> str:
         f"# Candidate retrieval evaluation ({meta['started']})",
         "",
         f"{meta['evaluated']} PyMigBench migrations, one per library pair (seed {meta['seed']}), "
-        f"snapshot `{meta['snapshot_id']}`, mode `{meta['mode']}`, no LLM.",
+        f"snapshot `{meta['snapshot_id']}`, mode `{meta['mode']}`, mapping model `{meta['model']}`.",
         "A: full prior. B: the gold pair held out of the prior. C: B with `min_coverage` 0.",
         "",
         "| Config | Runs | Discovery recall | Gate recall | Kept given generated |",
@@ -390,6 +392,8 @@ def finished_rows(path: Path) -> list[dict]:
 
 def main() -> int:
     args = _parse_args()
+    require_mapping_model(args.mode)
+    chooser = mapping_chooser()
     ecosystem = for_name("pypi", import_map=load_import_map(args.data_dir))
     prior = FusedPairIndex.load(args.data_dir / PRIOR_FILENAME)
     base_config = load_ranking_config()
@@ -448,6 +452,7 @@ def main() -> int:
                             prior=prior if config == "A" else held_out,
                             source_members=members,
                             config=replace(base_config, min_coverage=0.0) if config == "C" else base_config,
+                            mapping_chooser=chooser,
                         )
                         store.reset_counts()
                         clock = time.perf_counter()
@@ -492,6 +497,7 @@ def main() -> int:
         "seed": args.seed,
         "snapshot_id": args.snapshot_id,
         "mode": args.mode,
+        "model": os.getenv("MODEL"),
         "skipped": skipped,
     }
     report_path = results_path.with_suffix(".md")

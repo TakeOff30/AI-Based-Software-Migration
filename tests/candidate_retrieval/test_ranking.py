@@ -25,7 +25,7 @@ def candidate(name, *, kind="substitution", evidence=("d1",), features=None, lab
     return LibraryCandidate(
         ref=PackageRef("pypi", name, version),
         kind=kind,
-        sources=["web"],
+        sources=["libraries_io"],
         relation_label=label or RelationLabel.COMPETITOR,
         evidence_ids=list(evidence),
         features=features or CandidateFeatures(),
@@ -55,13 +55,6 @@ def gate(surface_by_name, members=("read_csv", "DataFrame"), **kwargs):
 
 
 class TestGateDrops:
-    def test_unrelated_candidates_never_reach_the_ranking(self):
-        kept = gate({"polars": ["polars.read_csv", "polars.DataFrame"]}).apply(
-            SOURCE, [candidate("polars", label=RelationLabel.UNRELATED)]
-        )
-
-        assert kept == []
-
     def test_a_substitution_without_evidence_is_dropped(self):
         kept = gate({"polars": ["polars.read_csv", "polars.DataFrame"]}).apply(
             SOURCE, [candidate("polars", evidence=())]
@@ -152,11 +145,9 @@ class TestGateDrops:
         ]
 
     def test_every_drop_reason_is_recorded_not_just_the_first(self):
-        evaluated = gate({})._evaluate(
-            SOURCE, candidate("ghost", evidence=(), label=RelationLabel.UNRELATED)
-        )
+        evaluated = gate({})._evaluate(SOURCE, candidate("ghost", evidence=()))
 
-        assert len(evaluated.gate.drop_reasons) == 3
+        assert evaluated.gate.drop_reasons == ["no supporting evidence", "API coverage 0.00 below 0.50"]
 
 
 class _Mapper:

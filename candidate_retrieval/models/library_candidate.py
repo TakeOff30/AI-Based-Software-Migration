@@ -1,10 +1,7 @@
 """Candidate shapes.
 
-Two deliberate constraints live here. A candidate cites `evidence_ids` — corpus
-`doc_id`s — instead of carrying free-text prose, so a reader can open the page the
-claim came from. And its reasons are drawn from a closed label set (He et al.,
-ESEC/FSE 2021) rather than written by the model, so they can be counted and
-cross-checked against the deterministic metrics.
+A substitute cites `evidence_ids`, the records that proposed it (a dataset entry, a
+package index hit), so a reader can check why it is in the list.
 """
 
 from __future__ import annotations
@@ -16,75 +13,25 @@ from pydantic import BaseModel, Field
 
 from candidate_retrieval.ecosystems import PackageRef
 
-CandidateSource = Literal["osv", "libraries_io", "web", "prior"]
+CandidateSource = Literal["osv", "libraries_io", "prior"]
 CandidateKind = Literal["version", "substitution"]
 
 
 class RelationLabel(str, Enum):
-    """How a web candidate relates to the source library (after AMRerank)."""
+    """How a candidate relates to the source library, set by the provider that proposed it."""
 
-    OFFICIAL_SUCCESSOR = "OFFICIAL_SUCCESSOR"
     MODERN_REPLACEMENT = "MODERN_REPLACEMENT"
     COMPETITOR = "COMPETITOR"
     VERSION_UPGRADE = "VERSION_UPGRADE"
-    UNRELATED = "UNRELATED"
-
-
-class RationaleCode(str, Enum):
-    """The 14 empirical migration reasons from He et al. (ESEC/FSE 2021), plus OTHER."""
-
-    # Properties of the source library.
-    NOT_MAINTAINED = "NOT_MAINTAINED"
-    BUG_OR_ISSUE = "BUG_OR_ISSUE"
-    SECURITY_VULNERABILITY = "SECURITY_VULNERABILITY"
-    # Properties of the target library.
-    USABILITY = "USABILITY"
-    FEATURE = "FEATURE"
-    PERFORMANCE = "PERFORMANCE"
-    SIZE_COMPLEXITY = "SIZE_COMPLEXITY"
-    POPULARITY = "POPULARITY"
-    STABILITY_MATURITY = "STABILITY_MATURITY"
-    ACTIVITY = "ACTIVITY"
-    # Properties of the depending project.
-    INTEGRATION = "INTEGRATION"
-    SIMPLIFICATION = "SIMPLIFICATION"
-    LICENSE = "LICENSE"
-    ORGANIZATION_INFLUENCE = "ORGANIZATION_INFLUENCE"
-    OTHER = "OTHER"
-
-
-#: Codes a model may not assert on its own: each is only valid when the matching
-#: deterministic signal says so, which is enforced by `ranking.gate`.
-METRIC_BACKED_CODES = frozenset(
-    {
-        RationaleCode.SECURITY_VULNERABILITY,
-        RationaleCode.NOT_MAINTAINED,
-        RationaleCode.LICENSE,
-    }
-)
 
 
 class Evidence(BaseModel):
-    """One page an agent read. `doc_id` resolves inside the frozen corpus."""
+    """One record that proposed a candidate."""
 
     id: str
     url: str
     title: str = ""
     snippet: str = ""
-    doc_id: str | None = None
-
-
-class WebCandidate(BaseModel):
-    """What the orchestrator is allowed to return: a name, a label, and citations."""
-
-    name: str
-    version: str | None = None
-    relation_label: RelationLabel = RelationLabel.COMPETITOR
-    evidence_ids: list[str] = Field(default_factory=list)
-
-
-class WebCandidateSet(BaseModel):
-    candidates: list[WebCandidate] = Field(default_factory=list)
 
 
 class GateResult(BaseModel):
@@ -149,7 +96,6 @@ class LibraryCandidate(BaseModel):
     features: CandidateFeatures = Field(default_factory=CandidateFeatures)
     security_score: float | None = None
     warnings: list[VulnerabilityWarning] = Field(default_factory=list)
-    rationale_codes: list[RationaleCode] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
 
     @property
@@ -161,10 +107,3 @@ class LibraryCandidate(BaseModel):
 class LibraryCandidateList(BaseModel):
     candidates: list[LibraryCandidate] = Field(default_factory=list)
     evidence: list[Evidence] = Field(default_factory=list)
-
-
-class QueryWebFindings(BaseModel):
-    """One `library_search` assignment's result."""
-
-    query: str
-    candidates: list[WebCandidate] = Field(default_factory=list)

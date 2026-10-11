@@ -9,19 +9,14 @@ from candidate_retrieval.datasets.fused_pairs import FusedPairIndex, PairObserva
 from candidate_retrieval.ecosystems import PackageRef, PyPIEcosystem
 from candidate_retrieval.models import (
     Evidence,
-    LibrariesIoHit,
     LibraryCandidate,
     LibraryCandidateList,
     RelationLabel,
-    SearchQueries,
-    SemanticKeywords,
     VulnerabilityWarning,
-    WebCandidate,
 )
 from candidate_retrieval.pipeline import CandidateRetrievalPipeline, merge_by_key
 from candidate_retrieval.providers import (
     LibrariesIoProvider,
-    LlmWebProvider,
     OsvVersionProvider,
     PriorProvider,
 )
@@ -329,8 +324,8 @@ class TestPipelineRun:
                 substitution("unittest", source="prior", evidence_ids=["p2"]),
             ]
         )
-        web = LibraryCandidateList(
-            candidates=[substitution("httpx", source="web", evidence_ids=["d1"], version="0.28.1")]
+        index = LibraryCandidateList(
+            candidates=[substitution("httpx", source="libraries_io", evidence_ids=["d1"], version="0.28.1")]
         )
         versions = LibraryCandidateList(
             candidates=[
@@ -342,7 +337,7 @@ class TestPipelineRun:
         pipeline = _pipeline(
             _FixedProvider(versions),
             _FixedProvider(prior),
-            _FixedProvider(web),
+            _FixedProvider(index),
             releases=_Releases({"httpx": "0.28.1", "nose": "9.9"}),
         )
 
@@ -350,69 +345,6 @@ class TestPipelineRun:
 
         assert [(c.ref.name, c.ref.version, c.sources) for c in generated] == [
             ("nose", "1.3.8", ["osv"]),
-            ("httpx", "0.28.1", ["prior", "web"]),
+            ("httpx", "0.28.1", ["prior", "libraries_io"]),
             ("unittest", None, ["prior"]),
         ]
-
-
-def test_the_llm_provider_feeds_its_keywords_to_libraries_io_and_web_discovery(monkeypatch):
-    import candidate_retrieval.graph.keyword_extractor as keyword_extractor
-    import candidate_retrieval.providers as providers
-    import candidate_retrieval.run as run
-
-    semantic = SemanticKeywords(keywords=["testing"], capabilities=["runs tests"])
-    queries = SearchQueries(queries=["nose alternatives"])
-    hits = [LibrariesIoHit(name="pytest")]
-    monkeypatch.setattr(keyword_extractor, "extract_keywords", lambda *a, **k: (semantic, queries))
-    monkeypatch.setattr(
-        providers, "search_libraries", lambda keywords, **k: hits if keywords == ["testing"] else []
-    )
-
-    def discover(ecosystem, name, version, search_queries, libraries_io_hits, **kwargs):
-        assert (search_queries, libraries_io_hits) == (queries, hits)
-        assert kwargs["capabilities"] == ["runs tests"]
-        return [
-            WebCandidate(name="pytest", relation_label=RelationLabel.MODERN_REPLACEMENT, evidence_ids=["d1"]),
-            WebCandidate(name="nose", evidence_ids=["d2"]),
-        ]
-
-    monkeypatch.setattr(run, "discover_web_candidates", discover)
-    provider = LlmWebProvider(
-        PYPI, codeql_rows=[], top_k=10, known_evidence_ids=None, callbacks=[]
-    )
-
-    found = provider.candidates(SOURCE)
-
-    assert [(c.ref.name, c.sources, c.evidence_ids) for c in found.candidates] == [
-        ("pytest", ["web"], ["d1"])
-    ]
-    assert provider.semantic == semantic
-
-
-def test_building_the_default_pipeline_never_imports_the_llm_path(tmp_path):
-    script = f"""
-import json, sys
-from pathlib import Path
-from candidate_retrieval.datasets import FusedPairIndex
-from candidate_retrieval.ecosystems import PyPIEcosystem
-from candidate_retrieval.main import build_pipeline
-from candidate_retrieval.ranking import RankingConfig
-from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
-
-build_pipeline(
-    PyPIEcosystem(),
-    SnapshotStore(root=Path({str(tmp_path)!r}), snapshot_id="s1", mode=SnapshotMode.REPLAY),
-    prior=FusedPairIndex(),
-    source_members=[],
-    config=RankingConfig(),
-)
-print(json.dumps(sorted(
-    name for name in sys.modules
-    if name.startswith(("candidate_retrieval.graph", "candidate_retrieval.run"))
-)))
-"""
-    completed = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=True
-    )
-
-    assert json.loads(completed.stdout.strip().splitlines()[-1]) == []

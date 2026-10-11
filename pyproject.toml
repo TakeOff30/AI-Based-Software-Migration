@@ -13,22 +13,27 @@ dependencies = [
     "langgraph>=1.1.10",
     "langchain-ollama>=1.1.0",
     "langchain>=1.2.17",
-    "deepagents>=0.6.2",
     "packaging>=24.0",
     "pyyaml>=6.0",
     "cvss>=3.0",
     "griffe>=1.5",
-    "bm25s>=0.2",
     "langchain-openai>=1.6.2",
     "matplotlib>=3.11.2",
     "griffe-public-redundant-aliases>=0.3.2",
-]
-
-[project.optional-dependencies]
-mapping = [
+    # jina-embeddings-v2-base-code's own model code needs transformers < 5.
     "sentence-transformers<6",
     "transformers<5",
+    "torch",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+# The CUDA build on PyPI is several GB; the API-mapping embedding runs on CPU in the image.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [build-system]
 requires = ["hatchling"]

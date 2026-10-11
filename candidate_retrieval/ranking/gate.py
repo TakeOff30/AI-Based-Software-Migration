@@ -11,7 +11,7 @@ import logging
 from typing import Protocol
 
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
-from candidate_retrieval.models import GateResult, LibraryCandidate, RelationLabel
+from candidate_retrieval.models import GateResult, LibraryCandidate
 from candidate_retrieval.ranking.config import RankingConfig, load_ranking_config
 from candidate_retrieval.services.api_surface import (
     ApiObject,
@@ -118,9 +118,6 @@ class AnalogicalGate:
 
     def _evaluate(self, source: PackageRef, candidate: LibraryCandidate) -> LibraryCandidate:
         drop_reasons: list[str] = []
-
-        if candidate.relation_label is RelationLabel.UNRELATED:
-            drop_reasons.append("labelled UNRELATED")
 
         # Version candidates come from advisory ranges, not from search, so they
         # carry no citations by construction and must not be asked for any.
