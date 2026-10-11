@@ -116,7 +116,11 @@ def replace_once(
         return {"status": "error", "reason": reason, "message": message, "file_path": file_path}, None
 
     if not old_string:
-        return error("invalid_args", "old_string is required; an empty new_string deletes it.")
+        return error(
+            "invalid_args",
+            "old_string is required; an empty new_string deletes it. To add code, put the existing line"
+            " it goes after in old_string and start new_string with that same line.",
+        )
     if old_string == new_string:
         return error("no_change", "old_string and new_string are identical.")
     occurrences = content.count(old_string)

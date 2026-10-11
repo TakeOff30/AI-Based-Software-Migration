@@ -876,3 +876,18 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
     assert "migrator_findings" in result
     assert retry.startswith(first)
     assert "could not be parsed" in retry and "invalid character 'W'" in retry
+
+
+
+def test_the_next_round_is_told_the_names_the_last_round_left_undefined():
+    """nanobot pilot 3: continuing the round instead resent ~180k tokens on each of 106 calls."""
+    from graph.subagents.fixer import _summarize_prior_proposed
+    from graph.subgraphs.fixer_graph import undefined_names_note
+    from models.patching import ProposedPatchBatch
+
+    batch = ProposedPatchBatch(patches=[], wave_id=1, undefined_names={"app/p.py": {"full_response": 445}})
+
+    note = undefined_names_note(_summarize_prior_proposed(batch))
+
+    assert "app/p.py: full_response (line 445)" in note
+    assert undefined_names_note(_summarize_prior_proposed(ProposedPatchBatch(patches=[], wave_id=1))) == ""

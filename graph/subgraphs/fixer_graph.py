@@ -165,6 +165,25 @@ _STEP_CAP_REPAIR_MESSAGE = (
 )
 
 
+def undefined_names_note(prior_proposed: dict[str, Any] | None) -> str:
+    """The previous round's undefined names, for the top of this round's task.
+
+    Told in a new round, not by continuing the old one: on nanobot pilot 3 the continued round
+    resent ~180k tokens of failed edits on each of 106 calls (23.6M tokens).
+    """
+    found = (prior_proposed or {}).get("undefined_names") or {}
+    if not found:
+        return ""
+    listed = "; ".join(
+        f"{path}: " + ", ".join(f"{name} (line {line})" for name, line in names.items()) for path, names in found.items()
+    )
+    return (
+        f"The previous round's edits use names that nothing defines: {listed}. Each one raises NameError "
+        "when that line runs, and the tests may never reach it. Define or import each name, or use the "
+        "right one.\n\n"
+    )
+
+
 def _invoke_migrator_collecting_messages(
     agent: Any,
     user_message: str,
@@ -266,7 +285,9 @@ _TOOL_CALL_REPAIR_ATTEMPTS = 2
 
 
 def _invoke_migrator_with_tool_call_repair(
-    agent: Any, user_message: str, invoke_config: dict[str, Any]
+    agent: Any,
+    user_message: str,
+    invoke_config: dict[str, Any],
 ) -> list[BaseMessage]:
     """Run the migrator; when the provider cannot parse a tool call, run it again with the error.
 
@@ -325,6 +346,7 @@ def propose_patches_node(
 
     user_message = (
         f"{_retry_note(state)}"
+        f"{undefined_names_note(state.get('prior_proposed'))}"
         f"{instructions_text}"
         "Migration Specification:\n"
         f"{spec_json}\n\n"
@@ -361,6 +383,7 @@ def propose_patches_node(
     messages = _invoke_migrator_with_tool_call_repair(agent, user_message, invoke_config)
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
     findings["staged_files"] = stage_recovered_inline_edits(workspace, findings)
+    findings["undefined_names"] = workspace.added_undefined_names(state["migration_spec"].get("source_repo_path"))
     ignored = _ignored_failure_signal(state)
     if ignored and not findings.get("essential_tool_outputs"):
         logger.warning(
@@ -382,7 +405,7 @@ def format_batch_node(
         occurrence_manifest=state.get("occurrence_manifest"),
         prior_proposed=state.get("prior_proposed"),
     )
-    return {"structured_response": batch}
+    return {"structured_response": batch.model_copy(update={"undefined_names": findings.get("undefined_names") or {}})}
 
 
 def _ignored_failure_signal(state: FixerGraphState) -> str | None:

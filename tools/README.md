@@ -58,7 +58,7 @@ PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"statu
 
 ## Repository scope (`repo_scope.py`)
 
-`RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The patch reviewer (`patch_reviewer_tools`) gets `read_file` and `grep_pattern` for the target repository; `list_files` is scoped the same way.
+`RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The `read_file` tool answers a successful read as plain text (`filesystem.render_read`: a header line with path, line range and notes, then the file text verbatim); as JSON every quote and newline reached the model escaped and came back escaped in `old_string`. Errors stay dicts, and the Python method still returns the dict. The patch reviewer (`patch_reviewer_tools`) gets `read_file` and `grep_pattern` for the target repository; `list_files` is scoped the same way.
 
 The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTools` (below). Unconfined, the fixer read `/etc/passwd` and `/proc/self/environ` (the process environment, API keys included) while searching for a clone that had been deleted. Approved patches were already refused outside the target by `graph.utils` when applied.
 
@@ -80,6 +80,7 @@ kept in memory; disk is not touched.
 compute_diff(file, old, new):
     content = staged[file] if file was edited this round else disk content
     check old occurs exactly once in content        # diff_tools.replace_once
+    refuse if a .py file parsed before and not after  # reason: syntax_error
     staged[file] = content with old replaced by new
 read_file(file)  -> a window of staged[file] or of the disk content, within the read budget
 changed_files()  -> {file: staged content} for files that now differ from disk
@@ -91,6 +92,13 @@ version. The fixer subgraph builds one patch per file from `changed_files()`; be
 was checked against the untouched file and the batch builder dropped the wave when edits
 overlapped (Gemini 3.8 Flash lost waves on 2 tasks this way). `stage(file, content)` starts a
 round from given content: the fixer uses it for the patches of a batch the reviewer sent back.
+An edit that turns a parseable `.py` file into one that does not parse is refused with the parser's
+line and message, and the working copy stays as it was; on nanobot the reviewer had approved such a
+patch and the next test round stopped at collection. A file that did not parse before stays editable.
+`added_undefined_names()` lists, per edited Python file, the names the edits use that nothing
+defines (pyflakes), compared with the tree before the migration when given, else with disk. The
+fixer graph calls it when the round ends, not per edit, because a migration changes an import
+before its uses; the names travel on the batch and open the next round's task.
 
 `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note to read other
 parts by range, and answers a repeated read of an unchanged window with a short note instead of

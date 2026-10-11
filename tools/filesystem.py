@@ -99,6 +99,19 @@ def read_file(
     return {**read_text_lines(text, start_line, end_line), "file_path": str(path)}
 
 
+def render_read(result: dict) -> dict | str:
+    """A successful read as plain text for a model; any other result unchanged.
+
+    The model quotes this text back as ``old_string``. As JSON every quote and newline arrives
+    escaped, and Nemotron sent the escapes back: 40 of 67 edits on nanobot missed.
+    """
+    if result.get("status") != "success" or "content" not in result:
+        return result
+    header = f"{result.get('file_path', '')} lines {result['returned_lines']} of {result['total_lines']}"
+    notes = [result[key] for key in ("note", "message") if result.get(key)]
+    return "\n".join([header, *notes]) + "\n\n" + result["content"]
+
+
 def read_text_lines(text: str, start_line: int | None = None, end_line: int | None = None) -> dict:
     """The ``read_file`` answer for ``text``: a 1-based inclusive line range, capped at whole lines."""
     lines = text.splitlines(keepends=True)

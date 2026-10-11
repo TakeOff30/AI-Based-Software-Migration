@@ -28,6 +28,7 @@ def _summarize_prior_proposed(batch: ProposedPatchBatch | None) -> dict[str, Any
         "patch_count": len(batch.patches),
         "patch_file_paths": [patch.file_path for patch in batch.patches],
         "api_mappings": batch.api_mappings,
+        "undefined_names": batch.undefined_names,
     }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,17 @@ class RepoScopedFileTools:
         """What a tool's description adds to the unconfined tool's."""
         return SCOPE_NOTE
 
+    def _for_model(self, name: str):
+        method = getattr(self, name)
+        if name != "read_file":
+            return method
+
+        @functools.wraps(method)
+        def read_file(*args, **kwargs):
+            return filesystem.render_read(method(*args, **kwargs))
+
+        return read_file
+
     def tools(self, *names: str) -> list[StructuredTool]:
         """The named tools, each described like the unconfined tool plus this toolset's rules."""
         unconfined = {
@@ -101,7 +113,7 @@ class RepoScopedFileTools:
         }
         return [
             StructuredTool.from_function(
-                getattr(self, name),
+                self._for_model(name),
                 description=f"{inspect.getdoc(unconfined[name])}\n\n{self._notes(name)}",
             )
             for name in names

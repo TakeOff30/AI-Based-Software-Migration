@@ -7,9 +7,12 @@ and edits that overlapped an earlier one could not be combined into one patch.
 No `from __future__ import annotations`: `tool_guard` coerces arguments from real annotations.
 """
 
+import ast
 import os
 import threading
 from pathlib import Path
+
+from pyflakes import checker, messages
 
 from tools import diff_tools, filesystem
 from tools.repo_scope import SCOPE_NOTE, RepoScopedFileTools
@@ -19,6 +22,35 @@ from utils.agent_utils import tool_guard
 def fixer_max_reads() -> int:
     """``read_file`` calls one fixer round may make (``FIXER_MAX_READS``)."""
     return int(os.getenv("FIXER_MAX_READS", "40"))
+
+
+def _parse_error(source: str) -> SyntaxError | None:
+    try:
+        ast.parse(source)
+    except SyntaxError as exc:
+        return exc
+    return None
+
+
+def _syntax_break(path: Path, before: str, after: str) -> str | None:
+    """Why an edit is refused when it turns a parseable Python file into one that is not."""
+    if path.suffix != ".py" or _parse_error(before) is not None or (exc := _parse_error(after)) is None:
+        return None
+    return (
+        f"Not applied: the edit leaves the file unparseable ({exc.msg} at line {exc.lineno}). Write quotes"
+        " and newlines in new_string as plain characters, not escaped, and change a whole statement in one edit."
+    )
+
+
+def _undefined_names(source: str) -> dict[str, int]:
+    """Undefined name -> first line it is used on (pyflakes); empty when the file does not parse."""
+    if _parse_error(source) is not None:
+        return {}
+    found: dict[str, int] = {}
+    for message in checker.Checker(ast.parse(source)).messages:
+        if isinstance(message, messages.UndefinedName):
+            found.setdefault(message.message_args[0], message.lineno)
+    return found
 
 
 class StagedWorkspace(RepoScopedFileTools):
@@ -159,7 +191,9 @@ class StagedWorkspace(RepoScopedFileTools):
                     else "Re-read the file and match exactly."
                 ),
             )
-            if merged is not None:
+            if merged is not None and (error := _syntax_break(resolved, content, merged)):
+                result = {"status": "error", "reason": "syntax_error", "message": error}
+            elif merged is not None:
                 self._staged[resolved] = merged
         if result.get("reason") == "old_string_not_found":
             if full_form:
@@ -186,6 +220,25 @@ class StagedWorkspace(RepoScopedFileTools):
         with self._lock:
             self._staged[resolved] = content
         return True
+
+    def added_undefined_names(self, original_root: Path | str | None = None) -> dict[str, dict[str, int]]:
+        """Per edited Python file, the names its edits use that nothing defines (name -> line).
+
+        Compared with the file in ``original_root`` (the tree before the migration), else on disk,
+        so a name an earlier applied round left undefined still counts. Checked when a round ends,
+        not per edit: a migration changes an import first and its uses after.
+        """
+        added: dict[str, dict[str, int]] = {}
+        for file, content in self.changed_files().items():
+            path = Path(file)
+            if path.suffix != ".py":
+                continue
+            original = Path(original_root) / path.relative_to(self.root) if original_root else path
+            before = _undefined_names(original.read_text(encoding="utf-8")) if original.is_file() else {}
+            new = {name: line for name, line in _undefined_names(content).items() if name not in before}
+            if new:
+                added[file] = new
+        return added
 
     def changed_files(self) -> dict[str, str]:
         """Staged content of every file that now differs from disk."""
