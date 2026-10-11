@@ -12,7 +12,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
-| T5 docs v2, drop nanobot | todo | cs/T5 | |
+| T5 docs v2, drop nanobot | in progress | cs/T5 | |
 | T6 pilots + freeze | todo (after T2, T4) | cs/T6 | |
 | T7 measured runs | todo (after T6) | case-study | |
 | T8 analysis + walkthroughs | todo (after T7) | cs/T8 | |
