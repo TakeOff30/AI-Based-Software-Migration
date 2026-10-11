@@ -10,7 +10,7 @@ Focused pytest suite grouped by domain:
 | `test_evaluation.py` | SBOM adapter, outcome mapping, results JSONL |
 | `test_utils.py` | budget limits, structured output, JSON extraction |
 
-Shared fixtures live in `conftest.py`.
+Shared fixtures live in `conftest.py`. The repo-root `conftest.py` unsets every key named in `.env` before each test, so results do not depend on the developer's `.env`.
 
 ## Run
 
