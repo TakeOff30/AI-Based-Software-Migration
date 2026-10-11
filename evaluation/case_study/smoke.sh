@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Two capped smoke runs before any measured run (CASE_STUDY_TASKS.md, T2); each costs cents.
 #   S1: the pipeline on Gemini, capped at 30 LLM calls.
-#   S2: Gemini CLI, capped at 10 turns, on a copy of the subject with canary GEMINI.md / AGENTS.md.
+#   S2: Gemini CLI, capped at 10 turns, on a copy of the subject with a canary AGENTS.md.
 # Usage: evaluation/case_study/smoke.sh [s1|s2|all]   (needs GEMINI_API_KEY in .env)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,6 +11,9 @@ MODEL=${MODEL:-gemini-3.8-flash}
 SUBJECT=${SUBJECT:-evaluation/case_study/subjects/nanobot.toml}
 STAMP=$(date -u +%Y%m%dT%H%M%S)
 RESULTS=evaluation/results/case_study
+# A worktree's .git points into the main repository; the container needs that directory too.
+GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+export GIT_COMMON_DIR
 
 run() { docker compose run --rm --no-deps -e LLM_PROVIDER=gemini -e MODEL="$MODEL" case-study "$@"; }
 

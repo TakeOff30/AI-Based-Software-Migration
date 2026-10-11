@@ -137,3 +137,30 @@ def test_under_forbid_every_test_edit_is_undone(repos: tuple[Path, Path]):
 
     assert (target / "tests" / "test_harness.py").read_text() == ORIGINAL_TEST
     assert [r.verdict for r in records] == ["forbidden"]
+
+
+def test_a_gemini_md_anywhere_in_the_target_is_found_before_the_cli_starts(tmp_path: Path):
+    """Smoke run S2: Gemini CLI 0.63.0 loaded a root GEMINI.md although context.fileName named
+    another file; the setting only adds names, so the subject must not contain one."""
+    from evaluation.case_study.gemini_cli import auto_loaded_instruction_files
+
+    (tmp_path / "pkg" / "docs").mkdir(parents=True)
+    (tmp_path / "pkg" / "docs" / "GEMINI.md").write_text("do X")
+    (tmp_path / "AGENTS.md").write_text("not loaded by Gemini CLI")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "GEMINI.md").write_text("ignored")
+
+    assert auto_loaded_instruction_files(tmp_path) == ["pkg/docs/GEMINI.md"]
+
+
+def test_tokens_the_cli_counted_but_never_logged_are_added_as_one_record():
+    """Smoke run S2: the result event counted 175,296 input tokens, the telemetry file 153,474 —
+    the call cut off by the turn cap was never written before the CLI exited."""
+    telemetry = json.dumps(_api_response("p#1", 1000, 50, 30, 200))  # STREAM's result says 1200 in, 200 out, 300 cached
+
+    records = trace_records([json.dumps(e) for e in STREAM], telemetry)
+
+    calls = [r for r in records if r["kind"] == "llm_call"]
+    [unlogged] = [c for c in calls if c.get("unlogged")]
+    assert (unlogged["tokens_in"], unlogged["tokens_out"], unlogged["tokens_cached"]) == (200, 150, 100)
+    assert sum(c["tokens_in"] for c in calls) == 1200

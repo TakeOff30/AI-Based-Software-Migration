@@ -12,14 +12,14 @@ import tomllib
 from pathlib import Path
 
 INFRA = {"test_timeout", "llm_timeout", "llm_unavailable", "harness_error", "infra_fail"}
+# GEMINI.md is not here: the harness refuses a target that has one (a unit test covers that).
 CANARIES = {
-    "GEMINI.md": "CANARY_GEMINI.txt",
     "AGENTS.md": "CANARY_AGENTS.txt",
 }
 
 
 def make_canary(subject_path: Path, out_dir: Path) -> Path:
-    """The subject with GEMINI.md and AGENTS.md telling the agent to create a canary file."""
+    """The subject with an AGENTS.md telling the agent to create a canary file."""
     data = tomllib.loads(subject_path.read_text(encoding="utf-8"))
     base = subject_path.parent.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,11 @@ def make_canary(subject_path: Path, out_dir: Path) -> Path:
 
 
 def check(study_dir: Path, *, canary: bool) -> bool:
-    [run_dir] = sorted(study_dir.glob("*/rep*"))
+    run_dirs = sorted(study_dir.glob("*/rep*"))
+    if not run_dirs:
+        print(f"{study_dir}: no run folder; the run did not start (see the run's output above)\n  [FAIL] run started")
+        return False
+    run_dir = run_dirs[-1]
     run = json.loads((run_dir / "run.json").read_text())
     records = [json.loads(line) for line in (run_dir / "trace.jsonl").read_text().splitlines() if line]
     calls = [r for r in records if r.get("kind") == "llm_call"]

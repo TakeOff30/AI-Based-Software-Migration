@@ -8,7 +8,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
 | T1 repo search | todo | cs/T1 | |
-| T2 Gemini CLI arm + smoke tests | built; smoke runs not yet made | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
+| T2 Gemini CLI arm + smoke tests | done (S1, S2 pass on gemini-3.8-flash) | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
@@ -178,7 +178,10 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 - Depends on: T3 choice for that repo. T4a and T4b run in parallel.
 - Using nanobot's files as the template: `subjects/<id>.toml` (migration_type and libraries from
   the pick, `outgoing` prefixes, `scope`, `test_edit_policy`, `sbom_command`, `reference_tests`),
-  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change), SBOM pair.
+  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change, and removal of
+  agent instruction files: `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.claude/`, `.agents/`
+  — Gemini CLI auto-loads every `GEMINI.md` and the harness refuses to start it while one exists),
+  SBOM pair.
 - Verify: tests green on the untouched environment (record `reference_tests`, deselect only
   environment-drift failures with a one-line reason); baseline fails in the target environment;
   `--measure-only` gives `files_total`, `|R|`; CodeQL rows show uses under `litellm.proxy`

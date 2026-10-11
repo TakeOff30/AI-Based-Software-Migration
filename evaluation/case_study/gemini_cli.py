@@ -76,8 +76,6 @@ def settings(model: str, max_turns: int) -> dict[str, Any]:
     """~/.gemini/settings.json for one run."""
     return {
         "model": {"name": model, "maxSessionTurns": max_turns},
-        # No context file has this name, so GEMINI.md / AGENTS.md in the repository are not loaded.
-        "context": {"fileName": "CASE_STUDY_NO_CONTEXT_FILE.md"},
         # A single agent: no subagents.
         "experimental": {"enableAgents": False},
         "general": {"enableAutoUpdate": False, "enableAutoUpdateNotification": False},
@@ -86,16 +84,31 @@ def settings(model: str, max_turns: int) -> dict[str, Any]:
     }
 
 
+def auto_loaded_instruction_files(target: Path) -> list[str]:
+    """GEMINI.md files Gemini CLI would load into its context on its own, repo-relative.
+
+    0.63.0 searches upward from the working directory and downward through the tree, and
+    `context.fileName` only adds names to GEMINI.md, so the subject's setup must remove them.
+    """
+    return sorted(
+        path.relative_to(target).as_posix()
+        for path in target.rglob("GEMINI.md")
+        if ".git" not in path.relative_to(target).parts
+    )
+
+
 def trace_records(stream_lines: Iterable[str], telemetry_text: str) -> list[dict[str, Any]]:
     """Trace records from the CLI's stream-json output and its local telemetry file."""
     events = [_json_or_none(line) for line in stream_lines]
     events = [e for e in events if isinstance(e, dict)]
     records = _tool_calls(events)
     calls = [_llm_call(i, a) for i, a in enumerate(_telemetry_attributes(telemetry_text))]
-    if not calls:
-        result = next((e for e in reversed(events) if e.get("type") == "result"), None)
-        if result is not None:
+    result = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    if result is not None:
+        if not calls:
             calls = [_aggregate_call(result)]
+        elif unlogged := _unlogged_call(result, calls):
+            calls.append(unlogged)
     return calls + records
 
 
@@ -148,6 +161,8 @@ class GeminiCliHarness:
             "status": "success" if baseline.get("passed") else "failure",
             "passed": bool(baseline.get("passed")), "raw_output_tail": baseline_output}}})
 
+        if found := auto_loaded_instruction_files(Path(spec.target_repo_path)):
+            raise RuntimeError(f"Gemini CLI would load {found} as instructions; remove them in the subject's setup patch")
         image = self._build_image()
         try:
             exit_code, stream = self._run_cli(spec, recorder, render_task(
@@ -293,6 +308,25 @@ def _aggregate_call(result: dict[str, Any]) -> dict[str, Any]:
         "served_model": None, "tokens_in": tokens_in, "tokens_out": tokens_out,
         "tokens_cached": int(stats.get("cached") or 0), "tokens_reasoning": 0, "tokens_total": tokens_in + tokens_out,
         "aggregate": True,
+    }
+
+
+def _unlogged_call(result: dict[str, Any], calls: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Tokens the result event counts that no telemetry record has: a call cut off at exit."""
+    stats = result.get("stats") or {}
+    missing_in = int(stats.get("input_tokens") or 0) - sum(c["tokens_in"] for c in calls)
+    # The result's output excludes thinking; the records count it in tokens_out.
+    missing_out = int(stats.get("output_tokens") or 0) - sum(c["tokens_out"] - c["tokens_reasoning"] for c in calls)
+    missing_cached = int(stats.get("cached") or 0) - sum(c["tokens_cached"] for c in calls)
+    # A call that never reached the telemetry always had a prompt.
+    if missing_in <= 0:
+        return None
+    tokens_in, tokens_out = max(missing_in, 0), max(missing_out, 0)
+    return {
+        "kind": "llm_call", "call_id": "gemini-cli-unlogged", "node": NODE, "started_at": result.get("timestamp"),
+        "latency_ms": None, "ok": True, "served_model": None, "tokens_in": tokens_in, "tokens_out": tokens_out,
+        "tokens_cached": max(missing_cached, 0), "tokens_reasoning": 0, "tokens_total": tokens_in + tokens_out,
+        "unlogged": True,
     }
 
 

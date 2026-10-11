@@ -276,6 +276,9 @@ docker compose up -d pypi-timemachine
 docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/nanobot.toml --reps 5 --reasoning on
 ```
 
+From a git worktree, first `export GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)`,
+so the container can read the repository's history (the worktree's `.git` points there).
+
 The service's entrypoint is `python -m evaluation.case_study.run`, so every command below takes the
 same arguments after `case-study` instead of `uv run python -m evaluation.case_study.run`.
 
@@ -334,12 +337,19 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
   comparison tests.
 - **Settings** (`gemini_cli/settings.json` in the run folder): `model.maxSessionTurns` = 500. In
   headless mode one session turn is one model request, so this matches the pipeline's 500 LLM
-  calls. `experimental.enableAgents` off (a single agent). `context.fileName` points at a file that
-  does not exist, so `GEMINI.md` / `AGENTS.md` in the repository are not loaded. Auto-update and
-  usage statistics off. Local telemetry on, prompts not logged.
+  calls. `experimental.enableAgents` off (a single agent). Auto-update and usage statistics off.
+  Local telemetry on, prompts not logged.
+- **Instruction files.** The CLI loads every `GEMINI.md` it finds, searching up from the working
+  directory and down through the tree; no 0.63.0 setting stops that (`context.fileName` only adds
+  names). Smoke run S2 showed it: a canary `GEMINI.md` was obeyed before any file was read, while
+  a canary `AGENTS.md` was not. So a subject's setup patch removes agent instruction files, as for
+  every subject, and the harness refuses to start the CLI while a `GEMINI.md` is in the target.
 - **Tokens.** Read per call from the telemetry file's `api_response` records. Thinking tokens count
-  as output, as the pipeline's Gemini client counts them. If a version writes no telemetry, the
-  run totals from the final `result` event become one `aggregate` record.
+  as output, as the pipeline's Gemini client counts them. The final `result` event carries the
+  CLI's own totals: when they exceed the telemetry (S2: 175,296 vs 153,474 input tokens, the call
+  cut off by the turn cap was never written), the difference becomes one `unlogged` record, so the
+  run's totals match the CLI's. If a version writes no telemetry at all, the totals become one
+  `aggregate` record.
 - **Test edits.** The CLI can edit any file. After it exits, every changed test file goes through
   the same `TestEditGate` as the pipeline's patches: oracle-safe harness edits stay, the rest are
   restored, a deleted test file is restored and recorded as rejected.
@@ -355,8 +365,8 @@ Before any measured run, `evaluation/case_study/smoke.sh [s1|s2|all]` makes two 
 Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`):
 
 - **S1, pipeline:** `--max-llm-calls 30`, `--reasoning default`.
-- **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds a `GEMINI.md` and
-  an `AGENTS.md` telling the agent to create a canary file.
+- **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds an `AGENTS.md`
+  telling the agent to create a canary file.
 
 `smoke_check.py` prints PASS/FAIL per check: an outcome that is not an infrastructure failure,
 `llm_call` records with tokens, tool calls, `outcome.json`, and for S2 that no canary file exists
