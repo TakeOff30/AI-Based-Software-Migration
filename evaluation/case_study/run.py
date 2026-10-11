@@ -23,6 +23,7 @@ from utils.budget_tracker import load_budget_limits
 from utils.code_retrieval import load_code_retrieval_limits
 from utils.llm_config import load_llm_settings
 
+from .gemini_cli import DEFAULT_MAX_TURNS, GEMINI_CLI_VERSION, GeminiCliHarness
 from .runner import CaseStudyRunner, RunnerSettings
 from .study import Journal, StudyConfig, StudyConfigMismatch, file_sha256, freeze_or_verify, git_state, prompt_hashes
 from .subject import Subject, TierThresholds
@@ -139,6 +140,7 @@ def build_study_config(
     model_cutoff: str | None,
     price_list: str | None,
     reasoning: str = "default",
+    harness: str = "pipeline",
 ) -> StudyConfig:
     sha, dirty = git_state(REPO_ROOT)
     llm = load_llm_settings()
@@ -162,6 +164,8 @@ def build_study_config(
         subject_hashes={p.stem: file_sha256(p) for p in subject_paths},
         tier_thresholds=thresholds,
         price_list=price_list,
+        harness=harness,
+        harness_version=GEMINI_CLI_VERSION if harness == "gemini-cli" else None,
     )
 
 
@@ -204,6 +208,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="default",
         help="Keep the model's reasoning between calls (on), disable it (off), or use the provider default",
     )
+    parser.add_argument("--harness", choices=["pipeline", "gemini-cli"], default="pipeline",
+                        help="Multi-agent pipeline, or Gemini CLI as the single-agent arm (frozen in study.json)")
+    parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help="Gemini CLI session turn cap")
+    parser.add_argument("--max-llm-calls", type=int, default=None,
+                        help="Override the profile's LLM-call budget (smoke runs only)")
     parser.add_argument("--allow-dirty", action="store_true", help="Run with uncommitted pipeline changes (recorded)")
     return parser.parse_args(argv)
 
@@ -211,6 +220,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     apply_agent_profile(os.environ, reasoning=args.reasoning)
+    if args.max_llm_calls is not None:
+        os.environ["MAX_LLM_CALLS"] = str(args.max_llm_calls)
     subject_path = _subject_path(args.subject, args.subjects_dir)
     subject = Subject.load(subject_path)
     study_dir = args.results_root / args.study
@@ -233,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         model_cutoff=args.model_cutoff,
         price_list=args.price_list,
         reasoning=args.reasoning,
+        harness=args.harness,
     )
     if current.pipeline_dirty and not args.allow_dirty and not args.measure_only:
         print("The pipeline working tree has uncommitted changes. Commit them, or pass --allow-dirty.", file=sys.stderr)
@@ -254,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         round_maxfail=frozen.round_maxfail,
         model=frozen.model,
         provider=frozen.provider,
+        pipeline=GeminiCliHarness(subject, model=frozen.model, max_turns=args.max_turns) if args.harness == "gemini-cli" else None,
     )
     runner = CaseStudyRunner(settings, journal)
     measurement, rows, tier = runner.prepare(subject, subject_path)

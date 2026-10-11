@@ -313,6 +313,55 @@ during the study), `--max-retries`, `--model-cutoff YYYY-MM` (recorded for the c
 argument), the four `--files-*-max` / `--r-*-max` tier thresholds, and `--allow-dirty` to run with
 uncommitted pipeline changes (recorded in `study.json`).
 
+### The single-agent arm: Gemini CLI
+
+`--harness gemini-cli` runs Google's Gemini CLI (pinned `@google/gemini-cli@0.63.0`) instead of the
+orchestrator, on the same subject, model and scoring. `gemini_cli.py` plugs it into the runner
+through `RunnerSettings.pipeline`; the harness value and CLI version are frozen in `study.json`.
+
+```
+baseline tests in the subject image             -> baseline_tests.txt, as for the pipeline
+image = subject image + node + the pinned CLI     (gemini_cli/Dockerfile, node image pinned by digest)
+gemini -p <task> -m <model> --yolo -o stream-json  target mounted at the workdir, run unattended
+trace: one llm_call per telemetry api_response, one tool_call per tool_use/tool_result pair
+test edits: each changed test file is restored, then re-applied through TestEditGate
+exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastructure (rerun)
+```
+
+- **What it is told.** `render_task`: the replacement as the orchestrator gets it
+  (`_substitution_task`), the scope, the test command, the end of the baseline output and the
+  test-edit rule. Not the CodeQL manifest or the web research: those are the pipeline parts the
+  comparison tests.
+- **Settings** (`gemini_cli/settings.json` in the run folder): `model.maxSessionTurns` = 500. In
+  headless mode one session turn is one model request, so this matches the pipeline's 500 LLM
+  calls. `experimental.enableAgents` off (a single agent). `context.fileName` points at a file that
+  does not exist, so `GEMINI.md` / `AGENTS.md` in the repository are not loaded. Auto-update and
+  usage statistics off. Local telemetry on, prompts not logged.
+- **Tokens.** Read per call from the telemetry file's `api_response` records. Thinking tokens count
+  as output, as the pipeline's Gemini client counts them. If a version writes no telemetry, the
+  run totals from the final `result` event become one `aggregate` record.
+- **Test edits.** The CLI can edit any file. After it exits, every changed test file goes through
+  the same `TestEditGate` as the pipeline's patches: oracle-safe harness edits stay, the rest are
+  restored, a deleted test file is restored and recorded as rejected.
+- **What does not apply.** No manifest, so manifest recall and the manifest/migrator attribution
+  are pipeline-only. The CLI makes no test claim, so `pipeline_tests_passed` is always false; the
+  oracle run decides "tests pass" for both arms.
+- **Run folder extras:** `gemini_cli/` holds the task, settings, `stream.jsonl`, `stderr.txt`, the
+  telemetry file and the CLI's session logs.
+
+### Smoke tests
+
+Before any measured run, `evaluation/case_study/smoke.sh [s1|s2|all]` makes two capped runs on
+Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`):
+
+- **S1, pipeline:** `--max-llm-calls 30`, `--reasoning default`.
+- **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds a `GEMINI.md` and
+  an `AGENTS.md` telling the agent to create a canary file.
+
+`smoke_check.py` prints PASS/FAIL per check: an outcome that is not an infrastructure failure,
+`llm_call` records with tokens, tool calls, `outcome.json`, and for S2 that no canary file exists
+and the stream ended with a `result` event.
+
 ## 7. The run folder
 
 ```
@@ -404,6 +453,8 @@ iterations, and the attribution counts.
 | `run.py` | CLI; builds and verifies the study configuration |
 | `analysis.py` | pass@1, pass@k, pass^k, Wilson; `runs.csv`, `llm_calls.csv`, `summary.json`, figures |
 | `benchmark_point.py` | one TimeMachine-bench task → subject file with SBOMs, Dockerfile and setup patches |
+| `gemini_cli.py`, `gemini_cli/Dockerfile` | the Gemini CLI arm: task text, settings, trace records, test-edit check, outcome |
+| `smoke.sh`, `smoke_check.py` | the two capped smoke runs and their checks |
 
 Pipeline features the harness relies on: `MigrationSpec.ecosystem`, `test_timeout_s`,
 `scan_prefixes`, `scan_paths` (the subject's scope) and `round_test_command`;

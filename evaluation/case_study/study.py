@@ -53,6 +53,9 @@ class StudyConfig(BaseModel):
     subject_hashes: dict[str, str] = Field(default_factory=dict)
     tier_thresholds: TierThresholds = Field(default_factory=TierThresholds)
     price_list: str | None = None
+    #: Which arm runs the migration: the multi-agent pipeline or the single-agent Gemini CLI.
+    harness: str = "pipeline"
+    harness_version: str | None = None
 
     #: Everything a later run must reproduce. `started_at` and `served_model` are
     #: observations, `subject_hashes` may grow but never change an existing entry.
@@ -74,6 +77,8 @@ class StudyConfig(BaseModel):
             "prompt_hashes",
             "tier_thresholds",
             "price_list",
+            "harness",
+            "harness_version",
         }
     )
 

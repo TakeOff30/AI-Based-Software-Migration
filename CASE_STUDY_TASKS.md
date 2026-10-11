@@ -8,7 +8,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
 | T1 repo search | todo | cs/T1 | |
-| T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
+| T2 Gemini CLI arm + smoke tests | built; smoke runs not yet made | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
