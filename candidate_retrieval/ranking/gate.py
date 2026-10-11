@@ -13,7 +13,12 @@ from typing import Protocol
 from candidate_retrieval.ecosystems import Ecosystem, PackageRef
 from candidate_retrieval.models import GateResult, LibraryCandidate, RelationLabel
 from candidate_retrieval.ranking.config import RankingConfig, load_ranking_config
-from candidate_retrieval.services.api_surface import ApiObject, covered_members, verify_mapping
+from candidate_retrieval.services.api_surface import (
+    ApiObject,
+    covered_members,
+    library_members,
+    verify_mapping,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +93,7 @@ class AnalogicalGate:
         self._advisories = advisories
         self._config = config or load_ranking_config()
         self._mapper = mapper
+        self._members_by_source: dict[PackageRef, list[str]] = {}
 
     def evaluate(
         self, source: PackageRef, candidates: list[LibraryCandidate]
@@ -161,6 +167,13 @@ class AnalogicalGate:
             logger.info("Gate dropped %s: %s", candidate.ref.name, "; ".join(drop_reasons))
         return candidate.model_copy(update={"gate": gate})
 
+    def _library_members(self, source: PackageRef) -> list[str]:
+        """The used members as the source library's API, read once per source."""
+        if source not in self._members_by_source:
+            source_surface = self._api_surface.surface(source, include_imported=True)
+            self._members_by_source[source] = library_members(self._members, source_surface)
+        return self._members_by_source[source]
+
     def _coverage(
         self, source: PackageRef, candidate: LibraryCandidate
     ) -> tuple[float, bool, dict[str, str]]:
@@ -170,7 +183,7 @@ class AnalogicalGate:
         rest go to the mapper, whose proposals must exist in the candidate's surface.
         """
         surface = self._api_surface.surface(candidate.ref)
-        members = sorted(set(self._members))
+        members = self._library_members(source)
         if not surface or not members:
             return 0.0, bool(surface), {}
 

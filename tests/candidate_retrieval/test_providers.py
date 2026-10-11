@@ -256,7 +256,7 @@ class _Warnings:
 
 
 class _Surface:
-    def surface(self, ref):
+    def surface(self, ref, *, include_imported=False):
         return {f"{ref.name}.main": ApiObject(f"{ref.name}.main", "function")}
 
 

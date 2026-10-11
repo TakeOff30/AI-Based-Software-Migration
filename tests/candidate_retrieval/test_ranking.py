@@ -33,12 +33,13 @@ def candidate(name, *, kind="substitution", evidence=("d1",), features=None, lab
 
 
 class StubSurface:
-    def __init__(self, by_name):
+    def __init__(self, by_name, kinds=None):
         self.by_name = by_name
+        self.kinds = kinds or {}
 
-    def surface(self, ref):
+    def surface(self, ref, *, include_imported=False):
         return {
-            path: ApiObject(path, "function")
+            path: ApiObject(path, self.kinds.get(path, "function"))
             for path in self.by_name.get(ref.name, [])
         }
 
@@ -215,6 +216,26 @@ class TestGateMapping:
         )
 
         assert mapper.asked == []
+
+
+class TestGateMembers:
+    def test_built_in_methods_on_a_source_attribute_are_measured_as_the_attribute(self):
+        """nanobot calls `litellm.model_cost.items()`; no release of litellm can list `items`."""
+        surface = StubSurface(
+            {"litellm": ["litellm.model_cost", "litellm.acompletion"]},
+            kinds={"litellm.model_cost": "attribute"},
+        )
+        evaluated = AnalogicalGate(
+            PYPI,
+            api_surface=surface,
+            source_members=["acompletion", "model_cost.items", "model_cost.keys"],
+            config=RankingConfig(min_coverage=0.5),
+        )._evaluate(
+            PackageRef("pypi", "litellm", "1.82.6"),
+            candidate("litellm", kind="version", evidence=(), version="1.96.2"),
+        )
+
+        assert evaluated.gate.api_coverage == 1.0
 
 
 class TestGatePrior:

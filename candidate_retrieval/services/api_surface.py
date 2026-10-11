@@ -97,6 +97,43 @@ def _matches_at_module_level(member: str, path: str, surface: dict[str, ApiObjec
     return container not in surface or surface[container].kind == "module"
 
 
+#: Public methods of the built-in types a library exposes data in.
+_BUILT_IN_METHODS = frozenset(
+    name
+    for built_in in (dict, list, set, frozenset, tuple, str, bytes)
+    for name in dir(built_in)
+    if not name.startswith("_")
+)
+
+
+def library_members(members: list[str], source_surface: dict[str, ApiObject]) -> list[str]:
+    """The members as API of the source library: a built-in method called on one of its
+    data attributes counts as that attribute.
+
+    nanobot calls `litellm.model_cost.items()`; `model_cost` is a dict, so `items` can be
+    in no surface. `requests.api.get` stays (`api` is a module), and so does Flask's
+    `request.form` (`form` is no built-in method).
+    """
+    collapsed = set()
+    for member in members:
+        segments = member.split(".")
+        for end in range(len(segments) - 1, 0, -1):
+            prefix = ".".join(segments[:end])
+            if segments[end] in _BUILT_IN_METHODS and _is_data_attribute(prefix, source_surface):
+                member = prefix
+                break
+        collapsed.add(member)
+    return sorted(collapsed)
+
+
+def _is_data_attribute(member: str, surface: dict[str, ApiObject]) -> bool:
+    return any(
+        surface[path].kind == "attribute"
+        for path in surface
+        if _matches_at_module_level(member, path, surface)
+    )
+
+
 def covered_members(members: list[str], surface: dict[str, ApiObject]) -> set[str]:
     """The source's used members that the candidate exposes under the same name."""
     paths = _own_paths(surface)

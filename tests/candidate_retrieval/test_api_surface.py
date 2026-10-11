@@ -9,6 +9,7 @@ from candidate_retrieval.services.api_surface import (
     PyPIApiSurface,
     coverage,
     matches,
+    library_members,
     parse_javap,
     python_version_for,
     verify_mapping,
@@ -446,3 +447,37 @@ class TestMavenJarClassLister:
             MavenJarClassLister(store).class_entries(self.HTTPCLIENT)
 
         assert store.content_hashes() == {}
+
+
+LITELLM_SURFACE = {
+    "litellm": ApiObject("litellm", "module"),
+    "litellm.model_cost": ApiObject("litellm.model_cost", "attribute"),
+    "litellm.acompletion": ApiObject("litellm.acompletion", "function"),
+    "litellm.api": ApiObject("litellm.api", "module"),
+    "litellm.api.get": ApiObject("litellm.api.get", "function"),
+    "litellm.request": ApiObject("litellm.request", "attribute"),
+}
+
+
+@pytest.mark.parametrize(
+    "member,expected",
+    [
+        # `model_cost` is a dict; `items` is the dict's method, not litellm's API
+        ("model_cost.items", "model_cost"),
+        # `get` is a function of the `api` module
+        ("api.get", "api.get"),
+        # `form` is not a method of any built-in type, so it belongs to the library
+        ("request.form", "request.form"),
+        # nothing in the surface says what `unknown` is
+        ("unknown.keys", "unknown.keys"),
+        ("acompletion", "acompletion"),
+    ],
+)
+def test_a_built_in_method_called_on_a_library_attribute_is_not_a_member(member, expected):
+    assert library_members([member], LITELLM_SURFACE) == [expected]
+
+
+def test_members_that_collapse_into_the_same_attribute_are_counted_once():
+    members = ["model_cost", "model_cost.items", "model_cost.keys", "acompletion"]
+
+    assert library_members(members, LITELLM_SURFACE) == ["acompletion", "model_cost"]

@@ -80,6 +80,12 @@ The pipeline does not guarantee safety. It reports measured columns.
    `flask.ext.*` namespace redirected to extension distributions (`flask.ext.login` is
    Flask-Login), so its members are dropped too: on sms2fa-flask they were 11 of 26,
    and no Flask substitute can cover them.
+   The gate then reads the members against the source library's own surface: a method
+   of a built-in type called on one of its data attributes counts as that attribute.
+   nanobot calls `litellm.model_cost.items()`, and `model_cost` is a dict, so `items`
+   is in no release's surface; nanobot's 7 LiteLLM members become 5, and LiteLLM 1.96.2
+   now covers all of them instead of 4. `requests.api.get` stays (`api` is a module), and
+   Flask's `request.form` stays (`form` is no built-in method).
 2. **Candidate providers** (`providers.py`). Each implements `CandidateProvider` from
    `pipeline.py` and returns candidates plus the `Evidence` they cite:
 
