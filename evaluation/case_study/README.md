@@ -1,6 +1,6 @@
 # Case-study harness
 
-This module runs the migration pipeline on a few real repositories, several times each, and saves
+This module runs the migration pipeline on one real repository, several times, and saves
 everything needed to explain what it cost and why it failed. It is the second evaluation next to the
 TimeMachine-bench runner in `evaluation/`. The research design lives in `CASE_STUDY_PLAN.md` at the
 repository root; this file explains the setting and how to operate the harness.
@@ -40,23 +40,58 @@ only), `version_maximal` (runtime plus every dependency to its latest major) or 
 (library replaced). It is reported as a covariate and drawn as the marker shape in the plots. It is
 not an axis.
 
-**Design.** One subject per tier is the target. Each subject runs 3 to 5 times. Held fixed for the
+**Design.** One subject (since 2026-10-10; the first design had one per tier). It runs 5 times.
+The tier is still measured and recorded, for comparison with the benchmark point only. Held fixed for the
 whole study: model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
 (LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot of external lookups,
 tier thresholds. The runner refuses to start when any of these differs from the
 frozen `study.json`.
 
-### The three subjects
+### The subject: nanobot, litellm → openai + anthropic
 
-Chosen on 2026-10-04. All three are Python. Each one is a different kind of migration: an HTTP
-client swap, a cryptography API swap, and a web framework port. Sizes are measured with CodeQL
-(`--measure-only`) on the base commit, inside each subject's `scope`.
+| Subject | Migration (replace → with) | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
+| ------- | -------------------------- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
+| nanobot | `litellm` → `openai`, `anthropic` | 74   | 26    | 3          | 595 passed, 1 deselected (14 s) | collection fails: no `litellm` |
 
-| Tier   | Subject | Migration (replace → with)                       | files_total | \|R\| | files_in_R | Reference tests (untouched env)        | Baseline in the target env |
-| ------ | ------- | ------------------------------------------------ | ----------- | ----- | ---------- | -------------------------------------- | -------------------------- |
-| easy   | tweepy  | `requests`, `requests-oauthlib` → `httpx`, `oauthlib` | 45     | 28    | 6          | 169 passed, 3 skipped (5 s)            | collection fails: no `requests` |
-| medium | certbot | pyOpenSSL `crypto` → `cryptography` (+ josepy 1 → 2) | 236    | 126   | 8          | 1,435 passed, 23 skipped (21 s)        | 48 failed, 180 errors       |
-| hard   | ZenML   | FastAPI → `django`, `django-ninja`               | 1,717       | 1,049 | 50         | 266 passed, 10 skipped, 1 deselected (12 min) | green: FastAPI stays for the deployer |
+**What it is.** [nanobot](https://github.com/HKUDS/nanobot) is a personal AI assistant framework,
+MIT, about 49k stars. It talks to chat channels (Telegram, Slack, Matrix and others) and sends every
+model call through one provider class. Before the migration that class was `LiteLLMProvider`, built
+on `litellm.acompletion`.
+
+**Why this migration.** On 2026-03-24 litellm 1.82.7 and 1.82.8 were published with a credential
+stealer (GHSA-5mg7-485q-xm76). nanobot pinned `litellm<=1.82.6` that day (`38ce054`, the base
+commit), and the next upstream commit (`3dfdab704e`) replaced litellm with the official SDKs. That
+commit is the human reference. The pinned 1.82.6 is not itself trojanised, so the subject has no
+`target_cve`; OSV lists 33 advisories on it, all in the litellm proxy server, which nanobot does not
+run.
+
+**The migration.** In `nanobot/`, remove every use of litellm: `providers/litellm_provider.py`
+(the provider: completion, streaming, response parsing), `cli/models.py` (context-window and
+model-name lookups through `litellm.model_cost`) and one call in `cli/commands.py`. `openai` is
+already a dependency (`custom_provider.py` uses `AsyncOpenAI`); `anthropic` is added by the setup
+patch at the snapshot's 1.11.0. The scope excludes `bridge/` and `tests/`.
+
+**Tests.** 596 unit tests, offline, 14 s. One Matrix test fails on the untouched tree because the
+snapshot's `nh3` strips `mxc://` image sources; the image deselects it. Six test files import
+litellm or `LiteLLMProvider` (`test_litellm_kwargs.py` patches `litellm.acompletion`), so the
+subject sets `test_edit_policy = "harness_only"`: the pipeline may migrate test setup, and reverts
+any edit to test names, asserts, expected values or skips.
+
+**Threats.**
+
+- **The provider registry is built on litellm's model prefixes.** `providers/registry.py` maps
+  providers through `litellm_prefix` strings. CodeQL sees no litellm use there, so they are not in
+  `R`, but upstream rewrote that file. A run can pass while leaving dead routing behind.
+- **Cost and context-window data has no counterpart.** `litellm.model_cost` gives prices and token
+  limits per model. Neither SDK has it. Upstream deleted most of `cli/models.py` (−206 lines);
+  the tests cover only part of that behaviour.
+- **The tests mock the old library.** `test_litellm_kwargs.py` asserts on the keyword arguments
+  passed to `litellm.acompletion`. After the migration those tests must mock the new client while
+  keeping their asserts, which the harness-only rule allows only for setup code.
+- **Contamination.** The upstream migration is public since 2026-03-24; the model cutoff is
+  recorded and the diff is compared with `3dfdab704e`.
+- **The replacement was hand-picked.** Candidate retrieval ranked only litellm upgrades; its gate
+  dropped `openai` and `anthropic` (API coverage 0.00). See `CASE_STUDY_PLAN.md` §3.4.
 
 **Where a run starts.** The pipeline runs after the developer has picked the replacement (in the
 candidate-retrieval step) and changed the project's dependencies. Each subject's `setup.patch`
@@ -70,8 +105,7 @@ choosing such bundles automatically is future work.
 decreasing" is checked against `reference_tests`: the passed tests on the untouched environment.
 
 Every image installs from the frozen PyPI proxy at the snapshot date 2026-10-01 and reinstalls the
-mounted tree at test time, so a dependency the migration adds or bumps takes effect. certbot
-additionally installs under its own constraints file, `tools/requirements.txt`, as its CI does.
+mounted tree at test time, so a dependency the migration adds or bumps takes effect.
 
 **No per-agent limits, except a runaway guard.** The case study measures what the agents can do
 in a realistic setting, so `run.py` lifts the recursion limits of all four agents out of reach
@@ -119,150 +153,6 @@ on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free o
 call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
 yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
 
-#### easy: tweepy, `requests` → `httpx`
-
-**What it is.** [tweepy](https://github.com/tweepy/tweepy) is the most used Python client for
-the X (Twitter) API, MIT, about 11k stars. It has three synchronous clients: `API` (v1.1),
-`Client` (v2) and `StreamingClient`. All three send their HTTP requests through `requests`. Login
-goes through `requests-oauthlib` (OAuth 1 and OAuth 2). The `asynchronous/` package already uses
-`aiohttp` and is out of scope.
-
-**The migration.** Replace `requests` and `requests-oauthlib` with `httpx` and `oauthlib` in
-`tweepy/`. `oauthlib` is already a dependency and does the OAuth work; `requests-oauthlib` was only
-the glue to `requests`. The SBOM pair records this: in the source `oauthlib` is reached only through
-`requests-oauthlib`, in the target tweepy depends on it directly, so the diff lists it as `promoted`
-and the agents are told to use it. The async client (`tweepy/asynchronous/`) already signs requests with
-`oauthlib.oauth1.Client.sign` and sends them with aiohttp, which is the pattern to follow. Base commit `c1978d6` (2026-07-02). Upstream
-never did this migration.
-
-**Tests.** 173 tests. They replay recorded HTTP traffic with vcrpy (`record_mode='none'`), so they
-run offline and do exercise the HTTP code. No test imports `requests`.
-
-**Threats.**
-
-- **The recorded traffic may not replay.** The recordings were made through `requests`. Checked on
-  2026-10-04: the same recorded GET, POST and gzip responses replay through httpx as through
-  `requests` (vcrpy 8.3, `record_mode='none'`). Not checked: media upload and streaming recordings.
-- **OAuth has no drop-in replacement.** `requests-oauthlib`'s `OAuth1Session`, `OAuth2Session` and
-  `OAuth1` are built on `requests`. The agent must rebuild them on `oauthlib` and httpx;
-  `OAuth2UserHandler` even inherits from `OAuth2Session`. `requests_oauthlib` is part of `R`, so a run
-  that leaves it in place is incomplete.
-- **`requests` is part of the public API.** `Client.session` is a `requests.Session` and
-  `return_type=requests.Response` is documented. Code that uses tweepy depends on these types. The
-  migration breaks that contract, and the tests cannot show it.
-- **Streaming reconnect is weakly tested.** `StreamingClient` reads lines and reconnects on
-  `requests.ConnectionError` and `ChunkedEncodingError`. httpx has other exception classes and
-  another streaming API. A wrong mapping only shows up on a dropped connection, which no recording
-  contains.
-- **Docstrings mention `requests`.** 63 grep hits are docstring types. CodeQL counts code only, so
-  stale documentation is not measured.
-
-#### medium: certbot, pyOpenSSL `crypto` → `cryptography`
-
-**What it is.** [certbot](https://github.com/certbot/certbot) is the EFF client that gets and
-renews Let's Encrypt TLS certificates, Apache-2.0, about 33k stars. It is a monorepo: the `acme`
-protocol library, the `certbot` client, and plugins for web servers and DNS providers.
-
-**The migration.** Replace `OpenSSL.crypto` (certificates, keys, CSRs) with `cryptography.x509` and
-`cryptography.hazmat`. The pyOpenSSL maintainers deprecated that module. Scope: `acme`, `certbot`
-and `certbot-nginx`. `OpenSSL.SSL` (TLS connections, used by the `tls-alpn-01` server in
-`acme/standalone.py`) is not deprecated and stays. Base commit `725c64d` = v2.9.0 (2024-02-08), just
-before upstream started the same migration.
-
-**Tests.** About 1,448 unit tests, offline (network is mocked). The integration tests in
-`certbot-ci` need a Pebble ACME server and are not used. 7 test files build their inputs with
-`OpenSSL.crypto`.
-
-**Threats.**
-
-- **The boundary runs inside one library.** `OpenSSL.SSL` stays and `OpenSSL.crypto` goes. But `SSL`
-  calls take `crypto` objects (for example `use_certificate`). At those points the code must convert
-  between the two worlds. `R` must use the prefix `OpenSSL.crypto` exactly, or it would count the
-  `SSL` sites that must stay.
-- **A second library has to move too.** `josepy` 1.x wraps pyOpenSSL certificates in
-  `ComparableX509`. josepy 2 removed it. So the migration also needs a version bump of `josepy` and
-  changes in `acme.messages`. This mixes a substitution with a version upgrade.
-- **The public API changes.** `acme.crypto_util` takes and returns pyOpenSSL objects. The Apache and
-  DNS plugins, and third-party plugins, call it. Those packages are out of scope, so their breakage
-  is not tested.
-- **Wrong code here is a security problem.** Certificates, keys and CSRs can differ in small ways
-  (encoding, extension order, SAN parsing, default key size) and still pass the tests. Every passing
-  run gets a manual review of these points.
-- **The tests compare objects.** Tests that build pyOpenSSL fixtures still run (pyOpenSSL stays
-  installed for `SSL`). But an assertion that compares a returned object with a pyOpenSSL object fails
-  once the code returns `cryptography` objects. Those tests need harness changes under the
-  assertion-preserving rule.
-- **Contamination is likely.** Upstream did this migration in several PRs during 2024–2025 (#9909,
-  #10111, #10245, released in 5.0.0). Models trained after that may have seen it. The upstream diffs
-  are kept as a reference for the manual review, and the model cutoff is recorded.
-
-#### hard: ZenML, FastAPI → Django-ninja
-
-**What it is.** [ZenML](https://github.com/zenml-io/zenml) is an open-source MLOps framework,
-Apache-2.0, about 5.6k stars. The ZenML server is a REST API that stores pipelines, runs, artifacts,
-stacks, users and secrets. The CLI, the Python SDK and the web dashboard all talk to it.
-
-**The migration.** Port the server's web layer in `src/zenml/zen_server/` (1,049 call sites in 50
-files, 35 router modules, 284 routes) from FastAPI to Django-ninja. Django-ninja is built on Pydantic like FastAPI,
-so the request and response models in `zenml.models` stay. The database layer (SQLModel in
-`SqlZenStore`) stays. `src/zenml/deployers/server/` also uses FastAPI, but it is a separate feature
-(serving pipelines) and is out of scope. Base commit `cc064f1` (2026-09-15). Upstream never did this
-migration.
-
-**Tests.** The oracle is `tests/integration/functional/test_zen_server_api.py` plus
-`zen_stores/`: 267 tests that drive a local ZenML server (a daemon on sqlite) through ZenML's own
-`RestZenStore`, which sends plain HTTP with `requests`. They do not depend on the framework. One
-run takes about 12 minutes. On the base commit 266 pass, 10 are skipped, and
-`test_name_uniqueness_checks_on_stack_crud` fails; it is deselected.
-
-**Setup patch** (`zenml/setup.patch`, applied before anything runs and recorded):
-
-- The local daemon hard-codes "no authentication", so every request is an admin and the 28 login,
-  API-key and permission tests cannot pass. The patch lets the daemon honour
-  `ZENML_SERVER_AUTH_SCHEME` (default unchanged), and the image sets password auth. The test
-  harness's local deployment gets the default credentials, as its docker deployments already have.
-- The 26 instruction files for coding agents (`AGENTS.md`, `CLAUDE.md`, `.agents/`, `.claude/`,
-  `.cursor/`) are removed. The rule is the same for every subject; only ZenML has such files.
-
-**Threats.**
-
-- **Too big for one prompt.** About 904 sites. The manifest caps are 1,500 rows in total and 100 per
-  file. Some router files may hit the per-file cap. The measurement checks this, and the caps are
-  set before the freeze. Cost per run will be much higher than for the other subjects.
-- **Auth and permissions can disappear quietly.** 276 `Security(...)` and `Depends(...)` calls
-  carry authentication, RBAC and paging. Django-ninja handles auth differently. A port that drops a
-  permission check may still pass, because the tests mostly log in as an admin. Every passing run
-  gets a manual review of auth on a sample of routes.
-- **The HTTP contract is wider than the tests.** The dashboard and old clients rely on paths, query
-  parameter names, status codes, the shape of error JSON and the OpenAPI schema. FastAPI and
-  Django-ninja format validation errors differently. Filter models are bound to `fastapi.Query`
-  (`zenml/models/v2/base/filter.py`). The tests cover the SDK's calls, not every client.
-- **Much of the work is not routes.** The uvicorn daemon launcher (`zen_server/deploy`), the
-  middleware (CSRF, rate limit, secure headers, OpenTelemetry), streaming responses and startup
-  hooks all need a Django or ASGI equivalent.
-- **FastAPI stays installed.** The out-of-scope deployer still needs it. So completeness is measured
-  inside `zen_server/` only, and the SBOM security delta of this subject says little.
-- **The repository instructs coding agents.** `zen_server/AGENTS.md` and `.agents/skills/` tell
-  coding agents how to write FastAPI code. If the pipeline read them, they would work against the
-  migration. The setup patch removes them.
-- **The auth oracle depends on the setup patch.** The patched daemon code is inside the migration
-  scope. A port that drops the `ZENML_SERVER_AUTH_SCHEME` handling turns auth off, and the 28 auth
-  tests then fail. That is the intended signal, but it means the agent must keep a line that came
-  from the study, not from upstream.
-- **The tests are slow, and the oracle is a subset.** One test run takes about 12 minutes, so a
-  run with five retries takes more than an hour. Only the server-facing integration tests are used,
-  not the pipeline-execution suites. That choice is part of the oracle and is reported.
-
-#### Threats shared by all three
-
-- **One language.** All subjects are Python, so the case study supports no claim about Java.
-- **Grep is not CodeQL.** The table above is approximate. The study reports the CodeQL numbers.
-- **The tests are the projects' own.** They were not written to judge a migration. Where they are
-  weak (OAuth, streaming, auth checks, certificate details) the passing-run review is the check.
-- **Scope is narrower than the repository.** certbot and ZenML migrate only part of the repo. The
-  harness must limit `R` and the residual check to the in-scope paths. The subject file needs a
-  `scope` field for that.
-
 ## 3. What is measured
 
 | Group | Metrics | Defined in |
@@ -294,7 +184,7 @@ for rep in 1..n:
     outcome = run_pipeline(spec, callbacks=[trace], on_update=save_state_update)
     oracle  = run full suite on target                                       # the harness, not the pipeline
     R_post = codeql(target, ...)                                            # residual references
-    sboms  = trivy(source), trivy(target)                                    # if trivy is installed
+    sboms  = installed packages of untouched base tree, of target           # sbom_command, else trivy fs
     outcome.json = score(R_pre, R_post, agent.diff, manifest, baseline, oracle, sboms)
     run.json     = identity, timestamps, termination_reason, fixer rounds, budget used
 ```
@@ -315,10 +205,8 @@ pipeline's claim as `pipeline_tests_passed`, so the two can be compared.
 **Early stop in retry rounds.** Retry rounds run the suite with `CASE_STUDY_MAXFAIL=25`; each subject
 image passes it to pytest as `--maxfail`. A broken round then stops after 25 failures instead of
 running everything. The baseline and the oracle run leave it unset. The value is frozen in
-`study.json` (`round_maxfail`; `--round-maxfail 0` turns it off). Parallel test runs are used where
-the suite allows it: certbot runs with 4 workers. ZenML stays serial: under 4 workers a different
-test failed in each of 3 baseline runs, because its tests share logins and global listings on one
-server.
+`study.json` (`round_maxfail`; `--round-maxfail 0` turns it off). nanobot's suite takes 14 s and
+runs serially.
 
 ## 5. How to add a subject
 
@@ -340,6 +228,7 @@ sbom_source = "cs1/sbom_source.json"   # CycloneDX; SBOMDiff.compute(source, tar
 sbom_target = "cs1/sbom_target.json"
 source_libraries = []               # substitution only: the bundle that goes, e.g. ["requests", "requests-oauthlib"]
 target_libraries = []               # substitution only: the hand-picked replacement bundle, e.g. ["httpx", "oauthlib"]
+test_edit_policy = "forbid"         # "harness_only": the migrator may edit test setup that imports the old library
 target_cve = ""                     # the advisory that motivated the migration, if any
 
 [context]                           # covariates for the write-up; the pipeline never reads them
@@ -357,6 +246,8 @@ test_timeout_s = 900                # generous: a timeout is an infrastructure f
 network = "bridge"                  # docker network of the test container; "host" reaches the PyPI proxy on localhost
 reference_tests = 169               # passed tests on the untouched environment; the run must not end with fewer
 setup_patches = []                  # applied with git apply -p0 before anything runs
+sbom_command = ""                   # prints `pip list --format json` for the tree mounted at workdir; run on the
+                                    #   base commit without setup patches and on the migrated tree. Empty: trivy fs
 ```
 
 The checkout directory is named `<owner>__<repo>`, so a Dockerfile can `COPY acme__app /app`
@@ -370,13 +261,31 @@ uv run python -m evaluation.case_study.benchmark_point --repo owner/name --id be
 
 ## 6. How to run
 
+Runs go through the `case-study` compose service, so the agents, CodeQL, git and Trivy run in a
+container and see only this repository. The image (`evaluation/case_study/Dockerfile`) pins CodeQL
+2.27.0 and Trivy 0.75.0 and checks both downloads against their release digests. The repository is
+mounted at its host path, because the harness hands checkout paths to `docker run -v` on the host's
+Docker daemon; test containers run next to the harness container, not inside it. The model is the
+Ollama daemon on the host, reached at `host.docker.internal:11434`.
+
+```bash
+docker compose up -d pypi-timemachine
+```
+
+```bash
+docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/nanobot.toml --reps 5 --reasoning on
+```
+
+The service's entrypoint is `python -m evaluation.case_study.run`, so every command below takes the
+same arguments after `case-study` instead of `uv run python -m evaluation.case_study.run`.
+
 Measure a subject and see its tier, without running the pipeline:
 
 ```bash
 uv run python -m evaluation.case_study.run --study s1 --subject cs1 --measure-only
 ```
 
-Run one subject for three repetitions (the first call freezes `study.json`):
+Run the subject for three repetitions (the first call freezes `study.json`):
 
 ```bash
 uv run python -m evaluation.case_study.run --study s1 --subject cs1 --reps 3
@@ -430,7 +339,8 @@ evaluation/results/case_study/<study>/
     agent.diff               git diff HEAD of the migrated tree
     R_pre.csv  R_post.csv    CodeQL rows before and after; R_post = residual references CodeQL can see
     R_dangling.csv           uses left under a removed import (Python); residual = R_post + R_dangling
-    sbom_source.json  sbom_twin.json   Trivy CycloneDX SBOMs of both trees (when trivy is installed)
+    sbom_source.json  sbom_twin.json   CycloneDX SBOMs of the installed packages: base commit without
+                             the setup patch, and the migrated tree (sbom_command; else trivy fs)
     outcome.json             scores of §3 plus the security delta
     error.txt                traceback, only when the harness or pipeline raised
 ```
@@ -489,7 +399,7 @@ iterations, and the attribution counts.
 | `trace.py` | `TraceRecorder` and `TraceCallbackHandler` (LangChain callbacks → `trace.jsonl`, `messages/`) |
 | `measure.py` | uncapped CodeQL pass, source-file count, CSV round trip for usage rows |
 | `scoring.py` | set algebra on `R` and `A`, test-count parsing, completeness, attribution, `score_run` |
-| `security.py` | `RiskScorer` over OSV / EPSS / KEV, `security_delta`, Trivy SBOM generation |
+| `security.py` | `RiskScorer` over OSV / EPSS / KEV, `security_delta`, SBOMs from `pip list` or Trivy |
 | `runner.py` | `CaseStudyRunner`: checkout, image, spec, pipeline with trace, oracle run, artifacts, `termination_reason` |
 | `run.py` | CLI; builds and verifies the study configuration |
 | `analysis.py` | pass@1, pass@k, pass^k, Wilson; `runs.csv`, `llm_calls.csv`, `summary.json`, figures |

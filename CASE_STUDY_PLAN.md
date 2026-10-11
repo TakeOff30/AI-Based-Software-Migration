@@ -1,9 +1,9 @@
 # Case Study Plan — Behavioral and Cost Evaluation of the Migration Pipeline
 
 This plan describes a second evaluation, next to the TimeMachine-bench runner in `evaluation/`.
-It runs the pipeline on two or three real repositories that are harder than a benchmark task.
-It measures how the pipeline behaves and what it costs as repositories get larger and more code
-has to change.
+It runs the pipeline on one real repository, HKUDS/nanobot, on a migration that a supply-chain
+attack forced on its maintainers in March 2026. It measures whether the pipeline lands that
+migration, what it costs, and where it fails.
 
 The candidate-retrieval stage and the code retriever are treated as finished. This plan uses their
 outputs (CodeQL occurrences, the security scorer, the snapshot store) and does not change them.
@@ -16,7 +16,7 @@ decisions are listed in §12.
 
 ## 0. What kind of study this is
 
-In Runeson and Höst's terms this is a **multiple-case small-scale evaluation** of a tool, not a
+In Runeson and Höst's terms this is a **single-case small-scale evaluation** of a tool, not a
 case study of a real-life phenomenon in its context: the researcher selects the repositories,
 runs their own pipeline on them and observes. Wohlin (2021) found that about half of the papers
 labelled "case study" do not meet the definition; this chapter uses the label "case study" for
@@ -50,8 +50,8 @@ It cannot answer three questions:
 3. **Where do failures come from?** A failed run yields `all_passed = False` and nothing else. The
    benchmark has no metric that separates a retrieval miss from a wrong patch or a weak test suite.
 
-The case studies are a different experiment with a different metric set. They are not the
-benchmark on other repositories.
+The case study is a different experiment with a different metric set. It is not the benchmark on
+another repository.
 
 ---
 
@@ -59,124 +59,88 @@ benchmark on other repositories.
 
 | ID      | Question                                                                            | Primary metrics                                            |
 | ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **RQ1** | How do time and tokens scale with repository size and with required edits `\|R\|`?   | wall time, tokens per agent, tokens per call site (§7)     |
-| **RQ2** | How do cost and success change with the difficulty tier, and does the migration kind explain what the tier does not? | same, per tier and per `migration_kind` (§3, §7) |
+| **RQ1** | Does the pipeline land a real substitution that a supply-chain incident forced?     | tests pass, landed, call-site recall, residual references; diff against the maintainers' migration (§5A) |
+| **RQ2** | What does one such migration cost, and which agent spends it?                       | wall time, tokens per agent and per fixer round, tokens per call site (§7) |
 | **RQ3** | When the pipeline fails, where does it fail — manifest, migrator, or test oracle?   | manifest recall vs. call-site recall vs. outcome (§4.4)    |
 | **RQ4** | Do retries make progress, or repeat the same failure?                              | failure signature per iteration, termination reason (§5C) |
 | **RQ5** | Is the twin safer than the source, and does the gain survive the migration?        | security deltas, gated by success (§6)                     |
 
-RQ1 and RQ2 produce the cost curves and are the centre of the chapter. RQ3 and RQ4 are the
-behavioural findings the benchmark cannot produce.
+RQ1 and RQ2 are the centre of the chapter. RQ3 and RQ4 are the behavioural findings the benchmark
+cannot produce.
 
 ---
 
-## 3. Subjects and difficulty
+## 3. The subject
 
-### 3.1 Difficulty is a measured property of the subject
+### 3.1 Why one subject
 
-Difficulty is defined by two numbers measured on the untouched repository before any run:
+The first design ran three subjects, one per difficulty tier, to draw cost curves. On 2026-10-10
+it was cut to one. A single migration studied in depth, with repetitions and a human reference,
+says more about how the pipeline behaves than three migrations studied thinly. The cost of the
+choice is stated in §11: nothing here generalises beyond this migration.
 
-```
-files_total = production source files in the repository     # how big is the code base
-|R|         = call sites into the outgoing library           # how much code must change
-```
+### 3.2 HKUDS/nanobot, litellm → openai + anthropic
 
-`|R|` is the number of call sites CodeQL reports for the prefixes named in the subject file,
-inside the subject's `scope`, with no caps (§4.2). A call site is one use of the library, keyed by
-the line where it starts; a call that spans several lines counts once. Two supporting numbers are reported with them: `files_in_R` (how spread
-out the change is) and `api_breadth` (distinct members of the outgoing library used).
+[nanobot](https://github.com/HKUDS/nanobot) is a personal AI assistant framework, MIT, about 49k
+stars. Its LLM layer went through `litellm`, a library that wraps many model providers behind one
+call (`litellm.acompletion`). On 2026-03-24 litellm 1.82.7 and 1.82.8 were published with a
+credential stealer by the TeamPCP group, using a token stolen through the compromised Trivy GitHub
+Action (GHSA-5mg7-485q-xm76, MAL-2026-2144). The same day nanobot pinned `litellm<=1.82.6`
+(commit `38ce054`, the base commit of this study). The next upstream commit, `3dfdab704e`, replaced
+litellm with the official `openai` and `anthropic` SDKs: 18 files, +1,014 / −1,258 lines. That
+commit is the human reference for RQ1.
 
-Three tiers, frozen in `study.json`. The file bounds are multiples of the benchmark median (14
-files). The easy call-site bound was first set to 20 and raised to 40 after the candidate search,
-so that the chosen easy subject (tweepy, about 35 sites) stays easy. This is reported as a threat
-(§11): the tiers are not fully independent of the subjects. A subject falls in the higher tier
-when the two numbers disagree.
+| Property                         | Value (base commit, scope `nanobot/`)                          |
+| -------------------------------- | -------------------------------------------------------------- |
+| `files_total`                    | 74                                                             |
+| `\|R\|` / `files_in_R` / `api_breadth` | 26 / 3 / 19                                            |
+| Tests on the untouched environment | 595 passed, 1 deselected (environment drift, see README)    |
+| Tests in the target environment  | collection fails: `No module named 'litellm'`                  |
+| Test files that import litellm   | 6 (run uses `test_edit_policy = "harness_only"`)               |
 
-| Tier   | files_total                | \|R\|      | Example                                          |
-| ------ | -------------------------- | ---------- | ------------------------------------------------ |
-| easy   | ≤ 70 (5× benchmark median) | ≤ 40       | small library, `requests → httpx`                |
-| medium | 71 – 700 (up to 50×)       | 41 – 200   | mid-size service, one framework module changed   |
-| hard   | > 700                      | > 200      | large multi-module code base, framework swap     |
-
-The tier is assigned by the harness from the measured numbers (`evaluation/case_study/subject.py`,
-`assign_tier`), never by hand. One subject per tier is the target.
-
-### 3.2 Secondary label: migration kind
-
-MigrationBench's classification survives as a **secondary label** on each subject,
-`migration_kind`: `version_minimal` (runtime bump only), `version_maximal` (runtime plus every
-dependency to its latest major), `substitution` (library replaced). It is a covariate and the
-marker shape in the plots, not an axis. RQ2 asks whether it explains variation the tier does not.
+The pipeline starts after the developer's dependency change (`setup.patch`): `litellm` removed,
+`anthropic` added. `openai` was already a direct dependency. The tier the harness assigns
+(`medium`, from `files_total` > 70) is recorded for comparison with the benchmark only.
 
 ### 3.3 Subject definition
 
 Everything subject-specific lives in one TOML file under `evaluation/case_study/subjects/`; the
-harness needs no code change when a subject is swapped. One file = one repository + one migration.
-A repository studied under two migrations gets two files sharing `repo_url`.
+harness needs no code change when the subject is swapped. The fields are documented in
+`evaluation/case_study/README.md` (§5). Covariates reported: LOC, `files_total`, `|R|`,
+`files_in_R`, `api_breadth`, test count, stars, archive status, licence, and the date of the real
+upstream migration (§3.5).
 
-```toml
-id = "cs1"
-repo_url = "…"
-base_commit = "…"
-ecosystem = "maven"                  # "pypi" | "maven"
+### 3.4 How the subject was chosen
 
-[migration]
-migration_type = "version"           # "version" | "substitution"   (what the pipeline receives)
-migration_kind = "version_minimal"   # secondary label
-outgoing = ["javax.servlet"]         # CodeQL prefixes that define R
-sbom_source = "…"                    # the two SBOMs whose diff is the migration
-sbom_target = "…"
+A search on 2026-10-10 covered supply-chain incidents and CVEs from 2025 to October 2026 that
+touched PyPI or Maven Central. Findings that shaped the choice:
 
-[context]                            # covariates, never read by the pipeline
-stars = 2
-archived = true
-license = "…"
-real_migration_commit = ""           # empty if the project never did this migration itself
-real_migration_date = ""
+- The Shai-Hulud worm (September and November 2025) hit npm only. Its one Maven trace is an
+  automatic mvnpm rebuild of a compromised npm package, with no Java API behind it. The 2026 waves
+  (litellm, lightning, mistralai, durabletask and others) reached PyPI.
+- Most compromises are fixed by pinning a clean release, which is no code migration. litellm stood
+  out because maintainers of real projects replaced it outright, and one of them published the
+  migration as a single commit.
+- No 2025–2026 Maven incident or CVE called for a meaningful Java code change.
 
-[build]
-dockerfile = "…"                     # image in which the tests run
-workdir = "/app"
-test_command = "mvn -q -o verify"
-test_timeout_s = 900                 # a timeout is an infrastructure failure and is rerun
-```
+Criteria: a real, dated reason to migrate; a human reference migration; an offline test suite;
+permissive licence; not a TimeMachine-bench repository. Candidates set aside:
+SWE-agent/mini-swe-agent (same swap, but litellm's cost table has no target), OpenXbox/xbox-webapi-python
+(`ecdsa` → `cryptography`, about 12 uses, a byte-exact signature test), AliRn76/panther
+(`python-jose` → PyJWT, about 5 uses), qdrant/quaterion (pytorch-lightning 1 → 2, Python < 3.11).
+The earlier subjects tweepy, certbot and ZenML were dropped with the move to one subject.
 
-Covariates per subject, all reported: LOC, `files_total`, `|R|`, `files_in_R`, `api_breadth`, test
-count, coverage of `R` where a coverage command exists, stars, archive status, licence, and whether
-the real upstream migration commit exists and its date (§3.5).
-
-### 3.4 Selection criteria
-
-1. One subject per tier (§3.1); if two land in the same tier, prefer the one that balances
-   `migration_kind` across the study.
-2. A test suite that runs offline. Without it the pipeline has no signal.
-3. Permissive licence. Buildable in a sealed container.
-4. Not one of the 1,145 TimeMachine-bench repositories. The exclusion list is generated from the
-   three JSONL splits under `benchmark/timemachine-bench/benchmark/data/v1/`.
-5. No external service (database, running server) needed by the tests that gate success.
-
-Chosen subjects (2026-10-04), to be measured with CodeQL before the freeze (§10 step 1). What
-each one is and the threats of each migration are in `evaluation/case_study/README.md`
-("The three subjects").
-
-| Subject  | Migration                           | Ecosystem | Expected tier | migration_kind | Base commit |
-| -------- | ----------------------------------- | --------- | ------------- | -------------- | ----------- |
-| `tweepy/tweepy`     | `requests` → `httpx`                | pypi | easy   | substitution | `c1978d6` |
-| `certbot/certbot`   | pyOpenSSL `crypto` → `cryptography` | pypi | medium | substitution | `725c64d` (v2.9.0) |
-| `zenml-io/zenml`    | FastAPI → Django-ninja (`zen_server/`) | pypi | hard | substitution | `cc064f1` |
-
-Candidates considered and set aside: bender and quaerite (log4j 1 → SLF4J), Apache Avro (Jackson
-1 → 2; 254 sites, lands in hard), Keystone (Flask → Django), MLflow (Flask → FastAPI), JupyterHub
-(Tornado → FastAPI), Prefect (FastAPI, larger than ZenML), Flexget, gspread.
+**The replacement was not chosen by the pipeline.** Candidate retrieval run on nanobot for
+`litellm 1.82.6` ranked only newer litellm releases. It found `openai` and `anthropic`, but its gate
+dropped them with API coverage 0.00, because nanobot's litellm calls have no same-named member in
+either SDK. The study uses the maintainers' choice and reports the gate drop as a finding about the
+retrieval stage (§12).
 
 ### 3.5 Contamination control
 
-Popular repositories with well-documented migrations may be memorised. Two facts are recorded per
-subject and reported next to the results: whether the project's real upstream migration commit
-exists publicly and its date, and the model's knowledge-cutoff date (`study.json`). A subject whose
-real migration predates the cutoff is marked as potentially contaminated. Low-star or archived
-subjects are the control: a gap between them and popular subjects not explained by the tier is a
-finding; no gap strengthens the generality claim.
+The upstream migration is public since 2026-03-24. The model's knowledge cutoff is recorded in
+`study.json`; if it is later than that date, the subject is marked as potentially contaminated, and
+the agent's diff is compared with `3dfdab704e` for verbatim overlap.
 
 ---
 
@@ -233,9 +197,8 @@ saved files of a run only.
 
 Retrieval is deterministic. The manifest is built from CodeQL rows and cannot invent sites. A
 manifest miss has two possible causes: a blind spot of the query (§4.5), or the caps that keep the
-manifest inside the migrator prompt. For a hard-tier subject `|R|` will exceed the caps by a wide
-margin, so manifest recall measures how much scale costs before a single line is generated. It is
-plotted against `|R|` in §7 (P7).
+manifest inside the migrator prompt. With `|R|` = 26 the caps are not reached, so a manifest miss
+here points at the query.
 
 Combined with the outcome, this attributes a run to one stage (RQ3); "high" means manifest recall
 ≥ 0.8:
@@ -347,9 +310,13 @@ potential_gain   = risk(S_source) − risk(S_twin)
 realised_gain    = potential_gain × 1[ landed ]                        (§5A)
 ```
 
-`S_source` and `S_twin` are generated from the built trees with Trivy (CycloneDX), not from
-manifests. Environment-based SBOMs are the reliable kind (Zhou et al. 2025). The `purl` on each
-component is the lookup key.
+`S_source` and `S_twin` are lists of the packages actually installed, not of manifests:
+environment-based SBOMs are the reliable kind (Zhou et al. 2025). The subject's `sbom_command`
+installs the tree into a fresh virtualenv in the test image and prints `pip list`; it runs once on
+the base commit without the setup patch (the environment before the developer's change) and once
+on the migrated tree. For nanobot: 105 packages before, litellm 1.82.6 among them. Without an
+`sbom_command` the harness falls back to `trivy fs`, which reads only lock files. The `purl` on
+each component is the lookup key.
 
 ### 6.2 What is compared
 
@@ -381,7 +348,7 @@ is the cost of security and the result to look for.
 
 ---
 
-## 7. Cost curves — the RQ1 / RQ2 deliverable
+## 7. Cost — the RQ2 deliverable
 
 Every run emits a structured trace. Every plot is computed from that trace and the run's
 `outcome.json`, and nothing else.
@@ -417,30 +384,21 @@ ecosystem, model, snapshot_id, files_total, r_size, files_in_r, api_breadth, sta
 finished_at, wall_time_s, iterations, test_rounds, termination_reason, abort_reason,
 budget_exceeded, llm_calls, pipeline_tests_passed, oracle_wall_time_s, oracle_timed_out, error`.
 
-### 7.2 The x-axes
+### 7.2 The plots
 
-| Axis             | Variable                 | Values across the study                                  |
-| ---------------- | ------------------------ | -------------------------------------------------------- |
-| Repository size  | `files_total`            | benchmark point · one subject per tier                   |
-| Required edits   | `r_size`, `files_in_r`   | benchmark point · measured per subject at study start    |
-| Difficulty tier  | ordinal                  | easy → medium → hard                                     |
-
-One benchmark task, run through the same harness (`evaluation/case_study/benchmark_point.py`), is
-the leftmost point on every axis. Each curve therefore starts at the distribution the pipeline was
-tuned on.
-
-### 7.3 The plots
+With one subject there are no cost curves. Each run is one point, and the benchmark point
+(`evaluation/case_study/benchmark_point.py`, one TimeMachine-bench task through the same harness)
+is the reference for what the pipeline was tuned on.
 
 | #  | Plot                                                                                   | Answers                                                    |
 | -- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| P1 | total tokens and wall time vs. `r_size`, log–log, one point per run                    | RQ1: cost vs. required edits                               |
-| P2 | same vs. `files_total` and vs. `files_in_r`                                            | RQ1: cost vs. repository size and spread                   |
-| P3 | tokens and wall time vs. tier, marker = `migration_kind`, median bar per tier          | RQ2: cost of difficulty                                    |
-| P4 | stacked bars per agent (orchestrator / web search / fixer / patch reviewer), per run  | where the cost goes as scale grows                         |
-| P5 | iterations to converge vs. tier                                                        | RQ2 and RQ4                                                |
-| P6 | tokens per call site in `R` vs. `r_size`                                               | sub- or super-linear scaling, normalised                   |
-| P7 | manifest recall vs. `r_size`, with the cap as a vertical line                          | RQ3: what truncation costs before generation starts        |
-| P8 | success rate vs. tier, "tests pass" and "landed" side by side, Wilson intervals        | the effectiveness side of the same curves                  |
+| P4 | stacked bars per agent (orchestrator / web search / fixer / patch reviewer), per run  | RQ2: which agent spends the tokens                         |
+| P5 | iterations per run                                                                     | RQ4                                                        |
+| P6 | tokens per call site in `R`, nanobot vs. the benchmark point                           | RQ2, normalised by the size of the migration               |
+| P8 | success rate, "tests pass" and "landed" side by side, Wilson intervals                 | RQ1                                                        |
+
+`analysis.py` also draws P1–P3 and P7. With two x-values (benchmark point, nanobot) they are shown
+for completeness and not read as curves.
 
 Repetitions are never averaged away. Each run is a point. The median is overlaid.
 
@@ -457,9 +415,10 @@ write-up can be regenerated from the run folders.
 
 ## 8. Experimental design and statistics
 
-**Factors.** Subject, one per tier (§3.1); `migration_kind` as a covariate. Three to four cells.
+**Factors.** None varied: one subject, one model, one configuration. The design is repeated runs of
+one cell.
 
-**Repetitions.** `n` = 3–5 runs per subject, mandatory. The pipeline is nondeterministic even at
+**Repetitions.** `n` = 5 runs, mandatory. The pipeline is nondeterministic even at
 temperature 0 (Ouyang et al. 2025), so one run per cell carries no information. Prefer 5 where
 affordable (§10 step 5).
 
@@ -469,7 +428,7 @@ affordable (§10 step 5).
 the only bound), the retry-round early stop (`round_maxfail`), prompts (hashed), manifest caps, snapshot id, tier thresholds, pipeline git SHA.
 
 **Tests pass = the harness's oracle run.** The pipeline's retry rounds stop after 25 failures, to
-save time on slow suites (ZenML: 12 minutes per full run). That shortened run is the pipeline's
+save time on slow suites. That shortened run is the pipeline's
 signal, not the measurement. After the pipeline stops, the harness runs the full suite once on the
 migrated tree, and that result is "tests pass" in every table. The runner writes them to `study.json` on the first run and refuses
 any later run whose values differ.
@@ -488,8 +447,8 @@ labelled as estimates; with `n = 5` the exact `pass@3` and `pass^3` carry inform
 reported too. The benchmark's `pass@1` (one run over 100 tasks) and the case study's (`n` runs over
 one subject) have different denominators; this is stated wherever they appear together.
 
-**Analysis.** With three subjects this is a multiple-case evaluation, not a controlled experiment.
-Report per-case results and cross-case patterns. No p-values.
+**Analysis.** With one subject this is a single-case evaluation, not a controlled experiment.
+Report the runs, their dispersion and the comparison with the human migration. No p-values.
 
 ---
 
@@ -517,20 +476,17 @@ Still manual: coverage of `R` (subject-specific command) and the labels of §5C.
 
 ## 10. Protocol
 
-1. **Fix the tier thresholds** (§3.1). Write the subject files. Measure each with
-   `run --measure-only`; the harness assigns the tier. Aim for one subject per tier; if two land in
-   the same tier, keep the one that better balances `migration_kind`. Confirm each Java subject is
-   green at `base_commit`.
+1. **Measure the subject** with `run --measure-only`; record `files_total` and `|R|`. Confirm the
+   suite is green on the untouched environment (`reference_tests`).
 2. **Benchmark point.** Generate it with `benchmark_point.py`, run it once, check every file of the
    run folder exists and `analysis` renders all figures from it.
 3. **Record the snapshot** during that run (`--snapshot-mode record`). Switch to `replay`.
 4. **Freeze.** Tag the repository; the first study run writes `study.json`. From here nothing
    changes.
-5. **Pilot:** easy-tier subject × 3 repetitions. Decide 3 or 5 repetitions from the per-run cost.
-   Prefer 5 where affordable: with `n = 5` the exact `pass@3` and `pass^3` carry information.
+5. **Pilot:** the subject × 1–2 runs, to find pipeline bugs and settle the budget.
    Systematic early stopping seen in the pilot is a design flaw to fix *before* the freeze, not
    after.
-6. **Full run** over all subjects, fully autonomous (rules below).
+6. **Full run:** 5 repetitions, fully autonomous (rules below).
 7. **Label** failed runs with the codebook; check passing runs; write `labels.jsonl`.
 8. **Optional assisted phase** (rules below), reported in its own section.
 9. **Analysis.** Write the chapter from `runs.csv`, `figures/`, `labels.jsonl` and `journal.jsonl`
@@ -540,7 +496,7 @@ Still manual: coverage of `R` (subject-specific command) and the labels of §5C.
 
 The pipeline is the object of study. The researcher observes and records. A failed run is data,
 not a problem to fix. This is how tool evaluations such as SWE-bench, MigrationBench and
-TimeMachine-bench operate, and it is what makes the cost curves attributable to the pipeline.
+TimeMachine-bench operate, and it is what makes the cost numbers attributable to the pipeline.
 
 - **No reprompting, no hints, no manual edits** during a measured run. The pipeline's own retry
   loop is the only retry.
@@ -558,7 +514,7 @@ TimeMachine-bench operate, and it is what makes the cost curves attributable to 
 ### Optional assisted phase
 
 Learn how far from success the pipeline was, and what kind of help unblocks it. Reported
-separately from the autonomous results; never a point on the cost curves.
+separately from the autonomous results; never counted in the cost numbers.
 
 - One failed run per subject is continued from its last state with human hints.
 - Hints come from a fixed menu: point to a file, point to an API document, correct a wrong
@@ -577,20 +533,19 @@ separately from the autonomous results; never a point on the cost curves.
 - **Internal.** `R` is a lower bound (§4.5). Nondeterminism, mitigated by repetitions and reported
   as dispersion. Hosted models change under a stable name (Sallou et al. 2024): the served model id
   and every run's timestamp are recorded.
-- **External.** Three subjects. Findings are patterns, not population estimates. The cost curves
-  have three or four points per axis and are read as such.
-- **Hand-picked replacement bundles.** Which libraries go and which replace them together
-  (tweepy: `requests` + `requests-oauthlib` → `httpx` + `oauthlib`) is chosen by hand and stated to
-  the orchestrator. The pipeline cannot yet derive such bundles; that is future work.
+- **External.** One subject, one migration, one model. Findings describe how the pipeline handled
+  this migration; nothing is claimed beyond it.
+- **Hand-picked replacement.** litellm → `openai` + `anthropic` is the maintainers' choice, stated to
+  the orchestrator. Candidate retrieval did not propose it (§3.4); the study measures the migration
+  half of the pipeline only.
 - **The run starts in the target environment.** Each subject's setup patch is the developer's
   dependency change, so the baseline in the image fails where the old library is gone. "Test count not
   decreasing" is measured against the passed tests on the untouched environment (`reference_tests`).
-- **Tier thresholds set after seeing candidates.** The easy call-site bound was raised from 20 to
-  40 after the candidate search so tweepy stays easy. The tiers order the three subjects; they are
-  not an independent scale. The raw `files_total` and `|R|` are reported so readers can apply
-  their own cut.
-- **Contamination.** Model cutoff and real-migration dates recorded per subject (§3.5); the
-  archived low-star subject is the control.
+- **Contamination.** The maintainers' migration is public since 2026-03-24. The model cutoff is
+  recorded and the agent's diff is checked for overlap with it (§3.5).
+- **Test edits.** Six test files import litellm, so the run allows harness-only test edits; the
+  pipeline reverts any edit to test names, asserts, expected values or skips. Upstream also deleted
+  one test file, which the pipeline may not do.
 - **Researcher bias, single annotator.** The failure codebook is fixed before labelling, each label
   points to its evidence, and the coded data is published. There is no second annotator, so no
   inter-rater agreement can be reported; this is the main limitation of §5C.
@@ -607,15 +562,13 @@ separately from the autonomous results; never a point on the cost curves.
    free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, all repetitions of a subject
    run on one provider; `run.json` records it.
 
-1. **Which three subjects.** Decided after measuring the candidates of §3.4 (protocol step 1).
-2. **Is candidate retrieval in the loop?** _Recommended: no._ Feed each migration a fixed target,
-   so cost and failure are attributable to one pipeline.
+1. **Which subject.** Decided 2026-10-10: nanobot (§3).
+2. **Is candidate retrieval in the loop?** Not for v1. It ranked only litellm upgrades for this
+   subject (§3.4). Rerun it once the retrieval changes on `recon-pipeline` land, and report whether
+   it proposes the maintainers' choice.
 3. **Differential testing?** _Recommended: out._ The ceiling for v1 is test-pass, call-site recall
    and residual references.
-4. **Repetitions.** 3 or 5, decided from the pilot's per-run cost.
-5. **Manifest caps at scale.** Keep the defaults, so P7 measures their cost honestly, or raise them
-   for the hard subject and lose the comparison? _Recommended: keep, and add one cell with raised
-   caps if budget allows._
+4. **Repetitions.** 5, unless the pilot's per-run cost rules it out.
 
 ---
 

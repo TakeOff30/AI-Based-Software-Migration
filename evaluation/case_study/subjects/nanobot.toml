@@ -1,0 +1,40 @@
+# The personal AI assistant framework moves off litellm after its PyPI releases were trojanised.
+id = "nanobot"
+repo_url = "https://github.com/HKUDS/nanobot"
+base_commit = "38ce054b31ee2bd939a3367854c166b074814b6b"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["nanobot"]
+sbom_source = "nanobot/sbom_source.json"
+sbom_target = "nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+target_libraries = ["openai", "anthropic"]
+# Six test files import litellm or LiteLLMProvider; the upstream migration edited them too.
+test_edit_policy = "harness_only"
+# No target_cve: the trojanised releases (GHSA-5mg7-485q-xm76) are 1.82.7 and 1.82.8, not the pinned 1.82.6.
+
+[context]
+stars = 48924
+archived = false
+license = "MIT"
+real_migration_commit = "3dfdab704e14b99de3ac93b24642eb9f09daab44"
+real_migration_date = "2026-03-24"
+notes = "The base commit pins litellm<=1.82.6 the day of the compromise; the next upstream commit is the human migration."
+
+[build]
+dockerfile = "nanobot/Dockerfile"
+workdir = "/app"
+test_command = "sh /opt/case_study/run_tests.sh"
+test_timeout_s = 900
+network = "host"
+python_version = "3.12"
+# Passed tests on the untouched environment (before the dependency change), 2026-10-10.
+reference_tests = 595
+# The developer's dependency change: dependency files rewritten to the target SBOM.
+setup_patches = ["nanobot/setup.patch"]
+# Runtime dependencies only: a fresh venv, so the test extras installed in the image are not counted.
+sbom_command = 'python -m venv /tmp/sbom && /tmp/sbom/bin/pip install -q /app >/dev/null 2>&1 && /tmp/sbom/bin/pip list --format json --exclude nanobot-ai --exclude pip'

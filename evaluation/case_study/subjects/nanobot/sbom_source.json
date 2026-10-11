@@ -1,0 +1,47 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "nanobot-ai",
+      "version": "0.1.4.post5",
+      "bom-ref": "pkg:pypi/nanobot-ai@0.1.4.post5"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "litellm",
+      "version": "1.82.6",
+      "purl": "pkg:pypi/litellm@1.82.6",
+      "bom-ref": "pkg:pypi/litellm@1.82.6"
+    },
+    {
+      "type": "library",
+      "name": "openai",
+      "version": "3.22.1",
+      "purl": "pkg:pypi/openai@3.22.1",
+      "bom-ref": "pkg:pypi/openai@3.22.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:pypi/nanobot-ai@0.1.4.post5",
+      "dependsOn": [
+        "pkg:pypi/litellm@1.82.6",
+        "pkg:pypi/openai@3.22.1"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/litellm@1.82.6",
+      "dependsOn": [
+        "pkg:pypi/openai@3.22.1"
+      ]
+    },
+    {
+      "ref": "pkg:pypi/openai@3.22.1",
+      "dependsOn": []
+    }
+  ]
+}
