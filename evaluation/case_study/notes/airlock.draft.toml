@@ -1,0 +1,26 @@
+# T1 draft for measuring only: litellm proxy deployment extended with Python guardrails and callbacks (litellm 1.83.4 in uv.lock at the base commit).
+id = "airlock"
+repo_url = "https://github.com/coreyt/airlock"
+base_commit = "fc21312f4e132add21c324040da3e0c345b9b7fe"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["airlock", "sitecustomize.py"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "Apache-2.0"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

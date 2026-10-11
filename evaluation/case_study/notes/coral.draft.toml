@@ -1,0 +1,26 @@
+# T1 draft for measuring only: embeds the litellm proxy app as a gateway (litellm[proxy]==1.82.3 at the base commit).
+id = "coral"
+repo_url = "https://github.com/Human-Agent-Society/CORAL"
+base_commit = "0123dfb939b35228cf2c1fde224cd0561e727408"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["coral"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "Apache-2.0"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []
