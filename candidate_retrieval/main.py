@@ -281,6 +281,7 @@ def build_pipeline(
             prior=prior,
             health=registry,
             advisories=advisories,
+            dependencies=deps_dev,
             config=config,
             mapper=_mapper(ecosystem, store, api_surface, mapping_chooser),
         ),

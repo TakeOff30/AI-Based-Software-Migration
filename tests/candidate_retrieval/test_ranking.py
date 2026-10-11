@@ -238,6 +238,48 @@ class TestGateMembers:
         assert evaluated.gate.api_coverage == 1.0
 
 
+class _Dependencies:
+    def __init__(self, by_name):
+        self.by_name = by_name
+
+    def dependency_names(self, ref):
+        return self.by_name.get(ref.name, set())
+
+
+class TestGateWrappers:
+    SOURCE = PackageRef("pypi", "litellm", "1.82.6")
+
+    def evaluate(self, *candidates, mapper=None, members=("acompletion",)):
+        surface = {name: [f"{name.replace('-', '_')}.acompletion"] for name in ("superagentx", "openai", "litellm")}
+        return AnalogicalGate(
+            PYPI,
+            api_surface=StubSurface(surface),
+            source_members=list(members),
+            dependencies=_Dependencies({"superagentx": {"litellm", "httpx"}, "openai": {"httpx"}}),
+            mapper=mapper,
+            config=RankingConfig(min_coverage=0.5),
+        ).evaluate(self.SOURCE, list(candidates))
+
+    def test_a_substitute_that_depends_on_the_source_library_is_dropped(self):
+        """superagentx needs litellm itself: migrating to it keeps litellm in the project."""
+        superagentx, openai = self.evaluate(candidate("superagentx"), candidate("openai"))
+
+        assert superagentx.gate.drop_reasons == ["depends on litellm itself"]
+        assert openai.gate.passed
+
+    def test_a_newer_release_of_the_source_library_is_not_a_wrapper(self):
+        (newer,) = self.evaluate(candidate("litellm", kind="version", evidence=(), version="1.96.2"))
+
+        assert newer.gate.passed
+
+    def test_a_dropped_candidate_is_not_sent_to_the_mapper(self):
+        mapper = _Mapper({})
+
+        self.evaluate(candidate("superagentx"), mapper=mapper, members=("acompletion", "model_cost"))
+
+        assert mapper.asked == []
+
+
 class TestGatePrior:
     def test_prior_support_is_recorded_but_never_required(self):
         class Prior:

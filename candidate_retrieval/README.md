@@ -148,6 +148,13 @@ The pipeline does not guarantee safety. It reports measured columns.
    Two advisory facts also drop a candidate (`ranking/advisories.py`): a CVE open on
    the pinned release that is on CISA's Known Exploited Vulnerabilities catalog, and
    an OpenSSF malicious-package report (OSV ids starting `MAL-`).
+   A substitute is also dropped when the source library is in its deps.dev dependency
+   graph, directly or transitively: migrating to it would still install the source
+   library. For nanobot, 5 of 13 LiteLLM substitutes that passed were such wrappers
+   (superagentx mapped `acompletion` to its own `LiteLLMClient`). A release deps.dev has
+   no graph for is not checked, and dependencies behind an optional extra are not seen.
+   A candidate already dropped for any reason is measured by name only, so the mapper
+   spends no LLM calls on it.
 6. **Ranking (no LLM)** — candidates are grouped into coverage bands of 0.1, best fit
    first, so a library that cannot replace the source never wins on security alone.
    A version candidate whose surface could not be extracted counts as a full fit: it
