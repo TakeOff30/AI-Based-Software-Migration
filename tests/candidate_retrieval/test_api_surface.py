@@ -305,6 +305,21 @@ class TestPyPIApiSurface:
         assert surface["wrapper.RedirectResponse"].signature == "(url, status_code)"
         assert not any(path.startswith("upstream") for path in surface)
 
+    def test_a_package_that_imports_itself_is_not_walked_again(self, tmp_path):
+        """litellm/main.py has `import litellm`, which gave 19,034 `litellm.litellm...` paths."""
+        site = tmp_path / "site"
+        (site / "pkg").mkdir(parents=True)
+        (site / "pkg" / "__init__.py").write_text("from pkg.main import *\n", encoding="utf-8")
+        (site / "pkg" / "main.py").write_text(
+            "import pkg as pkg\n\n__all__ = ['pkg', 'complete']\n\ndef complete(model):\n    return model\n",
+            encoding="utf-8",
+        )
+
+        surface = self.provider(tmp_path, "pkg").surface_from_path(site, PyPIEcosystem().ref("pkg", "1.0"))
+
+        assert "pkg.main.complete" in surface
+        assert not any(path.startswith(("pkg.pkg.", "pkg.main.pkg.")) for path in surface)
+
     def test_imported_names_are_only_kept_when_asked_for(self, tmp_path):
         """Flask 0.10.1 has `from werkzeug.exceptions import abort`: used as Flask's, not re-exported."""
         site = tmp_path / "site"

@@ -273,14 +273,18 @@ def _collect(
     depth: int = 0,
     *,
     include_imported: bool = False,
+    inside: frozenset[str] = frozenset(),
 ) -> None:
     """Walk public members, recording paths, kinds, parameters and docstring summaries.
 
     Adds to `unresolved` the top-level package of every re-export whose target is not loaded.
     With `include_imported`, imported names are recorded too, but not descended into.
+    A module the walk is already inside is recorded but not walked again: litellm/main.py
+    has `import litellm`, which repeated the whole package under `litellm.litellm...`.
     """
     if depth > 4:
         return
+    inside = inside | {_real_path(obj)}
     for member in obj.all_members.values():
         try:
             imported = (
@@ -300,12 +304,23 @@ def _collect(
                 "signature": _signature(parameters) if callable_ else "",
                 "docstring": _summary(member.docstring.value if member.docstring else ""),
             }
-            if kind in {"module", "class"} and not imported:
-                _collect(member, surface, unresolved, depth + 1, include_imported=include_imported)
+            if kind in {"module", "class"} and not imported and _real_path(member) not in inside:
+                _collect(
+                    member,
+                    surface,
+                    unresolved,
+                    depth + 1,
+                    include_imported=include_imported,
+                    inside=inside,
+                )
         except AliasResolutionError:
             unresolved.add(member.target_path.split(".")[0])
         except Exception:
             continue
+
+
+def _real_path(obj) -> str:
+    return obj.final_target.path if obj.is_alias else obj.path
 
 
 _STARS = {"var_positional": "*", "var_keyword": "**"}

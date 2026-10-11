@@ -123,6 +123,9 @@ The pipeline does not guarantee safety. It reports measured columns.
    surface collected again, up to three packages deep. An imported name is public when
    the module lists it in `__all__` or imports it as `from x import Y as Y`
    (`griffe-public-redundant-aliases`). FastAPI 0.143.0 went from 923 objects to 5,268.
+   A module the walk is already inside is not walked again: litellm/main.py has
+   `import litellm`, and litellm 1.96.2 listed 19,034 of its 58,045 objects a second time
+   under `litellm.litellm...`.
    Each `ApiObject` holds the path, kind, parameter names, a signature such as
    `(code, *args, **kwargs)` and the first paragraph of its docstring, all read
    statically. Surfaces recorded before October 2026 have empty signatures and
