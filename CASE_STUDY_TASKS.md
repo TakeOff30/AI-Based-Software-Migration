@@ -12,15 +12,15 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
-| T5 docs v2, drop nanobot | in progress | cs/T5 | |
+| T5 docs v2, drop nanobot | done (numbers pending T4) | cs/T5 | `CASE_STUDY_PLAN.md`, `evaluation/case_study/README.md`, `smoke.sh`; nanobot subject files removed |
 | T6 pilots + freeze | todo (after T2, T4) | cs/T6 | |
 | T7 measured runs | todo (after T6) | case-study | |
 | T8 analysis + walkthroughs | todo (after T7) | cs/T8 | |
 
 ## Context
 
-The case study (`CASE_STUDY_PLAN.md`, harness in `evaluation/case_study/`) currently has one
-subject, nanobot. nanobot ships an affected litellm (1.82.6) but never runs litellm's proxy server,
+The case study (`CASE_STUDY_PLAN.md`, harness in `evaluation/case_study/`) had one subject,
+nanobot, until T5 removed it. nanobot ships an affected litellm (1.82.6) but never runs litellm's proxy server,
 where all 33 advisories on that release live. The supervisors asked for:
 
 - one priority vulnerability that the migration must fix;
@@ -62,8 +62,9 @@ Decisions taken with the user (2026-10-11):
   Pipeline on Gemini: `LLM_PROVIDER=gemini`, `MODEL=gemini-3.8-flash`, run with
   `--reasoning default` (Gemini sent malformed tool calls with reasoning on; see CHANGELOG).
 - Reusable pieces:
-  - `evaluation/case_study/subjects/nanobot.toml` + `subjects/nanobot/` — template for a subject
-    (Dockerfile, `setup.patch`, SBOMs, `sbom_command`, `test_edit_policy`, `reference_tests`).
+  - `git show 872d8ed:evaluation/case_study/subjects/nanobot.toml` + its folder
+    `subjects/nanobot/` at `872d8ed` (removed by T5) — template for a subject (Dockerfile,
+    `setup.patch`, SBOMs, `sbom_command`, `test_edit_policy`, `reference_tests`).
   - `RunnerSettings.pipeline` (`evaluation/case_study/runner.py`) — injection point for another
     harness: a callable `(spec, *, callbacks, on_update) -> PipelineOutcome`.
   - `graph/deep_orchestrator.py::_substitution_task(spec)` — the facts the orchestrator is told.
@@ -176,7 +177,8 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 
 ### T4a / T4b — Subject files for the smaller / bigger repo
 - Depends on: T3 choice for that repo. T4a and T4b run in parallel.
-- Using nanobot's files as the template: `subjects/<id>.toml` (migration_type and libraries from
+- Using nanobot's files at `872d8ed` as the template (`git show 872d8ed:evaluation/case_study/subjects/nanobot.toml`,
+  `git ls-tree -r 872d8ed evaluation/case_study/subjects/nanobot/`): `subjects/<id>.toml` (migration_type and libraries from
   the pick, `outgoing` prefixes, `scope`, `test_edit_policy`, `sbom_command`, `reference_tests`),
   `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change, and removal of
   agent instruction files: `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.claude/`, `.agents/`

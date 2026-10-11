@@ -1,14 +1,15 @@
 # Case-study harness
 
-This module runs the migration pipeline on one real repository, several times, and saves
-everything needed to explain what it cost and why it failed. It is the second evaluation next to the
+This module runs a migration harness (the multi-agent pipeline, or Gemini CLI as a single agent)
+on real repositories, several times, and saves everything needed to explain what it cost and why it
+failed. It is the second evaluation next to the
 TimeMachine-bench runner in `evaluation/`. The research design lives in `CASE_STUDY_PLAN.md` at the
 repository root; this file explains the setting and how to operate the harness.
 
 ## 1. What this harness does
 
 One subject is one repository plus one migration. The harness clones the repository, measures it,
-runs the migration orchestrator `n` times with nothing changed between runs, and writes one folder
+runs the migration orchestrator (or Gemini CLI, see §6) `n` times with nothing changed between runs, and writes one folder
 per run. A run folder holds the trace of every LLM and tool call, the diff, the manifest the agents
 saw, the test result of every retry round, the harness's own final test run, two CodeQL passes and
 the scores. A failed run is a data point, not a problem to fix.
@@ -27,7 +28,7 @@ prefixes named in the subject file, inside its `scope`, with no caps. A call sit
 library, keyed by the line where it starts; a call spread over several lines counts once. Three
 tiers; the higher tier wins when the two numbers disagree. The thresholds are frozen in `study.json`. File bounds are multiples of the
 TimeMachine-bench median (14 files); the easy call-site bound is 40 (raised from 20 after the
-candidate search, see `CASE_STUDY_PLAN.md` §3.1):
+candidate search):
 
 | Tier   | files_total | \|R\|     |
 | ------ | ----------- | --------- |
@@ -40,58 +41,27 @@ only), `version_maximal` (runtime plus every dependency to its latest major) or 
 (library replaced). It is reported as a covariate and drawn as the marker shape in the plots. It is
 not an axis.
 
-**Design.** One subject (since 2026-10-10; the first design had one per tier). It runs 5 times.
-The tier is still measured and recorded, for comparison with the benchmark point only. Held fixed for the
-whole study: model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
+**Design.** Two subjects, a smaller and a bigger repository that both run litellm's vulnerable
+proxy server (`CASE_STUDY_PLAN.md` §3). Each runs 3 times per harness: 12 runs in two studies, one
+per harness. The tier is measured and recorded, for comparison with the benchmark point only. Held
+fixed for the whole study: the harness, model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
 (LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot of external lookups,
 tier thresholds. The runner refuses to start when any of these differs from the
 frozen `study.json`.
 
-### The subject: nanobot, litellm → openai + anthropic
+### The subjects
 
-| Subject | Migration (replace → with) | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
-| ------- | -------------------------- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
-| nanobot | `litellm` → `openai`, `anthropic` | 74   | 26    | 3          | 595 passed, 1 deselected (14 s) | collection fails: no `litellm` |
+| Subject | Repository | Migration (replace → with) | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
+| ------- | ---------- | -------------------------- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
+| smaller | TBD (T1)   | `litellm` → TBD (T3)       | TBD (T4)    | TBD (T4) | TBD (T4) | TBD (T4)                     | TBD (T4)                   |
+| bigger  | TBD (T1)   | `litellm` → TBD (T3)       | TBD (T4)    | TBD (T4) | TBD (T4) | TBD (T4)                     | TBD (T4)                   |
 
-**What it is.** [nanobot](https://github.com/HKUDS/nanobot) is a personal AI assistant framework,
-MIT, about 49k stars. It talks to chat channels (Telegram, Slack, Matrix and others) and sends every
-model call through one provider class. Before the migration that class was `LiteLLMProvider`, built
-on `litellm.acompletion`.
-
-**Why this migration.** On 2026-03-24 litellm 1.82.7 and 1.82.8 were published with a credential
-stealer (GHSA-5mg7-485q-xm76). nanobot pinned `litellm<=1.82.6` that day (`38ce054`, the base
-commit), and the next upstream commit (`3dfdab704e`) replaced litellm with the official SDKs. That
-commit is the human reference. The pinned 1.82.6 is not itself trojanised, so the subject has no
-`target_cve`; OSV lists 33 advisories on it, all in the litellm proxy server, which nanobot does not
-run.
-
-**The migration.** In `nanobot/`, remove every use of litellm: `providers/litellm_provider.py`
-(the provider: completion, streaming, response parsing), `cli/models.py` (context-window and
-model-name lookups through `litellm.model_cost`) and one call in `cli/commands.py`. `openai` is
-already a dependency (`custom_provider.py` uses `AsyncOpenAI`); `anthropic` is added by the setup
-patch at the snapshot's 1.11.0. The scope excludes `bridge/` and `tests/`.
-
-**Tests.** 596 unit tests, offline, 14 s. One Matrix test fails on the untouched tree because the
-snapshot's `nh3` strips `mxc://` image sources; the image deselects it. Six test files import
-litellm or `LiteLLMProvider` (`test_litellm_kwargs.py` patches `litellm.acompletion`), so the
-subject sets `test_edit_policy = "harness_only"`: the pipeline may migrate test setup, and reverts
-any edit to test names, asserts, expected values or skips.
-
-**Threats.**
-
-- **The provider registry is built on litellm's model prefixes.** `providers/registry.py` maps
-  providers through `litellm_prefix` strings. CodeQL sees no litellm use there, so they are not in
-  `R`, but upstream rewrote that file. A run can pass while leaving dead routing behind.
-- **Cost and context-window data has no counterpart.** `litellm.model_cost` gives prices and token
-  limits per model. Neither SDK has it. Upstream deleted most of `cli/models.py` (−206 lines);
-  the tests cover only part of that behaviour.
-- **The tests mock the old library.** `test_litellm_kwargs.py` asserts on the keyword arguments
-  passed to `litellm.acompletion`. After the migration those tests must mock the new client while
-  keeping their asserts, which the harness-only rule allows only for setup code.
-- **Contamination.** The upstream migration is public since 2026-03-24; the model cutoff is
-  recorded and the diff is compared with `3dfdab704e`.
-- **The replacement was hand-picked.** Candidate retrieval ranked only litellm upgrades; its gate
-  dropped `openai` and `anthropic` (API coverage 0.00). See `CASE_STUDY_PLAN.md` §3.4.
+Both repositories import `litellm.proxy` from their own Python code on a release affected by
+CVE-2026-42208, an SQL injection in the proxy's API-key check (litellm `>= 1.81.16, < 1.83.7`; on
+CISA's known-exploited list). Each subject file sets `target_cve` to it, so `outcome.json` reports
+whether the migrated environment still contains it. The replacement is picked by hand after
+candidate retrieval (`CASE_STUDY_PLAN.md` §3.5). The two smoke tests ran on an earlier subject,
+nanobot, which was dropped because it never ran the proxy; its files are in git at `872d8ed`.
 
 **Where a run starts.** The pipeline runs after the developer has picked the replacement (in the
 candidate-retrieval step) and changed the project's dependencies. Each subject's `setup.patch`
@@ -148,10 +118,11 @@ fixer round keeps its staged edits.
 
 `study.json` records the whole profile as `environment_profile`, held fixed like the other fields.
 
-**Model for testing the setup.** `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud`
-on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and able to
-call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
-yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
+**Model.** The study runs both harnesses on `gemini-3.8-flash` (`LLM_PROVIDER=gemini`,
+`--reasoning default`). `pipeline.toml` defaults to Nemotron 3 Super (`nemotron-3-super:cloud` on
+Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free on both and used to test
+and debug the setup. Keep all repetitions of a subject on one provider: `run.json` records
+`provider`.
 
 ## 3. What is measured
 
@@ -205,8 +176,7 @@ pipeline's claim as `pipeline_tests_passed`, so the two can be compared.
 **Early stop in retry rounds.** Retry rounds run the suite with `CASE_STUDY_MAXFAIL=25`; each subject
 image passes it to pytest as `--maxfail`. A broken round then stops after 25 failures instead of
 running everything. The baseline and the oracle run leave it unset. The value is frozen in
-`study.json` (`round_maxfail`; `--round-maxfail 0` turns it off). nanobot's suite takes 14 s and
-runs serially.
+`study.json` (`round_maxfail`; `--round-maxfail 0` turns it off).
 
 ## 5. How to add a subject
 
@@ -250,6 +220,17 @@ sbom_command = ""                   # prints `pip list --format json` for the tr
                                     #   base commit without setup patches and on the migrated tree. Empty: trivy fs
 ```
 
+**Instruction files go in the setup patch.** Every subject's setup patch also deletes the agent
+instruction files of the repository: `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.claude/`,
+`.agents/`. Gemini CLI 0.63.0 loads every `GEMINI.md` it finds and no setting stops it, so the
+harness refuses to start the CLI while one is in the target. The pipeline gets the same tree, so
+both arms start from the same text.
+
+A complete PyPI subject to copy from (Dockerfile, `setup.patch`, SBOM pair, `sbom_command`,
+`test_edit_policy`, `reference_tests`) is the dropped nanobot subject:
+`git show 872d8ed:evaluation/case_study/subjects/nanobot.toml`, and
+`git ls-tree -r 872d8ed evaluation/case_study/subjects/nanobot/` for its folder.
+
 The checkout directory is named `<owner>__<repo>`, so a Dockerfile can `COPY acme__app /app`
 exactly as the TimeMachine-bench images do.
 
@@ -273,7 +254,13 @@ docker compose up -d pypi-timemachine
 ```
 
 ```bash
-docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/nanobot.toml --reps 5 --reasoning on
+docker compose run --rm --no-deps -e LLM_PROVIDER=gemini -e MODEL=gemini-3.8-flash case-study --study v2-pipeline --subject evaluation/case_study/subjects/<id>.toml --reps 3 --reasoning default
+```
+
+The same subject with Gemini CLI, in its own study:
+
+```bash
+docker compose run --rm --no-deps -e LLM_PROVIDER=gemini -e MODEL=gemini-3.8-flash case-study --study v2-geminicli --subject evaluation/case_study/subjects/<id>.toml --reps 3 --harness gemini-cli
 ```
 
 From a git worktree, first `export GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)`,
@@ -319,7 +306,8 @@ uncommitted pipeline changes (recorded in `study.json`).
 ### The single-agent arm: Gemini CLI
 
 `--harness gemini-cli` runs Google's Gemini CLI (pinned `@google/gemini-cli@0.63.0`) instead of the
-orchestrator, on the same subject, model and scoring. `gemini_cli.py` plugs it into the runner
+orchestrator, on the same subject, model and scoring. A study holds one harness, so the study runs
+two: `v2-pipeline` and `v2-geminicli`. `gemini_cli.py` plugs it into the runner
 through `RunnerSettings.pipeline`; the harness value and CLI version are frozen in `study.json`.
 
 ```
@@ -361,8 +349,9 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
 
 ### Smoke tests
 
-Before any measured run, `evaluation/case_study/smoke.sh [s1|s2|all]` makes two capped runs on
-Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`):
+Before any measured run, `SUBJECT=evaluation/case_study/subjects/<id>.toml evaluation/case_study/smoke.sh [s1|s2|all]`
+makes two capped runs on Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`). `SUBJECT` is
+required.
 
 - **S1, pipeline:** `--max-llm-calls 30`, `--reasoning default`.
 - **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds an `AGENTS.md`
