@@ -7,7 +7,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | Task | Status | Branch | Outputs |
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
-| T1 repo search | in progress | cs/T1 | |
+| T1 repo search | done | cs/T1 | `evaluation/case_study/notes/repo_search.md` (pair: chemprop + anomalib, Lightning CVE-2026-58659, deps at base-commit date) |
 | T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
 | T3 candidate retrieval | todo (after T1) | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
@@ -42,6 +42,7 @@ Decisions taken with the user (2026-10-11):
 | Model, both arms | **gemini-3.8-flash** (lab key) |
 | Runs | **3 per cell**: {pipeline, Gemini CLI} x {smaller, bigger} = 12 measured runs |
 | Budget | Pipeline keeps 500 LLM calls / 20 fixer rounds; Gemini CLI gets the matching 500-turn cap |
+| Subjects, changed by T1 (2026-10-13) | **chemprop + anomalib migrating off Lightning**; priority CVE-2026-58659 (`lightning` < 2.6.6), trigger the `pytorch-lightning` 2.6.2/2.6.3 compromise; each subject resolves dependencies at its base-commit date. Replaces the litellm rows above; see `evaluation/case_study/notes/repo_search.md` |
 
 ## Shared context for every session (read first)
 

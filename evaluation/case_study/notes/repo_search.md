@@ -1,8 +1,105 @@
-# T1 — Repositories that run litellm's vulnerable proxy
+# T1 — Repository search
 
-Search date 2026-10-11. Task definition: `CASE_STUDY_TASKS.md`, section T1.
+Search dates 2026-10-11 to 2026-10-13. Task definition: `CASE_STUDY_TASKS.md`, section T1.
 
-## The affected range is narrower than "< 1.83.7"
+## Decision
+
+**Pair: chemprop (smaller) + anomalib (bigger), migrating off Lightning.** This replaces the plan's
+litellm subject and its priority CVE. The sections below explain why.
+
+| | chemprop | anomalib |
+|---|---|---|
+| Repository | [chemprop/chemprop](https://github.com/chemprop/chemprop) | [open-edge-platform/anomalib](https://github.com/open-edge-platform/anomalib) |
+| What it does | predicts molecule properties with a directed message passing network | finds defects in images, trained on normal images only (25 image + 2 video algorithms) |
+| Stars, licence | 2500, MIT (GitHub shows NOASSERTION; `LICENSE.txt` is MIT) | 6241, Apache-2.0 |
+| Base commit | `673a87cacc735ebf083e940f389aab0403b182a2` (2026-04-07) | `f19431f1ae54a1ac9624c916898251fc8044c39d` (2026-05-01) |
+| Lightning pin | `lightning >= 2.0` | `lightning>=2.6,!=2.6.2,!=2.6.3  # Malicious supply chain attack (Shai-Hulud)` |
+| Installs at the base date | `lightning` 2.6.1 (+ `pytorch-lightning` 2.6.1, a dependency of `lightning`) | same |
+| Priority CVE | CVE-2026-58659 | CVE-2026-58659 |
+| CVE entry point | `chemprop/cli/train.py:1911` and `:1950` `load_from_checkpoint` → `models/model.py:292` → `super().load_from_checkpoint` | `src/anomalib/engine/engine.py:857` `model.__class__.load_from_checkpoint(ckpt_path, weights_only=False)` |
+| CodeQL \|R\| (files in R) | 403 (19) | 1546 (138) |
+| files_total | 67 | 562 |
+| Scope (draft) | `chemprop` | `src/anomalib` |
+| Tests | pytest, 46 files: unit, 11 integration (train small models), 10 CLI end to end; 220 MB local data in `tests/data`, no URLs in test code | pytest, 98 files; `tests/conftest.py` generates dummy datasets on disk |
+
+Not archived, not in TimeMachine-bench (1145 repos checked by `repo_name`).
+
+**The vulnerability.** The trigger is the supply-chain attack on `pytorch-lightning` 2.6.2 and 2.6.3:
+two releases with a credential stealer, CVE-2026-44484
+([GHSA-w37p-236h-pfx3](https://github.com/advisories/GHSA-w37p-236h-pfx3), published 2026-04-30). That
+is why a team would stop trusting the library and leave it, rather than upgrade. The vulnerability the
+migration removes is a separate developer bug in the clean releases: CVE-2026-58659
+([GHSA-qqmf-gpg7-g8gw](https://github.com/advisories/GHSA-qqmf-gpg7-g8gw), high, CVSS 7.8, `lightning`
+< 2.6.6, fixed in 2.6.6). When `load_from_checkpoint` reads a checkpoint, Lightning's `_load_state`
+imports and runs the module named in the `_instantiator` hyperparameter. A crafted checkpoint therefore
+runs code, even with `weights_only=True`. Neither base commit ever installs 2.6.2 or 2.6.3: chemprop's
+base predates the attack, and anomalib's excludes them.
+
+**Dependencies resolve at the base-commit date.** Each subject's Dockerfile points pip at the PyPI
+time machine for its own date (`PIP_INDEX_URL=http://localhost:5000/snapshot/2026-04-07` for
+chemprop, `.../2026-05-01` for anomalib) instead of the shared 2026-10-01. Both pins only set a
+minimum, so at 2026-10-01 they would install the fixed 2.6.6. At the base date they install what a
+developer really got that day. Verified from PyPI upload dates: the newest `lightning` on both dates
+is 2.6.1 (2.6.4 came out on 2026-05-20; 2.6.2 and 2.6.3 are deleted).
+
+## Caveats for T3 and T4
+
+- **Size ratio 3.8x**, just under the "≥ 4x" rule. Accepted with the pair.
+- **The project's own code also loads pickles unsafely.** chemprop calls
+  `torch.load(..., weights_only=False)` at `models/model.py:239` and `:302`, and `chemprop/conf.py:11-13`
+  forces `weights_only=False` for Lightning ≥ 2.6. anomalib does the same in
+  `deploy/inferencers/torch_inferencer.py:221`. Leaving Lightning removes CVE-2026-58659, but a
+  malicious checkpoint can still run code through these calls unless the migration also switches them
+  to `weights_only=True`. The write-up should say "the CVE is removed", not "loading is now safe".
+- **CodeQL counts every `self.<attribute>` access inside a `LightningModule` subclass**
+  (`self.hparams`, `self.trainer`, `self.log`). That is why |R| is large. Moving off Lightning does
+  restructure those classes, so the count is partly fair.
+- **anomalib's integration test fits every model with default arguments.** PatchCore's default backbone
+  `wide_resnet50_2` downloads pretrained weights at test time. For an offline success gate, T4 must
+  cache those weights in the image, or gate on the unit tests only.
+- **chemprop's tests use `pl.Trainer` / `.fit(` about 90 times**, so the migration must also change
+  tests (harness-only test-edit rule).
+- **Not verified:** neither test suite has been run. It is not checked whether Lightning's
+  `Trainer(ckpt_path=...)` restore path also reaches `_instantiator`; the confirmed entry point is
+  `load_from_checkpoint`.
+
+## How the search reached this pair
+
+1. **litellm, first search** (repo runs litellm's proxy from Python, dependencies resolved at
+   2026-10-01). Four repos ship an affected litellm and run the proxy: RouteIQ (0 stars, |R| 643),
+   airlock (1 star, 488), rllm (5.9k stars, 9) and CORAL (1.1k stars, 3). None gave a pair that is both
+   well known and the right size. Details in the appendix.
+2. **Other vulnerabilities considered.**
+   - python-jose: CVE-2026-85394 ([GHSA-3qf3-8w2g-rqmx](https://github.com/advisories/GHSA-3qf3-8w2g-rqmx)),
+     critical, no fix. Dropped because the user wanted a supply-chain trigger.
+   - mistralai: 2.4.6 shipped a dropper ([GHSA-wx9m-wx4f-4cmg](https://github.com/advisories/GHSA-wx9m-wx4f-4cmg)).
+     Clean releases have no CVE, and the largest well-known user (inspect_ai) has 21 import lines.
+3. **Lightning, pinned repos** (Sourcegraph: 876 repos that call `load_from_checkpoint` and pin
+   Lightning with an upper bound). CodeQL at HEAD: mattergen 58, uni2ts 517, solo-learn 860, boltz 889,
+   kraken 1248, geti 1460, mmf 2445, NeMo 13197. mattergen is pinned to `pytorch-lightning==2.0.6`
+   (CVE-2026-31221), but pairing it with anomalib mixes two package names, two CVEs and two torch stacks.
+4. **An external report** proposed mem0 + crewAI (litellm) and chemprop + anomalib (Lightning). Its
+   pins were already fixed releases, its call-site counts were not CodeQL counts, and mem0 and crewAI
+   only use the litellm SDK, so the proxy CVEs are not reachable from their code. At their last
+   vulnerable commits, CodeQL gives mem0 8, crewAI 62, chemprop 403, anomalib 1546.
+5. **litellm, second search** (dependencies resolved at the commit date, last commit before
+   2026-05-13, so any release below 1.84.0 counts through CVE-2026-49468). 73 repos scanned; 44 had no
+   proxy import in production code, 7 were copies of litellm. The best litellm pair was rllm (|R| 9) +
+   open-bias (144 stars, |R| 235 at `603eeda2`, 2026-04-11, litellm 1.83.4). Not chosen: open-bias is
+   little known.
+
+Draft subject files in this folder are for measuring only: SBOMs point at nanobot's files, and
+`target_libraries` is a placeholder until T3. `chemprop.draft.toml` and `anomalib.draft.toml` are the
+chosen pair. The litellm drafts (`routeiq`, `airlock`, `rllm`, `coral`) are kept as evidence. Each
+`*.R_pre.csv` and `*.measured.json` is the CodeQL output of `run --measure-only`.
+
+## Approval
+
+User, 2026-10-13: "go with chemprop + anomalib"
+
+## Appendix: first litellm search
+
+### The litellm affected range is narrower than "< 1.83.7"
 
 The advisory lists `>= 1.81.16, < 1.83.7` for CVE-2026-42208 / GHSA-r75f-5x8p-qvmc
 (source: https://api.github.com/advisories/GHSA-r75f-5x8p-qvmc). A repository on litellm 1.81.15 or
@@ -12,7 +109,7 @@ The pin has to stop pip or uv from resolving past 1.83.6 at the 2026-10-01 snaps
 `litellm[proxy]>=1.50` resolves to a patched release (about 1.10x) and does not count. An exact pin, an
 upper bound, a uv override, or a lockfile installed with `--frozen` counts.
 
-## How the search ran
+### How the first litellm search ran
 
 1. GitHub code search (Python): `"from litellm.proxy"`, `"litellm.proxy.proxy_server"`,
    `"from litellm.proxy._types import UserAPIKeyAuth"`, `"user_api_key_auth"`, up to 1000 results each.
@@ -37,7 +134,7 @@ Counts: "grep imp" = lines `from litellm…` / `import litellm…` outside tests
 CodeQL `|R|` is much larger than grep. It counts every call and attribute access on a value that
 comes from litellm, for example each `verbose_proxy_logger.info(...)` call.
 
-## Candidates
+### Candidates (first litellm search)
 
 | Repo | Stars | Licence | Last push | litellm at base commit | Proxy use from Python (file:line) | grep imp / proxy | CodeQL \|R\| (files in R) | files_total | Tests | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -59,7 +156,7 @@ comes from litellm, for example each `verbose_proxy_logger.info(...)` call.
 | [TracecatHQ/tracecat](https://github.com/TracecatHQ/tracecat), [toby-bridges/api-relay-audit](https://github.com/toby-bridges/api-relay-audit), [Acture/trapi2litellm](https://github.com/Acture/trapi2litellm) | 3831 / 875 / 0 | AGPL-3.0 | — | — | — | — | — | — | — | rejected: licence |
 | [ViBench/vibench-public](https://github.com/ViBench/vibench-public), [ma-abdellaoui/anonymice](https://github.com/ma-abdellaoui/anonymice), ~40 `*/litellm` forks | — | — | — | — | — | — | — | — | — | rejected: they contain a copy of litellm |
 
-## Recommendation
+### First-search recommendation (superseded by the Decision above)
 
 **Bigger: RouteIQ** at `1372463795e294fb5a10bb39828ed2fb09e29f8d` (2026-06-15). This is the last commit
 before the upgrade to litellm 1.89.0 in `2cfe594`.
@@ -86,13 +183,3 @@ Python and pin an affected release, the CodeQL sizes are 3 (CORAL), 9 (rllm), 48
 The other option is to accept airlock (|R| 488) as the "smaller" repo against RouteIQ (643). The size
 difference would then be small, and airlock's proxy evidence at its base commit is one import.
 
-## Draft subject files
-
-`routeiq.draft.toml`, `rllm.draft.toml`, `airlock.draft.toml`, `coral.draft.toml` in this folder.
-They are for measuring only: SBOMs point at nanobot's files, `target_libraries = ["openai"]` is a
-placeholder until T3, and there is no Dockerfile or setup patch. The `*.R_pre.csv` and
-`*.measured.json` next to them are the CodeQL rows and counts from `--measure-only`.
-
-## Approval
-
-Pending.
