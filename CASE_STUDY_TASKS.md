@@ -9,7 +9,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
 | T1 repo search | done | cs/T1 | `evaluation/case_study/notes/repo_search.md` (pair: chemprop + anomalib, Lightning CVE-2026-58659, deps at base-commit date) |
 | T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
-| T3 candidate retrieval | todo (after T1) | cs/T3 | |
+| T3 candidate retrieval | in progress | cs/T3 | |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
 | T5 docs v2, drop nanobot | todo | cs/T5 | |
