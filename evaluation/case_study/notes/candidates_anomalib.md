@@ -8,7 +8,7 @@ Repository [open-edge-platform/anomalib](https://github.com/open-edge-platform/a
 - Command: `python -m candidate_retrieval.main pypi <checkout> lightning 2.6.1 --mode record --snapshot-id t3-anomalib --data-dir data/priors`.
 - Model for API mapping: `deepseek/deepseek-v4-flash` through OpenRouter (default provider routing), 58 calls, run from 2026-10-14T11:15Z to 2026-10-14T12:15Z, errors: 0.
 - Recorded lookups, run manifest and log: `data/candidate_retrieval/t3/` in the main checkout (git-ignored, 1.4 GB). Result JSON: `candidates_anomalib.json` next to this file.
-- CodeQL rows for `lightning`: 2772. Candidates generated before the gate: 49 (OSV for the version upgrade, Libraries.io keyword ranks for substitutes; the co-migration prior has no `lightning` pairs, so `prior_support` is 0 everywhere).
+- CodeQL rows for `lightning`: 2772 (this macOS run also counts files twice under capitalised paths, see `repo_search.md`; coverage is measured on member names, so it is not affected). Candidates generated before the gate: 49 (OSV for the version upgrade, Libraries.io keyword ranks for substitutes; the co-migration prior has no `lightning` pairs, so `prior_support` is 0 everywhere).
 
 ## Lightning members the repo uses (44, the coverage denominator)
 

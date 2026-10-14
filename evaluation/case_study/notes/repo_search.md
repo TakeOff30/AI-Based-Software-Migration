@@ -17,7 +17,7 @@ litellm subject and its priority CVE. The sections below explain why.
 | Installs at the base date | `lightning` 2.6.1 (+ `pytorch-lightning` 2.6.1, a dependency of `lightning`) | same |
 | Priority CVE | CVE-2026-58659 | CVE-2026-58659 |
 | CVE entry point | `chemprop/cli/train.py:1911` and `:1950` `load_from_checkpoint` → `models/model.py:292` → `super().load_from_checkpoint` | `src/anomalib/engine/engine.py:857` `model.__class__.load_from_checkpoint(ckpt_path, weights_only=False)` |
-| CodeQL \|R\| (files in R) | 403 (19) | 1546 (138) |
+| CodeQL \|R\| (files in R) | 403 (19) | 1116 (102); first measured as 1546 (138), see caveats |
 | files_total | 67 | 562 |
 | Scope (draft) | `chemprop` | `src/anomalib` |
 | Tests | pytest, 46 files: unit, 11 integration (train small models), 10 CLI end to end; 220 MB local data in `tests/data`, no URLs in test code | pytest, 98 files; `tests/conftest.py` generates dummy datasets on disk |
@@ -44,7 +44,7 @@ is 2.6.1 (2.6.4 came out on 2026-05-20; 2.6.2 and 2.6.3 are deleted).
 
 ## Caveats for T3 and T4
 
-- **Size ratio 3.8x**, just under the "≥ 4x" rule. Accepted with the pair.
+- **Size ratio 2.8x** (1116 / 403), below the "≥ 4x" rule. The pair was approved on the first count, 1546 (3.8x). That count included 430 sites CodeQL extracted twice on macOS under capitalised paths that do not exist in the repo (`models/image/Ganomaly/` next to the real `ganomaly/`); the file system ignores case, so imports such as `anomalib.models.image.Ganomaly` resolved to the real files. `anomalib.draft.R_pre.csv` now keeps only rows on tracked files. Measurements in the Linux container are not affected. geti (1460 -> 1315) and NeMo (13197 -> 13053) had the same inflation.
 - **The project's own code also loads pickles unsafely.** chemprop calls
   `torch.load(..., weights_only=False)` at `models/model.py:239` and `:302`, and `chemprop/conf.py:11-13`
   forces `weights_only=False` for Lightning ≥ 2.6. anomalib does the same in
@@ -81,7 +81,7 @@ is 2.6.1 (2.6.4 came out on 2026-05-20; 2.6.2 and 2.6.3 are deleted).
 4. **An external report** proposed mem0 + crewAI (litellm) and chemprop + anomalib (Lightning). Its
    pins were already fixed releases, its call-site counts were not CodeQL counts, and mem0 and crewAI
    only use the litellm SDK, so the proxy CVEs are not reachable from their code. At their last
-   vulnerable commits, CodeQL gives mem0 8, crewAI 62, chemprop 403, anomalib 1546.
+   vulnerable commits, CodeQL gives mem0 8, crewAI 62, chemprop 403, anomalib 1116 (after the recount below).
 5. **litellm, second search** (dependencies resolved at the commit date, last commit before
    2026-05-13, so any release below 1.84.0 counts through CVE-2026-49468). 73 repos scanned; 44 had no
    proxy import in production code, 7 were copies of litellm. The best litellm pair was rllm (|R| 9) +
