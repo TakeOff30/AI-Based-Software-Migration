@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import subprocess
 from pathlib import Path
 from typing import Iterable
 
@@ -43,6 +44,11 @@ def codeql_usage_rows(
 
     The pipeline's own CodeQL step narrows prefixes the same way (`PrefixSelector`),
     so the migrator is shown the same R the run is scored against.
+
+    Rows are kept only on files git lists in the tree, compared case-sensitively. On a
+    case-insensitive file system (macOS) CodeQL follows an import such as
+    `anomalib.models.image.Ganomaly` to the real `ganomaly/` directory and extracts its
+    files a second time under the capitalised path; those rows name files that do not exist.
     """
     selector = PrefixSelector(prefixes, ecosystem)
     analyzer = CodeQLAnalyzer(ecosystem_object(ecosystem), output_dir=output_dir)
@@ -50,7 +56,27 @@ def codeql_usage_rows(
     raw: list[dict[str, str]] = []
     for root in selector.query_roots:
         raw.extend(row for row in analyzer.query([root], db_path, label=root) if selector.match(row, root))
-    return rows_from_codeql(raw, repo_root, ecosystem)
+    files = git_files(repo_root)
+    return [row for row in rows_from_codeql(raw, repo_root, ecosystem) if row.file in files]
+
+
+def git_files(repo_root: Path) -> set[str]:
+    """Paths under `repo_root` that git tracks or would track, spelled as git stores them.
+
+    Untracked files count: on the migrated tree they are the files the agent added.
+    A tree inside another checkout is refused: git would list that checkout's files,
+    or none at all if the tree sits under one of its ignored directories.
+    """
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], cwd=repo_root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if Path(top).resolve() != repo_root.resolve():
+        raise ValueError(f"{repo_root} is not the root of a git checkout (enclosing checkout: {top})")
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=repo_root, check=True, capture_output=True, text=True,
+    ).stdout
+    return {path for path in listed.split("\0") if path}
 
 
 def _bound_to_outgoing(tree: ast.AST, prefixes: list[str]) -> set[str]:

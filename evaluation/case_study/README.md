@@ -23,7 +23,10 @@ files_total = production source files in the repository   (how big is the code b
 ```
 
 Both come from the untouched tree. `|R|` is the number of call sites CodeQL reports for the
-prefixes named in the subject file, inside its `scope`, with no caps. A call site is one use of the
+prefixes named in the subject file, inside its `scope`, with no caps, on files git lists in the
+checkout. The git check is case-sensitive: on macOS CodeQL also extracts files under case variants of
+their real path (anomalib's `models/image/Ganomaly/` next to `ganomaly/`), which raised anomalib's
+`|R|` from 1116 to 1546. A call site is one use of the
 library, keyed by the line where it starts; a call spread over several lines counts once. Three
 tiers; the higher tier wins when the two numbers disagree. The thresholds are frozen in `study.json`. File bounds are multiples of the
 TimeMachine-bench median (14 files); the easy call-site bound is 40 (raised from 20 after the
@@ -397,7 +400,7 @@ iterations, and the attribution counts.
 | `subject.py` | `Subject` model and TOML loader; `SubjectMeasurement`, `TierThresholds`, `assign_tier` |
 | `study.py` | `StudyConfig`, `freeze_or_verify`, prompt and file hashes, git state, `Journal` |
 | `trace.py` | `TraceRecorder` and `TraceCallbackHandler` (LangChain callbacks → `trace.jsonl`, `messages/`) |
-| `measure.py` | uncapped CodeQL pass, source-file count, CSV round trip for usage rows |
+| `measure.py` | uncapped CodeQL pass kept to files git lists, source-file count, CSV round trip for usage rows |
 | `scoring.py` | set algebra on `R` and `A`, test-count parsing, completeness, attribution, `score_run` |
 | `security.py` | `RiskScorer` over OSV / EPSS / KEV, `security_delta`, SBOMs from `pip list` or Trivy |
 | `runner.py` | `CaseStudyRunner`: checkout, image, spec, pipeline with trace, oracle run, artifacts, `termination_reason` |
