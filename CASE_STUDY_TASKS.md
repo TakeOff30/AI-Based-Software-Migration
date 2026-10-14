@@ -56,8 +56,8 @@ Decisions taken with the user (2026-10-11):
   CodeQL 2.27.0, Trivy 0.75.0, digest-checked). Start the frozen PyPI proxy first:
   `docker compose up -d pypi-timemachine`, then
   `docker compose run --rm --no-deps case-study --study <id> --subject <toml> ...`.
-  Dependencies resolve at the snapshot date 2026-10-01; a repo whose deps need later releases
-  will not build.
+  Each subject resolves its dependencies at its own base-commit date (T1 decision, 2026-10-13):
+  its Dockerfile sets `PIP_INDEX_URL=http://localhost:5000/snapshot/<date>`.
 - Secrets the user adds to `.env` (never written by a session): `GEMINI_API_KEY`,
   `OPENROUTER_API_KEY` (DeepSeek for retrieval), `LIBRARIES_IO_API_KEY` (present).
   Pipeline on Gemini: `LLM_PROVIDER=gemini`, `MODEL=gemini-3.8-flash`, run with
@@ -160,17 +160,23 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
   notes), branch pushed.
 
 ### T3 — Candidate retrieval per repository (one DeepSeek run each) → user picks the target
-- Depends on: T1 approved. Code: run `candidate_retrieval.main` from the `recon-pipeline`
-  worktree at its current head (record the SHA), with the CodeQL binary on PATH,
-  `--llm-discovery --mode record`, `--data-dir <main checkout>/data/priors`,
-  `LLM_PROVIDER` / `MODEL` for DeepSeek V4 Flash on OpenRouter, `GITHUB_AUTH_TOKEN=$(gh auth token)`
-  for Scorecard.
+- Depends on: T1 approved (chemprop + anomalib, see `evaluation/case_study/notes/repo_search.md`).
+- Code: run `candidate_retrieval.main` from the `recon-pipeline` worktree at its current head
+  (record the SHA), with the CodeQL binary on PATH:
+  `python -m candidate_retrieval.main pypi <checkout at base commit> lightning 2.6.1 --mode record
+  --snapshot-id <id> --data-dir <main checkout>/data/priors`. API mapping always runs (LLM
+  discovery was removed in 54a952f) and needs the model settings:
+  `LLM_PROVIDER=openai OPENAI_API_BASE=https://openrouter.ai/api/v1
+  MODEL=deepseek/deepseek-v4-flash:floor` (key from `.env`; `.env`'s `LLM_PROVIDER=openrouter` is not
+  a value this code accepts). `GITHUB_AUTH_TOKEN=$(gh auth token)` for Scorecard.
+- Inputs: chemprop at `673a87ca` and anomalib at `f19431f`, both on `lightning` 2.6.1.
 - Output per repo: `evaluation/case_study/notes/candidates_<repo>.md` — ranked candidates
   (kind, relation, coverage, security features, score) **and** every gate-dropped candidate with
   its drop reason (the gate still drops cross-API substitutes; the user may pick one anyway).
 - For the user's pick, record (Part B, one LLM, one pick):
-  - is CVE-2026-42208 fixed (litellm ≥ 1.83.7) or absent (other library)?
-  - advisories the pick introduces (OSV on the pick and its dependencies at the snapshot date);
+  - is CVE-2026-58659 fixed (`lightning` ≥ 2.6.6) or absent (other library)?
+  - advisories the pick introduces (OSV on the pick and its dependencies at the subject's
+    base-commit date);
   - reachability of those advisories from the repo's code;
   - expected breaking changes and API coverage.
 - Done when: the user's choice of target library per repo is written in the notes file.
@@ -182,8 +188,8 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
   `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change), SBOM pair.
 - Verify: tests green on the untouched environment (record `reference_tests`, deselect only
   environment-drift failures with a one-line reason); baseline fails in the target environment;
-  `--measure-only` gives `files_total`, `|R|`; CodeQL rows show uses under `litellm.proxy`
-  (reachability evidence for the priority CVE); the SBOM command lists the affected litellm.
+  `--measure-only` gives `files_total`, `|R|`; CodeQL rows include the repo's `load_from_checkpoint`
+  call (reachability evidence for CVE-2026-58659); the SBOM command lists `lightning` 2.6.1.
 - Done when: `--measure-only` and one baseline run succeed in the container; branch pushed.
 
 ### T5 — Rewrite the plan and harness README for v2; drop nanobot
