@@ -215,6 +215,62 @@ oracle" to "we wrote the oracle": the tests were written after reading dspy's co
 migration run, and must be frozen before T6. PraisonAI would need the same work; its LLM core
 (`llm/llm.py`, `llm/LLM.py`, 176 sites) is the part worth covering.
 
+## 5. PraisonAI's LLM core with an HTTP-level oracle (added 2026-10-17)
+
+**Scope narrowed to `src/praisonai-agents/praisonaiagents/llm/llm.py`.** That one file holds 88 of the
+package's 163 litellm sites. `llm/LLM.py` is not a second file: git tracks only `llm.py`, and CodeQL
+extracted it twice under both names on the case-insensitive macOS file system, through the Docker bind
+mount too. The 719 in §2 includes those 88 duplicate rows; the tracked count is 631 in 50 files. No
+other draft had case duplicates (checked against `git ls-files` for all 21). Harness count with the
+narrowed scope: |R| = 88 in 1 file (`supply_chain/praisonaicore.draft.toml`). That is 3.0x dspy's 29,
+below the 4x rule; the whole `praisonaiagents` package (163 sites, 17 files) would be 5.6x.
+
+**Tests** (`supply_chain/praisonai/oracle_tests.patch`, 41 tests): the same fake provider as dspy,
+extended to answer a stream request with server-sent events whatever reply was queued (PraisonAI
+streams whenever `verbose=True`, even with `stream=False`), to serve malformed chunks, and to sit behind
+an `/ollama/` path (PraisonAI treats such a `base_url` as Ollama). The fixture also sets
+`OPENAI_BASE_URL`, `OPENAI_API_BASE` and `OPENAI_API_KEY`, because some code paths do not forward
+`base_url`. Paths covered: `response`/`aresponse`, `get_response` and `get_response_async` (chat and
+Responses API, streaming and not, verbose and not, tools, reasoning steps, self-reflection, Ollama
+text tool calls and empty-reply summaries, malformed-chunk recovery, metrics), `get_response_stream`,
+capability checks, event trackers.
+
+**Result:** 78 of 88 sites run by passing litellm-free tests (0 by PraisonAI's own tests). The other
+10 cannot run at this commit without litellm types:
+
+| Sites | Why they cannot run |
+|---|---|
+| 1896–1898 | handle a dict-shaped response; litellm always returns a `ModelResponse` object |
+| 2251 | behind `from ..output.editor import ...`; that module does not exist at this commit |
+| 2629 | the five-round tool guard: for non-Ollama models the loop `continue`s past the threshold without incrementing its counter, an **infinite loop** (test removed) |
+| 3224, 3234, 3235 | `get_response_stream`'s tool follow-up; the step before raises `'LLM' object has no attribute '_create_tool_message'` |
+| 4136, 4140 | remove old trackers from `litellm.success_callback`; litellm only puts its own `CustomLogger` objects there |
+
+**Break-the-site check:** 72 of 86 mutants killed. Survivors: the 10 sites above, and 4 masked by
+PraisonAI's own fallbacks (2606, 2654, 2658: the loop catches the exception and returns the same
+`response_text`; 4310: its `except` sets `tool_choice="auto"` anyway).
+
+**Bugs at the base commit the tests had to allow for** (each test says so in a one-line comment):
+`response()`/`aresponse()` append every streamed chunk twice; self-reflection runs only after an empty
+first answer and crashes with `stream=False` (it iterates a `ModelResponse`); the async tool loop
+crashes the same way with `stream=False`; the five-round guard never fires (above).
+
+## 6. Subjects (in progress, 2026-10-17)
+
+`evaluation/case_study/subjects/dspy.toml` and `subjects/dspy/` are complete: Dockerfile (dependencies
+from the PyPI time machine at 2026-03-23, offline pytest, exact-id deselect plugin), `oracle_tests.patch`
+then `setup.patch` (litellm removed from the dependencies and the dev extra; `openai` 2.29.0 is already
+a dependency), SBOMs (66 packages with litellm 1.82.6 -> 31 without). Verified: `--measure-only` gives
+|R| = 29 in 11 files; the untouched tree passes 734 tests with 47 deselected (34 litellm-version drift
+on hand-built `ModelResponse`s, 9 that download images or PDFs, 4 timing/history assertions); the target
+environment fails collection on `import litellm` in `tests/test_utils/server/litellm_server.py`.
+
+`subjects/praisonai/` has its Dockerfile and both patches; its image build, deselect list, SBOMs and
+TOML are not done. The run stopped when the Mac's disk filled up (128 MiB free) and Docker's storage
+started returning I/O errors. Candidate retrieval for both libraries was started and failed for the
+same reason; it has not produced results yet. The target library `openai` is my assumption, not a
+retrieval result.
+
 ## Not verified
 
 - Coverage for mlflow, opik, headroom, hive, adk-python, crawl4ai, xTuring, PantheonOS and nanobot was
