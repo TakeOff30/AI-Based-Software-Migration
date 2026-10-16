@@ -1,0 +1,18 @@
+tests passed: 1028; test files using Lightning: 17
+R sites executed by passing tests:               308/403 = 76%
+R sites executed by passing Lightning-free tests: 294/403 = 73%
+files with uncovered sites (free / any / sites):
+    39 /   39 / 67   chemprop/cli/train.py
+    11 /   13 / 35   chemprop/uncertainty/estimator.py
+     0 /    0 / 13   chemprop/cli/hpopt.py
+     0 /    2 / 9    chemprop/utils/v1_to_v2.py
+     8 /    8 / 14   chemprop/cli/predict.py
+    34 /   36 / 40   chemprop/nn/message_passing/mol_atom_bond.py
+     5 /   10 / 10   chemprop/nn/message_passing/mixins.py
+    69 /   71 / 73   chemprop/models/mol_atom_bond.py
+    28 /   28 / 32   chemprop/nn/predictors.py
+    49 /   49 / 52   chemprop/models/model.py
+    25 /   25 / 28   chemprop/nn/message_passing/base.py
+     3 /    4 / 5    chemprop/nn/message_passing/multi.py
+     0 /    0 / 1    chemprop/conf.py
+    10 /   10 / 11   chemprop/nn/ffn.py
