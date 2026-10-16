@@ -1,0 +1,20 @@
+# T1b draft for measuring only: litellm compromise 2026-03-24; parent of the exclusion commit 491b2ed
+id = "minisweagent"
+repo_url = "https://github.com/SWE-agent/mini-swe-agent"
+base_commit = "ce4946e2226ac220acb7c9ac890acea7ee8d24f6"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["src/minisweagent"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

@@ -1,0 +1,20 @@
+# T1b draft for measuring only: pytorch-lightning compromise 2026-04-30; last commit before it, no reaction found
+id = "donkeycar"
+repo_url = "https://github.com/autorope/donkeycar"
+base_commit = "ae588e86e00997a6c7317cdd6e3950d3a5cc85f6"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["lightning","pytorch_lightning"]
+scope = ["donkeycar"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["lightning"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["torch"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

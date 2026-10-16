@@ -1,0 +1,20 @@
+# T1b draft for measuring only: pytorch-lightning compromise 2026-04-30; parent of the exclusion commit e296039
+id = "nam"
+repo_url = "https://github.com/sdatkinson/neural-amp-modeler"
+base_commit = "052233187c5c2d0e97723e040b19dab7eab4c55a"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["lightning","pytorch_lightning"]
+scope = ["nam"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["lightning"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["torch"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

@@ -1,0 +1,20 @@
+# T1b draft for measuring only: pytorch-lightning compromise 2026-04-30; last commit before it, no reaction found
+id = "pyg"
+repo_url = "https://github.com/pyg-team/pytorch_geometric"
+base_commit = "abbb4b813beee1f61929d0a2d62dee92652aa4a9"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["lightning","pytorch_lightning"]
+scope = ["torch_geometric"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["lightning"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["torch"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

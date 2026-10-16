@@ -1,0 +1,10 @@
+tests: {'passed': 316, 'skipped': 29, 'failed': 2}; test files using the TPL: 1
+R sites executed by passing tests:              17/101 = 17%
+R sites executed by passing TPL-free tests:     15/101 = 15%
+files with uncovered sites (not by TPL-free / not by any / sites):
+    33 /   33 / 33   nam/train/core.py
+    30 /   28 / 39   nam/train/lightning_module.py
+    21 /   21 / 23   nam/train/full.py
+     2 /    2 / 6    nam/models/losses.py
+TPL test files: tests/test_nam_full_configs.py
+pytorch-lightning==2.6.1

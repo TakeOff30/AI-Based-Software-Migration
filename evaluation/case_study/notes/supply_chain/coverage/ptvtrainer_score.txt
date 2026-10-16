@@ -1,0 +1,15 @@
+tests: {}; test files using the TPL: 0
+R sites executed by passing tests:              0/306 = 0%
+R sites executed by passing TPL-free tests:     0/306 = 0%
+files with uncovered sites (not by TPL-free / not by any / sites):
+    92 /   92 / 92   pytorchvideo_trainer/pytorchvideo_trainer/module/video_classification.py
+    62 /   62 / 62   pytorchvideo_trainer/pytorchvideo_trainer/module/moco_v2.py
+    39 /   39 / 39   pytorchvideo_trainer/pytorchvideo_trainer/module/ssl_helper.py
+    37 /   37 / 37   pytorchvideo_trainer/pytorchvideo_trainer/datamodule/datamodule.py
+    23 /   23 / 23   pytorchvideo_trainer/pytorchvideo_trainer/module/optimizer.py
+    17 /   17 / 17   pytorchvideo_trainer/pytorchvideo_trainer/module/byol.py
+    11 /   11 / 11   pytorchvideo_trainer/pytorchvideo_trainer/module/simclr.py
+    10 /   10 / 10   pytorchvideo_trainer/pytorchvideo_trainer/train_app.py
+     9 /    9 / 9    pytorchvideo_trainer/pytorchvideo_trainer/callbacks/precise_batchnorm.py
+     6 /    6 / 6    pytorchvideo_trainer/pytorchvideo_trainer/module/lr_policy.py
+TPL test files: 

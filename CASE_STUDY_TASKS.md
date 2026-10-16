@@ -8,6 +8,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
 | T1 repo search | done | cs/T1 | `evaluation/case_study/notes/repo_search.md` (pair: chemprop + anomalib, Lightning CVE-2026-58659, deps at base-commit date) |
+| T1b supply-chain repo search | done, awaiting pair choice | cs/T1b | `evaluation/case_study/notes/repo_search_supply_chain.md`, `notes/supply_chain/` |
 | T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
 | T3 candidate retrieval | in progress | cs/T3 | |
 | T1b repo search v2 | in progress | cs/T1b | |
