@@ -1,0 +1,26 @@
+# T1b draft for measuring only: multi-agent framework for science; first parent of merge eaa4053 (litellm -> own adapters over openai/anthropic/google-genai, 2026-04-03).
+id = "pantheon"
+repo_url = "https://github.com/aristoteleo/PantheonOS"
+base_commit = "3c22ee85a6ac52177a9177c161f8ba8245c92283"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["pantheon"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "BSD-2-Clause"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

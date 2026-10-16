@@ -183,3 +183,66 @@ Python and pin an affected release, the CodeQL sizes are 3 (CORAL), 9 (rllm), 48
 The other option is to accept airlock (|R| 488) as the "smaller" repo against RouteIQ (643). The size
 difference would then be small, and airlock's proxy evidence at its base commit is one import.
 
+
+## T1b — Search v2: a litellm pair that tests can cover (2026-10-16)
+
+Task: `CASE_STUDY_TASKS.md`, row T1b. Why a new search: the user made tests the oracle and the stop
+condition. Every in-scope call site of the outgoing library must run in a passing test that does not
+use that library, offline, on a CPU. anomalib was judged too hard to cover (76% after caching 7.5 GB of
+weights, >10 GB RAM, 55-minute suite). The scenario goes back to litellm: 1.82.7 and 1.82.8 were
+trojanised on 2026-03-24 (GHSA-5mg7-485q-xm76, MAL-2026-2144, published by OSV at 11:15 UTC and pulled
+from PyPI within hours).
+
+### Findings
+
+1. **Option (a), a base commit that resolves litellm to 1.82.7/1.82.8, has no real repository.**
+   1,492 repos cloned (`--shallow-since=2026-03-18`), every lockfile/requirements commit from 2026-03-24
+   to 2026-04-08 parsed (7,090 commit×file checks, 1,031 repos); 806 merged litellm PR diffs and 251
+   commit diffs from 2026-03-24..27 scanned. Only three hits, all supply-chain demo repos
+   (dmdhrumilmistry/supply-chain-security-testing, anshumaan-10/supply-chain-guardian-demo, an unmerged
+   PR in pranay-harness/todolist-demo). No Dependabot/Renovate bump to 1.82.7/1.82.8 was ever merged
+   (arthur-ai/arthur-engine #1074 was auto-closed). Incident fixes were upper bounds added to
+   `pyproject.toml` (`<=1.82.6`, `!=1.82.7,!=1.82.8`) while the lockfile was already older. Gaps: squashed
+   branches, Dockerfiles with `pip install litellm==1.82.8`, repos that never mention litellm in a PR
+   or commit title; GitHub code search needs a token (none available, `gh` not installed). The only
+   exposure that did happen is **install-time**: a manifest with a floor pin, installed fresh inside the
+   window, got 1.82.8 (e.g. nanobot's commit before `38ce054b`, `litellm<2.0.0`). A lockfile cannot show it.
+2. **Option (b) exists only for proxy users.** All advisories on the clean releases 1.80.11, 1.82.6
+   and 1.83.0 (OSV, 33 on 1.82.6) are in the proxy, including the newest, CVE-2026-84377 (SSRF via
+   request-body routing parameters). An SDK-only repository has no reachable CVE in a clean release.
+   Among proxy repos, only RouteIQ runs the proxy with a database (Postgres via `DATABASE_URL`,
+   `db = [asyncpg, prisma]`) and calls `user_api_key_auth` (`rbac.py:243`), so CVE-2026-42208 is
+   reachable there; its Dockerfile, however, installed 1.81.3, outside the range.
+3. **Human migrations off litellm are common in small repos, rare in big ones.** 14 confirmed
+   (nanobot, DeepTutor, zulip, datahub, marimo, DataDesigner, raptor, DAILA, PantheonOS, TraceSurface,
+   kitaru, mycelium, partial kairon, AGPL taOS), plus Giskard (#2329, `c3399ae`, 2026-04-29, adds
+   `giskard-llm`; litellm in 2 files at the base, 1.83.14). The largest, by CodeQL, is PantheonOS (47).
+   None reaches the bigger size.
+4. **Testability (static, not yet measured).** In most SDK repos the tests that reach the litellm lines
+   import or patch litellm (`patch("litellm.acompletion")`) or mock the repo's own wrapper above them, so
+   they do not count. nanobot is the exception: its tests patch `nanobot.providers.litellm_provider.acompletion`,
+   which contains the string but not the library, so the regex that excludes "tests using litellm" must
+   match the library (`import litellm`, `"litellm.`), not the bare word. Litellm-free tests import no
+   call-site file in 5 of DeepTutor's 6 files and 3 of PantheonOS's 7.
+
+### Candidates (CodeQL |R| from `run --measure-only`, rows on tracked files only)
+
+Coverage and suite runtime: **not measured** — waiting for the user's go to use the isolated container
+(`notes/coverage/litellm/`, still uncommitted in the T3 worktree). "vuln" = option (a), (b) or none.
+
+| Repo | Stars, licence | Base commit (date) | litellm at base | vuln | \|R\| (files) | files_total | Tests (static) | Target, reference commit |
+|---|---|---|---|---|---|---|---|---|
+| [HKUDS/nanobot](https://github.com/HKUDS/nanobot) | 49.1k, MIT | `38ce054b` (2026-03-24) | `>=1.82.1,<=1.82.6`, no lock | none at base; (a) install-time at its parent (`<2.0.0`) | 26 (3) | — | 50 files; 6 mention the provider, none imports litellm; chat path reached, `chat_stream`, `cli/models.py`, Copilot login not | openai + anthropic, `3dfdab70` |
+| [HKUDS/DeepTutor](https://github.com/HKUDS/DeepTutor) | 41.5k, Apache-2.0 | `546ca2f5` (2026-04-08) | `>=1.79.0`, no lock | none | 39 (6) | 366 | 61 files, 1 mentions litellm; 5 of 6 call-site files not imported by litellm-free tests; `tutorbot` provider is a copy of nanobot's | openai + anthropic, `5960fbc0` |
+| [aristoteleo/PantheonOS](https://github.com/aristoteleo/PantheonOS) | 489, BSD-2 | `3c22ee85` (2026-04-01) | uv.lock 1.81.6 | none (SDK) | 47 (7) | 314 | 44 files, 5 mention litellm; `live_llm` marker | own adapters over openai/anthropic/google-genai, merge `eaa4053` |
+| [NVIDIA-NeMo/DataDesigner](https://github.com/NVIDIA-NeMo/DataDesigner) | 2.3k, Apache-2.0 | `f24e88d0` (2026-03-24) | uv.lock 1.80.11 | none | 24 (2) | 296 | base is mid-migration: litellm is only a fallback bridge, its tests import litellm | own httpx adapters, `1356408c` |
+| [mycelium-io/mycelium](https://github.com/mycelium-io/mycelium) | 121, Apache-2.0 | `d5a32848` (2026-08-12) | lock 1.83.14 (`litellm[proxy]`, no proxy import) | none | 10 (3) | 393 | — | `pi` CLI, `fb5016f9` |
+| [gadievron/raptor](https://github.com/gadievron/raptor) | 3.9k, MIT | `92047a17` (2026-03-27) | `>=1.0.0,!=1.82.7,!=1.82.8` | none | 5 (2) | 108 | — | openai + anthropic + instructor, `9ed95944` |
+| [OpenHands/software-agent-sdk](https://github.com/OpenHands/software-agent-sdk) | 1.3k, MIT | `5f106d05` (2026-03-23) | uv.lock 1.80.10 | none | **117 (19)** | 415 | not read | none (still on litellm) |
+| [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy) | 38.7k, MIT | `a3874e34` (2026-03-23) | floor `>=1.64.0`; dev lock 1.68.0/1.72.6 | none | 29 (11) | 141 | not read | none |
+| [baladithyab/RouteIQ](https://github.com/baladithyab/RouteIQ) | 0, MIT | `13724637` (2026-06-15) | `==1.82.3` (lock) | **(b)** CVE-2026-42208, Postgres | 643 (38) | 127 | 213 files, 36 import/patch litellm; several modules without litellm-free tests | none |
+| crewAI, mem0, rllm, open-bias, airlock (T1) | — | — | see T1 | none / weak (b) | 62 / 8 / 9 / 235 / 488 | — | call sites reached only by tests that use litellm | none |
+
+Draft TOMLs for the new rows are in this folder (`deeptutor`, `pantheon`, `datadesigner`, `mycelium`,
+`raptor`, `openhands_sdk`, `dspy` `.draft.toml`, with their `R_pre.csv` and `measured.json`).
+None of the candidates is in TimeMachine-bench (1145 `repo_name`s).
