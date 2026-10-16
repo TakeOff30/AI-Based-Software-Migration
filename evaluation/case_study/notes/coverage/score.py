@@ -2,7 +2,7 @@
 
 usage:
   score.py lightning-free <repo>            test files that do not use Lightning, one per line
-  score.py passed <pytest json report>      node ids of the passed tests, one per line
+  score.py passed <pytest json report>...   node ids of the passed tests, one per line
   score.py score <R_pre.csv> <.coverage> <repo> <uncovered.csv>
 """
 import csv
@@ -89,9 +89,10 @@ if __name__ == "__main__":
             if str(p.relative_to(repo)) not in lightning:
                 print(p.relative_to(repo))
     elif command == "passed":
-        for t in json.load(open(args[0]))["tests"]:
-            if t["outcome"] == "passed":
-                print(t["nodeid"])
+        for report in args:
+            for t in json.load(open(report))["tests"]:
+                if t["outcome"] == "passed":
+                    print(t["nodeid"])
     elif command == "score":
         _score(args[0], args[1], Path(args[2]).resolve(), args[3])
     else:
