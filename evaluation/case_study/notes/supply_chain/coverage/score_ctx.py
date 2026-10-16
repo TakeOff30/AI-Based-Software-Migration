@@ -17,6 +17,9 @@ from coverage import CoverageData
 from coverage.parser import PythonParser
 
 
+IMPORT_TIME = ""
+
+
 @cache
 def _parser(path: Path) -> PythonParser:
     parser = PythonParser(text=path.read_text(errors="ignore"))
@@ -40,7 +43,8 @@ def tpl_test_files(repo: Path, test_files: set[str], uses: re.Pattern) -> set[st
 
 
 def line_tests(data: CoverageData, repo: Path, files: set[str]) -> dict[str, dict[int, set[str]]]:
-    """Per R file, the node ids of the tests that executed each line ("<nodeid>|run" contexts)."""
+    """Per R file, the node ids of the tests that executed each line ("<nodeid>|run" contexts).
+    A line executed while pytest imported the module carries the empty context, IMPORT_TIME."""
     by_suffix = {}
     for measured in data.measured_files():
         for f in files:
@@ -50,7 +54,7 @@ def line_tests(data: CoverageData, repo: Path, files: set[str]) -> dict[str, dic
     for f in files:
         measured = by_suffix.get(f)
         lines = data.contexts_by_lineno(measured) if measured else {}
-        out[f] = {n: {c.rsplit("|", 1)[0] for c in ctxs if c} for n, ctxs in lines.items()}
+        out[f] = {n: {c.rsplit("|", 1)[0] for c in ctxs} for n, ctxs in lines.items()}
     return out
 
 
@@ -66,9 +70,15 @@ def site_tests(site: tuple[str, int, int], tests_by_line: dict[int, set[str]], r
 
 
 def score(sites, tests_by_file, repo, passed: set[str], tpl_files: set[str]):
+    """A site that only runs at import time (a module-level import) is credited to the passing tests
+    that ran code in the same file: those tests fail if the import breaks."""
     rows = []
     for site in sites:
-        tests = site_tests(site, tests_by_file.get(site[0], {}), repo) & passed
+        by_line = tests_by_file.get(site[0], {})
+        found = site_tests(site, by_line, repo)
+        tests = found & passed
+        if IMPORT_TIME in found:
+            tests |= {t for ts in by_line.values() for t in ts} & passed
         free = {t for t in tests if test_file(t) not in tpl_files}
         rows.append((site, bool(tests), bool(free)))
     return rows

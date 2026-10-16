@@ -1,15 +1,6 @@
-tests: {'passed': 708, 'failed': 41, 'skipped': 312, 'error': 13}; test files using the TPL: 13
-R sites executed by passing tests:              18/29 = 62%
-R sites executed by passing TPL-free tests:     3/29 = 10%
+tests: {'passed': 734, 'failed': 42, 'skipped': 312, 'error': 5}; test files using the TPL: 13
+R sites executed by passing tests:              29/29 = 100%
+R sites executed by passing TPL-free tests:     29/29 = 100%
 files with uncovered sites (not by TPL-free / not by any / sites):
-     8 /    2 / 8    dspy/clients/lm.py
-     6 /    0 / 6    dspy/clients/embedding.py
-     3 /    3 / 3    dspy/clients/__init__.py
-     3 /    1 / 3    dspy/streaming/streaming_listener.py
-     2 /    2 / 2    dspy/streaming/streamify.py
-     1 /    1 / 1    dspy/adapters/chat_adapter.py
-     1 /    1 / 1    dspy/adapters/types/base_type.py
-     1 /    0 / 1    dspy/adapters/types/reasoning.py
-     1 /    1 / 1    dspy/predict/react.py
 TPL test files: tests/adapters/test_baml_adapter.py, tests/adapters/test_chat_adapter.py, tests/adapters/test_json_adapter.py, tests/adapters/test_xml_adapter.py, tests/clients/test_embedding.py, tests/clients/test_lm.py, tests/predict/test_chain_of_thought.py, tests/predict/test_predict.py, tests/predict/test_react.py, tests/primitives/test_base_module.py, tests/streaming/test_streaming.py, tests/teleprompt/test_bootstrap_trace.py, tests/utils/test_settings.py
 litellm==1.82.6

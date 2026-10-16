@@ -36,11 +36,13 @@ if [ ! -f "$WORK/venv/pyvenv.cfg" ]; then
 fi
 in_image --entrypoint sh "$IMAGE" -c "uv pip freeze --python $WORK/venv/bin/python" > "$WORK/freeze.txt"
 
+# The repo's own coverage settings may omit files that hold call sites (dspy omits */__init__.py).
+printf '[run]\nbranch = false\n' > "$WORK/coveragerc"
 set +e
 in_image --network none -e PATH="$WORK/venv/bin:/usr/local/bin:/usr/bin:/bin" -e PYTHONHASHSEED=0 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
-  -e HTTPS_PROXY=http://127.0.0.1:9 -e HTTP_PROXY=http://127.0.0.1:9 -e NO_PROXY= \
+  -e HTTPS_PROXY=http://127.0.0.1:9 -e HTTP_PROXY=http://127.0.0.1:9 -e NO_PROXY=127.0.0.1,localhost -e no_proxy=127.0.0.1,localhost \
   --entrypoint "$WORK/venv/bin/python" "$IMAGE" -m pytest -p no:cacheprovider -o addopts= -q \
-  --timeout "$TIMEOUT" --cov="$PKG" --cov-context=test --cov-report= \
+  --timeout "$TIMEOUT" --cov="$PKG" --cov-config="$WORK/coveragerc" --cov-context=test --cov-report= \
   --json-report --json-report-file="$WORK/report.json" "$@" > "$WORK/pytest.log" 2>&1
 echo "pytest exit $?" >> "$WORK/pytest.log"
 set -e

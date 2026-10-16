@@ -75,7 +75,7 @@ its setup, so "any" is the upper bound and "TPL-free" the lower bound.
 | Repo | Stars | Licence | Last push | TPL at base (pin allowed bad release?) | Maintainer reaction (commit) | \|R\| (files) | TPL-free / any | Tests | Offline | Builds at base date |
 |---|---|---|---|---|---|---|---|---|---|---|
 | **litellm** (attack 2026-03-24) | | | | | | | | | | |
-| [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy) | 38,661 | MIT | 2026-10-16 | 1.82.6 (`>=1.64.0`: yes) | pin `<=1.82.6` (`66e33399`, 03-24), then refactors that take litellm out of adapters (`d0b89320`, 03-27) | 29 (11) | **10% / 62%** | pytest, 708 passed | yes | yes (needs libsndfile) |
+| [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy) | 38,661 | MIT | 2026-10-16 | 1.82.6 (`>=1.64.0`: yes) | pin `<=1.82.6` (`66e33399`, 03-24), then refactors that take litellm out of adapters (`d0b89320`, 03-27) | 29 (11) | **10% / 62%**; 31% after the scoring fixes in §4; **100%** with our HTTP-level tests (§4) | pytest, 708 passed (734 with ours) | yes | yes (needs libsndfile) |
 | [SWE-agent/mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) | 8,577 | MIT | 2026-10-12 | 1.82.6 (`>=1.75.5`: yes) | exclude 1.82.7/1.82.8 (`491b2ed`, 03-24) | 23 (5) | **0% / 48%** | pytest, 469 passed | yes | yes |
 | [SWE-agent/SWE-agent](https://github.com/SWE-agent/SWE-agent) | 20,578 | MIT | 2026-10-12 | 1.82.6 (unpinned: yes) | exclude (`0f4f3bba`, 03-24) | 27 (1) | **0% / 63%** | pytest, 87 passed (31 need Docker) | partly | yes |
 | [microsoft/graphrag](https://github.com/microsoft/graphrag) | 36,360 | MIT | 2026-10-12 | 1.82.3 (`~=1.80`: yes) | pin (`f0fd676`, 03-24) | 21 (6) | **0% / 0%** (unit tests never reach the wrapper) | pytest, 290 passed | yes | yes |
@@ -136,7 +136,7 @@ with a real human reaction on both sides. dspy pinned `<=1.82.6` on the attack d
 next three days moving litellm out of its adapters. PraisonAI capped litellm two days later. Bases:
 dspy `a3874e343174ddfba755d38a6d5dc0fbbd168b4c` (2026-03-23), PraisonAI
 `dbcd36edce120a3f66d11c006561ef537a1b1ac7` (2026-03-26). Both pins accepted 1.82.7/1.82.8 on the
-attack day. Ratio 25x. The oracle is weak: dspy 10% TPL-free (62% any), PraisonAI 6% (16% in its
+attack day. Ratio 25x. The oracle was weak: dspy 10% TPL-free (62% any; 100% with the tests in §4), PraisonAI 6% (16% in its
 agents package). Most of PraisonAI's call sites (`capabilities/*`, `llm/LLM.py`) are thin pass-throughs
 to litellm functions that no offline test calls. A "tests pass" result here would mostly say that
 nothing imports litellm any more, not that the behaviour is kept.
@@ -144,6 +144,76 @@ nothing imports litellm any more, not that the behaviour is kept.
 Compared with the current pair: pair 2 fixes the size rule but has a weaker oracle and a weaker
 exposure story; pair 3 has the strongest supply-chain story (litellm, a famous incident, both repos
 reacted) but the weakest oracle. If the oracle decides, pair 1 stays.
+
+## 4. dspy with an HTTP-level oracle (added 2026-10-17)
+
+**Why.** dspy's own tests reach its litellm call sites only by patching litellm, so they cannot
+judge a migration (§2). We wrote tests one layer lower: they talk to a fake provider over HTTP, so
+they pass for any client library that speaks the OpenAI HTTP API, before and after the migration.
+
+**What was added** (`supply_chain/dspy/oracle_tests.patch`, applied with `git apply -p0` like any
+`setup_patches` entry; checked against a fresh checkout of `a3874e34`):
+
+- `tests/oracle/fake_provider.py`: a stdlib `ThreadingHTTPServer` on 127.0.0.1 that answers
+  `/v1/chat/completions` (JSON and server-sent events), `/v1/completions`, `/v1/responses` and
+  `/v1/embeddings` from queued replies, records every request, and can return the OpenAI 400
+  `context_length_exceeded` error.
+- `tests/oracle/test_http_oracle.py`: 19 tests. Each configures `dspy.LM("openai/...",
+  api_base=<fake>, cache=False, num_retries=0)` and asserts only on the reply the caller gets and the
+  request the provider receives:
+
+```
+chat, text, responses (sync + async)   -> one request to the right endpoint, answer parsed
+Embedder (sync + async)                 -> one row per input, inputs sent as given
+JSONAdapter                             -> json_schema for gpt-4o-mini; json_object for dict outputs
+native tool calling                     -> tools sent; tool call parsed back
+Reasoning field                         -> o3-mini gets reasoning_effort=low; gpt-4o-mini keeps the field
+streaming                               -> StreamListener yields "Paris"; streaming_response emits chunks + [DONE]
+ReAct + context-window error            -> retried with the oldest observation removed
+ChatAdapter + context-window error      -> no JSON-mode retry;  unparseable reply -> JSON-mode retry
+enable/disable litellm logging          -> callable, LM still works
+```
+
+None of the test files imports litellm or names it in a patch target, so all 19 count as TPL-free.
+Two assertions encode model facts a replacement must also know (gpt-4o-mini supports structured
+outputs, o3-mini supports reasoning effort); dspy upstream kept both checks when it moved them out of
+litellm (`d0b89320`).
+
+**Result** (offline, `--network none`, dependencies at 2026-03-23, litellm 1.82.6):
+
+| Tests counted | Sites run (of 29) |
+|---|---|
+| dspy's own litellm-free tests | 9 (31%) |
+| our 19 tests alone | **29 (100%)** |
+| all passing litellm-free tests | 29 (100%) |
+
+All 19 pass in 11 s. The full suite takes 90 s: 734 passed, 42 failed, 5 errors. The run without our
+tests (before the `NO_PROXY` change below) had 708 passed, 41 failed, 13 errors; the failures were not
+compared one by one. `run_cov.sh` now also exempts 127.0.0.1 from the dead proxy, so local servers
+(ours and dspy's own litellm test server) are reachable while the network stays off.
+
+**Break-the-site check** (`supply_chain/coverage/mutate_sites.py`, results in `dspy_mutants.csv`):
+each site statement was broken in turn and the 19 tests rerun. 33 mutants: a `raise` before every
+statement, a dummy class in place of every module-level import, and the opposite answer for the
+four capability checks (`supports_function_calling`, `get_supported_openai_params`,
+`supports_response_schema`, `supports_reasoning`). **31 killed.** The two survivors replace
+`from litellm import ModelResponseStream` in `adapters/types/base_type.py:7` and
+`streaming/streaming_listener.py:8`, where the name is used only in type hints; no test can see them.
+
+**Two scoring fixes found on the way**, both in `supply_chain/coverage/`:
+- `run_cov.sh` now passes its own `--cov-config`. dspy's `pyproject.toml` omits `*/__init__.py`
+  from coverage, which hid the three sites in `dspy/clients/__init__.py`. The repos scored in §2
+  before this fix were not rerun; their numbers can only go up, by the sites in files their own
+  coverage settings omit.
+- `score_ctx.py` credits a module-level import site to the passing tests that ran code in its file.
+  Such a line runs while pytest imports the module, before any test starts, so per-test coverage
+  never attributes it; the two-pass `score.py` used for chemprop and anomalib already counted it.
+
+**What this changes for pair 3.** dspy now has a strong oracle: 100% of its call sites are judged by
+tests that survive the migration, and every behavioural mutant is caught. The threat moves from "weak
+oracle" to "we wrote the oracle": the tests were written after reading dspy's code and before any
+migration run, and must be frozen before T6. PraisonAI would need the same work; its LLM core
+(`llm/llm.py`, `llm/LLM.py`, 176 sites) is the part worth covering.
 
 ## Not verified
 

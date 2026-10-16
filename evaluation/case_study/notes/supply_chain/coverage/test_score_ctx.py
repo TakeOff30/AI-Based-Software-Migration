@@ -45,6 +45,16 @@ def test_site_run_only_by_a_failing_test_is_uncovered(tmp_path):
     assert out == [(13, False, False)]
 
 
+def test_import_site_counts_when_a_free_passing_test_ran_code_in_its_file(tmp_path):
+    out = rows(tmp_path, {1: {""}, 13: {"tests/test_a.py::t"}}, {"tests/test_a.py::t"}, set(), [(1, 1)])
+    assert out == [(1, True, True)]
+
+
+def test_import_site_is_uncovered_when_only_tpl_tests_ran_its_file(tmp_path):
+    out = rows(tmp_path, {1: {""}, 13: {"tests/test_tpl.py::t"}}, {"tests/test_tpl.py::t"}, {"tests/test_tpl.py"}, [(1, 1)])
+    assert out == [(1, True, False)]
+
+
 def test_tpl_test_files_flags_imports_and_patch_targets_only(tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_a.py").write_text("import litellm\n")
