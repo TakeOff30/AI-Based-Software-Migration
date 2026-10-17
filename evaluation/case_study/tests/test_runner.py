@@ -36,6 +36,8 @@ def test_termination_reason_labels():
     stalled = _outcome("abort")
     stalled.outcome.stop_reason = "no_progress"
     assert termination_reason(stalled, None, test_timed_out=False) == "no_progress"
+    stalled.outcome.stop_reason = "cli_timeout"
+    assert termination_reason(stalled, None, test_timed_out=False) == "cli_timeout"
     recursed = _outcome("abort")
     recursed.outcome.abort_reason = "Orchestrator recursion limit reached: Recursion limit of 64 reached"
     assert termination_reason(recursed, None, test_timed_out=False) == "recursion_limit"

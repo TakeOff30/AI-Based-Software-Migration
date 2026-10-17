@@ -75,6 +75,7 @@ TERMINATION_REASONS = (
     "max_retries",
     "llm_budget",
     "no_progress",
+    "cli_timeout",
     "recursion_limit",
     "test_timeout",
     "llm_timeout",
@@ -144,8 +145,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
     result = outcome.outcome
     if result.status == "success":
         return "success"
-    if result.stop_reason == "no_progress":
-        return "no_progress"
+    if result.stop_reason in ("no_progress", "cli_timeout"):
+        return result.stop_reason
     if result.budget_exceeded == "fixer_iterations":
         return "max_retries"
     if result.budget_exceeded == "llm_calls":
@@ -477,9 +478,6 @@ class CaseStudyRunner:
             target, baseline_sha = workspace.fresh_target(rep)
             record["baseline_sha"] = baseline_sha
             image = self._build_image(subject, target.parent, self.image_tag(subject))
-            if image:
-                # gemini_cli.py builds FROM the unscoped name; remove this alias once it uses image_tag().
-                subprocess.run(["docker", "tag", image, _docker_name(f"case_study_{subject.id}")], capture_output=True)
             environment = check_environment(subject, image)
             search = self._probe_search()
             record["preflight"] = {"environment": environment.model_dump(), "search": search}
@@ -511,6 +509,8 @@ class CaseStudyRunner:
         record["budget_exceeded"] = result.budget_exceeded if result else None
         record["pipeline_tests_passed"] = result.tests_passed if result else None
         record["llm_calls"] = result.llm_calls if result else None
+        if outcome is not None and outcome.harness_metadata:
+            record["harness_metadata"] = outcome.harness_metadata
 
         self._write_baseline_output(run_dir, updates)
         if target is not None and refused is None:

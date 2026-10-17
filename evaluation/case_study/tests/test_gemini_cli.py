@@ -164,3 +164,145 @@ def test_tokens_the_cli_counted_but_never_logged_are_added_as_one_record():
     [unlogged] = [c for c in calls if c.get("unlogged")]
     assert (unlogged["tokens_in"], unlogged["tokens_out"], unlogged["tokens_cached"]) == (200, 150, 100)
     assert sum(c["tokens_in"] for c in calls) == 1200
+
+
+def test_the_settings_make_one_agent_with_the_pipelines_sampling():
+    from evaluation.case_study.gemini_cli import EXCLUDED_TOOLS, settings
+
+    found = settings("gemini-3.8-flash", 500, max_output_tokens=32768)
+
+    assert set(found["tools"]["exclude"]) == set(EXCLUDED_TOOLS) == {"invoke_agent", "activate_skill", "enter_plan_mode"}
+    [override] = found["modelConfigs"]["customOverrides"]
+    assert override["match"] == {"model": "gemini-3.8-flash"}
+    assert override["modelConfig"]["generateContentConfig"] == {"temperature": 0, "maxOutputTokens": 32768}
+    assert found["security"]["environmentVariableRedaction"]["enabled"] is True
+
+
+def _span(tools: list[str]) -> dict:
+    definitions = [{"functionDeclarations": [{"name": name, "description": "d"} for name in tools]}]
+    return {"name": "llm_call", "attributes": {"gen_ai.tool.definitions": json.dumps(definitions)}}
+
+
+def test_the_declared_tools_are_read_from_the_telemetry_and_checked():
+    from evaluation.case_study.gemini_cli import check_declared_tools, declared_tools
+
+    telemetry = json.dumps(_span(["read_file", "run_shell_command"]), indent=2) + "\n" + json.dumps(
+        _span(["read_file", "google_web_search"]), indent=2)
+
+    assert declared_tools(telemetry) == {"read_file", "run_shell_command", "google_web_search"}
+    check_declared_tools({"read_file"})
+    with pytest.raises(RuntimeError, match="invoke_agent"):
+        check_declared_tools({"read_file", "invoke_agent"})
+    with pytest.raises(RuntimeError, match="no tool declarations"):
+        check_declared_tools(set())
+
+
+def test_the_sampling_each_request_used_is_read_from_the_telemetry():
+    from evaluation.case_study.gemini_cli import observed_sampling
+
+    details = {"attributes": {"event.name": "gen_ai.client.inference.operation.details", "gen_ai.request.model": "gemini-3.8-flash",
+                              "gen_ai.request.temperature": 0, "gen_ai.request.top_p": 0.95, "gen_ai.request.max_tokens": 32768}}
+    telemetry = "\n".join(json.dumps(details) for _ in range(3))
+
+    assert observed_sampling(telemetry) == [
+        {"model": "gemini-3.8-flash", "temperature": 0, "top_p": 0.95, "max_output_tokens": 32768, "requests": 3}]
+
+
+def _session_line(message_id: str, tokens: dict, model: str = "gemini-3.8-flash", tool_calls: int = 0) -> str:
+    return json.dumps({"id": message_id, "timestamp": "2026-10-17T10:00:00.000Z", "type": "gemini", "content": "",
+                       "model": model, "tokens": tokens, "toolCalls": [{"id": f"t{i}"} for i in range(tool_calls)]})
+
+
+def _api(role: str, model: str, duration: int, name: str = "gemini_cli.api_response", **tokens) -> dict:
+    return {"attributes": {"event.name": name, "role": role, "model": model, "duration_ms": duration,
+                           "event.timestamp": "2026-10-17T10:00:00.000Z", **tokens}}
+
+
+def test_llm_calls_come_from_the_session_log_deduplicated_with_latency_from_telemetry():
+    from evaluation.case_study.gemini_cli import trace_records
+
+    first = {"input": 1000, "output": 40, "cached": 100, "thoughts": 60, "tool": 0, "total": 1100}
+    session = "\n".join([
+        json.dumps({"sessionId": "s", "startTime": "2026-10-17T10:00:00.000Z"}),
+        json.dumps({"id": "u1", "type": "user", "content": "task"}),
+        _session_line("g1", first),
+        json.dumps({"$set": {"lastUpdated": "x"}}),
+        _session_line("g1", first, tool_calls=1),
+        _session_line("g2", {"input": 2000, "output": 10, "cached": 0, "thoughts": 0, "tool": 0, "total": 2010}),
+    ])
+    telemetry = "\n".join(json.dumps(r) for r in (
+        _api("main", "gemini-3.8-flash", 1500), _api("utility_loop_detector", "gemini-3-flash-preview", 300,
+                                                     input_token_count=500, output_token_count=5),
+        _api("main", "gemini-3.8-flash", 2500)))
+
+    calls = [r for r in trace_records([], telemetry, session) if r["kind"] == "llm_call"]
+
+    main = [c for c in calls if c["role"] == "main"]
+    assert [(c["tokens_in"], c["tokens_out"], c["tokens_reasoning"], c["latency_ms"]) for c in main] == [
+        (1000, 100, 60, 1500), (2000, 10, 0, 2500)]
+    [helper] = [c for c in calls if c["role"] != "main"]
+    assert helper["role"] == "utility_loop_detector" and helper["served_model"] == "gemini-3-flash-preview"
+    assert helper["tokens_in"] == 500
+
+
+def test_each_run_of_the_test_wrapper_is_a_test_round():
+    from evaluation.case_study.gemini_cli import TEST_WRAPPER, test_rounds
+
+    events = [
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "a", "timestamp": "2026-10-17T10:00:00Z",
+         "parameters": {"command": f"sh {TEST_WRAPPER} 2>&1 | tail -n 40"}},
+        {"type": "tool_result", "tool_id": "a", "status": "success", "output": "3 failed, 10 passed in 2s"},
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "b", "parameters": {"command": "ls"}},
+        {"type": "tool_result", "tool_id": "b", "status": "success", "output": "a b"},
+    ]
+
+    [(started, output)] = test_rounds(events)
+
+    assert started == "2026-10-17T10:00:00Z" and output == "3 failed, 10 passed in 2s"
+
+
+def test_a_changed_binary_test_file_is_compared_as_bytes_and_restored(repos: tuple[Path, Path]):
+    source, target = repos
+    for root in (source, target):
+        (root / "tests" / "data.bin").write_bytes(b"\x89PNG\x00\xff")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=a"]
+    subprocess.run([*git, "add", "-A"], cwd=target, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "data"], cwd=target, check=True)
+    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(
+        update={"test_edit_policy": "harness_only"})
+    (target / "tests" / "data.bin").write_bytes(b"\x89PNG\x00\x00")
+
+    records = keep_oracle_safe_test_edits(spec)
+
+    assert (target / "tests" / "data.bin").read_bytes() == b"\x89PNG\x00\xff"
+    assert [(r.file_path, r.verdict) for r in records] == [("tests/data.bin", "rejected")]
+
+
+def test_edits_hidden_by_a_commit_of_the_cli_are_still_checked_against_the_baseline(repos: tuple[Path, Path]):
+    source, target = repos
+    baseline = subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True).stdout.strip()
+    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(
+        update={"test_edit_policy": "harness_only"})
+    (target / "tests" / "test_oracle.py").write_text(ORACLE_EDIT)
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=a"]
+    subprocess.run([*git, "commit", "-qam", "agent"], cwd=target, check=True)
+
+    keep_oracle_safe_test_edits(spec, baseline)
+
+    assert (target / "tests" / "test_oracle.py").read_text() == ORIGINAL_TEST
+
+
+def test_the_in_run_check_names_the_test_edits_the_rule_refuses_without_touching_them(repos: tuple[Path, Path]):
+    from evaluation.case_study.gemini_cli import check_test_edits
+
+    source, target = repos
+    baseline = subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True).stdout.strip()
+    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(
+        update={"test_edit_policy": "harness_only"})
+    (target / "tests" / "test_harness.py").write_text(HARNESS_EDIT)
+    (target / "tests" / "test_oracle.py").write_text(ORACLE_EDIT)
+
+    report = check_test_edits(spec, baseline)
+
+    assert "tests/test_oracle.py: refused" in report and "tests/test_harness.py: kept" in report
+    assert (target / "tests" / "test_oracle.py").read_text() == ORACLE_EDIT

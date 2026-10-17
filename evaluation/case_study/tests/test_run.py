@@ -57,6 +57,7 @@ def test_the_study_records_the_sampling_each_arm_really_uses():
     from evaluation.case_study.run import sampling_settings
     from utils.agent_utils import AGENT_TEMPERATURE
 
-    assert sampling_settings("gemini-cli", "gemini-3.8-flash", 500) == {"gemini-cli": {"temperature": 1.0, "top_p": 0.95}}
+    assert sampling_settings("gemini-cli", "gemini-3.8-flash", 500) == {
+        "gemini-cli": {"temperature": 0, "top_p": 0.95, "max_output_tokens": 32768}}
     pipeline = sampling_settings("pipeline", "gemini-3.8-flash", 500)
-    assert pipeline["fixer-agent"] == {"temperature": AGENT_TEMPERATURE, "top_p": None}
+    assert pipeline["fixer-agent"] == {"temperature": AGENT_TEMPERATURE, "top_p": None, "max_output_tokens": 32768}
