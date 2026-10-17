@@ -1,0 +1,3 @@
+# {'classes': 153, 'failing': 0, 'uses_tpl': 2, 'all_skipped': 48, 'no_source': 0, 'eligible': 103}; spring-ai-alibaba-admin (27 sites) is a separate Maven project and was not run
+eligible: 1/50 sites run (2%)
+all: 5/50 sites run (10%)

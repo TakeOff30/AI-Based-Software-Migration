@@ -1,0 +1,25 @@
+2026-10-17 16:24:25,274 INFO candidate_retrieval.ranking.gate: Gate dropped com.google.guava:guava: API coverage 0.00 below 0.20
+2026-10-17 16:24:25,910 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-starter-test: API coverage 0.00 below 0.20
+2026-10-17 16:24:33,676 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-configuration-processor: API coverage 0.00 below 0.20
+2026-10-17 16:24:34,521 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-starter-validation: API coverage 0.00 below 0.20
+2026-10-17 16:24:35,205 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-dependencies: API coverage 0.00 below 0.20
+2026-10-17 16:24:43,839 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-autoconfigure: API coverage 0.00 below 0.20
+2026-10-17 16:24:44,402 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-starter: API coverage 0.00 below 0.20
+2026-10-17 16:24:44,984 INFO candidate_retrieval.ranking.gate: Gate dropped org.springframework.boot:spring-boot-starter-actuator: API coverage 0.00 below 0.20
+2026-10-17 16:24:53,604 INFO candidate_retrieval.ranking.gate: Gate dropped org.junit.jupiter:junit-jupiter-api: API coverage 0.00 below 0.20
+2026-10-17 16:24:58,276 INFO candidate_retrieval.ranking.gate: Gate dropped org.junit.jupiter:junit-jupiter: API coverage 0.00 below 0.20
+2026-10-17 16:25:13,371 INFO candidate_retrieval.ranking.gate: Gate dropped org.jsoup:jsoup: API coverage 0.00 below 0.20
+2026-10-17 16:27:01,563 INFO candidate_retrieval.ranking.gate: Gate dropped org.wiremock:wiremock-standalone: API coverage 0.02 below 0.20
+2026-10-17 16:27:13,989 INFO candidate_retrieval.ranking.gate: Gate dropped io.rest-assured:rest-assured: API coverage 0.00 below 0.20
+2026-10-17 16:29:51,636 INFO candidate_retrieval.ranking.gate: Gate dropped org.wiremock:wiremock: API coverage 0.00 below 0.20
+2026-10-17 16:29:52,296 INFO candidate_retrieval.ranking.gate: Gate dropped com.github.tomakehurst:wiremock: API coverage 0.00 below 0.20
+2026-10-17 16:29:53,118 INFO candidate_retrieval.ranking.gate: Gate dropped com.github.tomakehurst:wiremock-standalone: API coverage 0.00 below 0.20
+2026-10-17 16:30:10,858 INFO candidate_retrieval.ranking.gate: Gate dropped org.dom4j:dom4j: API coverage 0.00 below 0.20
+2026-10-17 16:30:26,552 INFO candidate_retrieval.ranking.gate: Gate dropped dom4j:dom4j: API coverage 0.00 below 0.20
+2026-10-17 16:30:40,044 INFO candidate_retrieval.ranking.gate: Gate dropped org.xmlunit:xmlunit-core: API coverage 0.00 below 0.20
+2026-10-17 16:30:41,559 INFO candidate_retrieval.ranking.gate: Gate dropped com.thoughtworks.xstream:xstream-benchmark: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+2026-10-17 16:30:42,354 INFO candidate_retrieval.ranking.gate: Gate dropped com.thoughtworks.xstream:xstream-distribution: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+2026-10-17 16:30:43,093 INFO candidate_retrieval.ranking.gate: Gate dropped com.thoughtworks.xstream:xstream-parent: API coverage 0.00 below 0.20
+2026-10-17 16:30:44,455 INFO candidate_retrieval.ranking.gate: Gate dropped com.thoughtworks.xstream:xstream-jmh: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+2026-10-17 16:30:45,582 INFO candidate_retrieval.ranking.gate: Gate dropped net.thk-systems.commons:mugwort: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+2026-10-17 16:30:47,005 INFO candidate_retrieval.ranking.gate: Gate dropped org.devocative:adroit: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20

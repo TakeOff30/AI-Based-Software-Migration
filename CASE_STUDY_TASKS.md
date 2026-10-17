@@ -12,6 +12,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
 | T3 candidate retrieval | in progress | cs/T3 | |
 | T1b repo search v2 | in progress | cs/T1b | |
+| T1c TPL search v3 (Java) | done: fastjson and XStream pass retrieval; no pair reaches 80% coverage, awaiting the user's choice | cs/T1c | `evaluation/case_study/notes/repo_search_tpl_v3.md`, `notes/tpl_v3/` |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
 | T5 docs v2, drop nanobot | todo | cs/T5 | |
