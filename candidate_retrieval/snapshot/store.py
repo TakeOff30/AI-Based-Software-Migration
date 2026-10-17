@@ -17,6 +17,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from tools.search_backend import NotRecorded
+
 logger = logging.getLogger(__name__)
 
 
@@ -26,7 +28,7 @@ class SnapshotMode(str, Enum):
     REPLAY = "replay"
 
 
-class SnapshotMiss(LookupError):
+class SnapshotMiss(NotRecorded):
     """A replay run asked for something the snapshot does not contain."""
 
 

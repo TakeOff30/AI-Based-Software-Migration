@@ -89,3 +89,88 @@ def test_a_page_is_fetched_once_through_the_lookup_cache(monkeypatch):
     knowledge.fetch_page_text("https://x.org/doc/")
 
     assert fetched == ["https://x.org/doc"]
+
+
+def test_a_meta_refresh_redirect_is_followed_to_the_page_with_text():
+    pages = {
+        "https://mozilla-ai.github.io/any-llm/": knowledge.FetchedPage(
+            "https://mozilla-ai.github.io/any-llm/", '<html><head><meta http-equiv="refresh" content="0; url=en/1.12.1/"></head></html>', "text/html"
+        ),
+        "https://mozilla-ai.github.io/any-llm/en/1.12.1/": knowledge.FetchedPage(
+            "https://mozilla-ai.github.io/any-llm/en/1.12.1/", "<html><body><main><p>from any_llm import completion</p></main></body></html>", "text/html"
+        ),
+    }
+
+    text = knowledge._fetch_page_text("https://mozilla-ai.github.io/any-llm/", get=pages.get)
+
+    assert text == "from any_llm import completion"
+
+
+def test_a_raw_readme_keeps_its_lines():
+    readme = "# any-llm\n\n```python\nfrom any_llm import completion\n```\n"
+    url = "https://github.com/mozilla-ai/any-llm/blob/v1.12.1/README.md"
+    raw = "https://raw.githubusercontent.com/mozilla-ai/any-llm/v1.12.1/README.md"
+
+    text = knowledge._fetch_page_text(url, get=lambda target: knowledge.FetchedPage(target, readme, "text/plain") if target == raw else None)
+
+    assert text == readme
+
+
+def test_an_unreachable_page_is_not_recorded(monkeypatch):
+    cache = DictCache()
+    knowledge.configure(cache=cache)
+    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: None)
+
+    assert knowledge.fetch_page_text("https://down.example/") is None
+    assert cache.store == {}
+
+
+class _PyPIResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.payload
+
+
+RELEASE = {
+    "info": {
+        "version": "1.12.1",
+        "summary": "Communicate with any LLM provider",
+        "description": "# any-llm\n\n```python\nfrom any_llm import completion\n```\n",
+        "description_content_type": "text/markdown",
+        "project_urls": {
+            "Documentation": "https://mozilla-ai.github.io/any-llm/",
+            "Issues": "https://github.com/mozilla-ai/any-llm/issues",
+            "Repository": "https://github.com/mozilla-ai/any-llm",
+        },
+    },
+    "urls": [{"filename": "any_llm_sdk-1.12.1-py3-none-any.whl"}],
+}
+
+
+def test_release_docs_come_from_the_versioned_pypi_json_through_the_cache(monkeypatch):
+    """The unversioned URL describes the newest release (1.37.0), not the one the project pins."""
+    requested = []
+    monkeypatch.setattr(knowledge.httpx, "get", lambda url, **kwargs: requested.append(url) or _PyPIResponse(RELEASE))
+    cache = DictCache()
+    knowledge.configure(cache=cache)
+
+    docs = knowledge.fetch_release_docs("any-llm-sdk", "1.12.1")
+    again = knowledge.fetch_release_docs("any-llm-sdk", "1.12.1")
+
+    assert requested == ["https://pypi.org/pypi/any-llm-sdk/1.12.1/json"]
+    assert docs == again
+    assert docs["description"].startswith("# any-llm")
+    assert docs["project_urls"]["Repository"] == "https://github.com/mozilla-ai/any-llm"
+    assert "urls" not in docs
+
+
+def test_release_doc_urls_start_with_the_versioned_pypi_page():
+    urls = knowledge.release_doc_urls("any-llm-sdk", "1.12.1", RELEASE["info"]["project_urls"])
+
+    assert urls[0] == "https://pypi.org/project/any-llm-sdk/1.12.1/"
+    assert set(urls[1:]) == {"https://mozilla-ai.github.io/any-llm/", "https://github.com/mozilla-ai/any-llm"}

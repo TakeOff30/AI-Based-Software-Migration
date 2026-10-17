@@ -207,6 +207,11 @@ def pending_work(board: Blackboard) -> str | None:
             f"{board.remaining_removed} removed member(s) are still used after the last apply; "
             "run_fixer with them, then run_patch_reviewer"
         )
+    if board.nonexistent_target_members:
+        return (
+            f"the code uses {len(board.nonexistent_target_members)} target-library member(s) the installed "
+            "version does not have; run_fixer with them, then run_patch_reviewer"
+        )
     if board.manifest is None:
         return "no code review has run yet; start with run_code_reviewer"
     return "no patch has been validated yet; run_fixer, then run_patch_reviewer"
@@ -244,6 +249,31 @@ def _substitution_task(spec) -> dict[str, Any]:
     }
 
 
+def _target_library(board: Blackboard) -> dict[str, Any]:
+    """Import roots and public surface of the target libraries as installed in the test environment."""
+    if not board.target_libraries and not board.target_inspection_note:
+        return {}
+    section: dict[str, Any] = {
+        "import_roots": {library.distribution: library.import_roots for library in board.target_libraries},
+        "surface": "\n\n".join(library.summary for library in board.target_libraries),
+    }
+    if board.target_packages_dir:
+        section["installed_files"] = (
+            "The fixer and the patch reviewer can list, read and grep the installed target libraries' files "
+            "(read-only). The fixer task carries a longer surface listing."
+        )
+    if board.target_inspection_note:
+        section["note"] = board.target_inspection_note
+    return {"target_library": section}
+
+
+def _import_statement(board: Blackboard, libraries: list[str]) -> str:
+    roots = {library.distribution: library.import_roots for library in board.target_libraries}
+    return ", ".join(
+        f"{name} (import {', '.join(roots[name])})" if roots.get(name) else name for name in libraries
+    )
+
+
 def build_orchestrator_initial_message(board: Blackboard) -> str:
     """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
@@ -254,6 +284,7 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "max_retries": spec.max_retries,
         },
         **_substitution_task(spec),
+        **_target_library(board),
         "baseline_passed": board.baseline.passed if board.baseline else None,
         "baseline_failures": _baseline_failure_summary(board),
         "run_tools": [
@@ -277,7 +308,7 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
         ),
     }
     task = payload.get("migration_task")
-    statement = f"Replace {', '.join(task['replace'])} with {', '.join(task['with'])}. " if task else ""
+    statement = f"Replace {', '.join(task['replace'])} with {_import_statement(board, task['with'])}. " if task else ""
     return (
         statement
         + "Run the migration orchestration workflow to completion. "

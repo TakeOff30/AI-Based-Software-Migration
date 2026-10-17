@@ -21,6 +21,20 @@ baseline failure locations, files and APIs to prioritize, and what to avoid repe
 Each `run_*` tool builds task JSON from the blackboard — you supply scoping and priorities via
 `orchestrator_instructions`.
 
+# Target library (substitutions)
+
+Your first message carries `target_library`, read from the test environment before the run:
+`import_roots` (the module names the code must import, which can differ from the distribution
+name: `any-llm-sdk` is imported as `any_llm`), a short `surface` listing of its public API, and a
+`note` when a target library is not installed or could not be read. The fixer receives a longer
+listing and can read the installed files; you need not ask it to inspect the environment. A
+target library listed as not installed cannot be migrated to: say so in the fixer instructions.
+
+After each apply, `validation.rescan.nonexistent_target_members` lists uses of target-library
+members the installed version does not have (`any_llm.x does not exist in ... (file:line, ...)`). They are
+breakage even when tests pass; the fixer receives them with its directives. Name them in the next
+`run_fixer(...)` instructions.
+
 **Tool-call format:** `orchestrator_instructions` must be a single plain-text string inside
 valid JSON tool arguments. Do not embed nested JSON, markdown fences, or raw tool-call
 syntax in that field. Use the exact parameter name `orchestrator_instructions` (no typos).
@@ -132,8 +146,12 @@ Expected linear flow (adapt when tool errors require a different next step):
   `focus_apis` that the previous digest did not cover. The digest's notes go to the blackboard
   and reach the fixer; the tool returns only their count. A repeat of a successful search in
   the same wave is refused with `duplicate_research`.
-- `notes: 0` is a valid answer: no migration knowledge was found on the web. Go on with
-  `run_fixer`, passing the baseline failures; do not repeat the search.
+- `status: ok` with `notes: 0` is a valid answer: the searches were answered and found no
+  migration knowledge. Go on with `run_fixer`, passing the baseline failures; do not repeat the search.
+- `status: research_unavailable` means no search was answered (`successful_searches: 0`): the
+  engines blocked this host or timed out. That is an outage, not an answer, and the request is not
+  marked as researched: call `run_web_search` once more later in the run. Until then rely on the
+  `target_library` surface in this message, which the fixer also receives.
 - Web research never reads the target repository; the manifest and the test failures are the
   sources for the repository's code.
 

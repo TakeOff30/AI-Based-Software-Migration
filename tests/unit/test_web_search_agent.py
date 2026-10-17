@@ -147,3 +147,72 @@ def test_the_answer_tool_tells_the_model_which_notes_it_dropped():
 
     assert "authlib" in message.content and "call ResearchDigest again" in message.content
     assert message.artifact.notes == []
+
+
+def _search_then_digest(query: str) -> list[AIMessage]:
+    search = {"name": "web_search", "args": {"query": query}, "id": "s"}
+    digest = {"notes": [], "summary": "no engine answered"}
+    return [
+        AIMessage(content="", tool_calls=[search]),
+        AIMessage(content="", tool_calls=[{"name": "ResearchDigest", "args": digest, "id": "d"}]),
+        AIMessage(content="done"),
+    ]
+
+
+def test_research_without_one_answered_search_is_reported_unavailable_and_may_be_retried(monkeypatch):
+    """The dspy run's outage came back as `status: ok, notes: 0` and the prompt said not to retry."""
+    from tools import knowledge
+
+    monkeypatch.setattr(knowledge, "web_search", lambda query, max_results=5: {"status": "unavailable", "message": "blocked"})
+    replies = _search_then_digest("any_llm completion") + _search_then_digest("any_llm completion")
+    monkeypatch.setattr(od, "make_chat_model", lambda **kwargs: _ToolModel(messages=iter(replies)))
+    board = Blackboard(spec=minimal_migration_spec())
+    tools = OrchestratorToolContext(board=board, tracker=BudgetTracker(board))
+
+    first = tools.run_web_search(target_packages="httpx")
+    second = tools.run_web_search(target_packages="httpx")
+
+    assert first["status"] == "research_unavailable" and first["successful_searches"] == 0
+    assert second["status"] == "research_unavailable"
+    assert board.research_unavailable == 2
+
+
+def test_research_with_an_answered_search_is_ok_even_without_notes(monkeypatch):
+    from tools import knowledge
+
+    monkeypatch.setattr(knowledge, "web_search", lambda query, max_results=5: {"status": "success", "results": [], "total": 0})
+    monkeypatch.setattr(od, "make_chat_model", lambda **kwargs: _ToolModel(messages=iter(_search_then_digest("q"))))
+    board = Blackboard(spec=minimal_migration_spec())
+
+    result = OrchestratorToolContext(board=board, tracker=BudgetTracker(board)).run_web_search(target_packages="httpx")
+
+    assert result["status"] == "ok" and result["notes"] == 0 and result["successful_searches"] == 1
+
+
+def test_a_substitution_task_names_the_target_documentation(monkeypatch):
+    from graph.subagents.web_search import build_web_search_task
+    from models.input_layer import MigrationSpec, SBOMDiff
+    from tools import knowledge
+    import json
+
+    monkeypatch.setattr(
+        knowledge,
+        "fetch_release_docs",
+        lambda name, version: {"description": "...", "project_urls": {"Documentation": "https://mozilla-ai.github.io/any-llm/"}},
+    )
+    spec = MigrationSpec(
+        migration_type="substitution", sbom_diff=SBOMDiff(added={"any-llm-sdk": "1.12.1"}, removed={"litellm": "1.70.0"}),
+        source_repo_path="/tmp/s", target_repo_path="/tmp/t", test_command="pytest", python_version="3.12",
+        source_libraries=["litellm"], target_libraries=["any-llm-sdk"],
+    )
+
+    payload = json.loads(build_web_search_task(Blackboard(spec=spec)))
+
+    assert payload["target_documentation"] == [
+        {
+            "package": "any-llm-sdk",
+            "version": "1.12.1",
+            "readme": "read_package_readme('any-llm-sdk')",
+            "urls": ["https://pypi.org/project/any-llm-sdk/1.12.1/", "https://mozilla-ai.github.io/any-llm/"],
+        }
+    ]

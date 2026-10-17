@@ -1,11 +1,10 @@
-from unittest.mock import patch
-
 import pytest
 
 from tools import knowledge
 from tools.search_backend import (
     LiveDDGSBackend,
     SearchResult,
+    SearchUnavailable,
     active_backend,
     doc_id_for,
     set_search_backend,
@@ -36,16 +35,37 @@ def restore_default_backend():
     set_search_backend(original)
 
 
-class TestLiveDDGSBackend:
-    def search_with(self, hits):
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.text.return_value = hits
-            return LiveDDGSBackend().search("pandas alternatives", max_results=5)
+class _Hit:
+    def __init__(self, title="", href="", body=""):
+        self.title, self.href, self.body = title, href, body
 
-    def test_maps_ddgs_hits_onto_search_results(self):
-        results = self.search_with(
-            [{"title": "Polars", "href": "https://polars.rs", "body": "DataFrames, a pandas alternative"}]
-        )
+
+class _Engine:
+    """A ddgs engine that answers from a list of hits, or raises the exception it was given."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = 0
+
+    def search(self, query, **kwargs):
+        self.calls += 1
+        answer = self.answer(query) if callable(self.answer) else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _live(engines, **kwargs) -> LiveDDGSBackend:
+    return LiveDDGSBackend(engine_factory=lambda name, timeout: engines[name], **kwargs)
+
+
+class TestLiveDDGSBackend:
+    def search_with(self, hits, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
+        return _live({"yahoo": _Engine(hits)}).search("pandas alternatives", max_results=5)
+
+    def test_maps_engine_hits_onto_search_results(self, monkeypatch):
+        results = self.search_with([_Hit("Polars", "https://polars.rs", "DataFrames, a pandas alternative")], monkeypatch)
 
         assert results == [
             SearchResult(
@@ -56,54 +76,42 @@ class TestLiveDDGSBackend:
             )
         ]
 
-    def test_live_results_carry_a_citable_doc_id(self):
+    def test_live_results_carry_a_citable_doc_id(self, monkeypatch):
         """The agents are asked to cite doc_ids, so live mode must supply them too."""
-        results = self.search_with(
-            [{"title": "Polars", "href": "https://polars.rs/guide/", "body": "pandas"}]
-        )
+        results = self.search_with([_Hit("Polars", "https://polars.rs/guide/", "pandas")], monkeypatch)
 
         # Derived from the URL, so the same citation resolves once the page is frozen.
         assert results[0].doc_id == doc_id_for("https://polars.rs/guide")
         assert "doc_id" in results[0].as_payload()
 
-    def test_tolerates_missing_fields(self):
-        assert self.search_with([{"title": "pandas"}]) == [SearchResult(title="pandas", url="", snippet="")]
+    def test_tolerates_missing_fields(self, monkeypatch):
+        assert self.search_with([_Hit("pandas")], monkeypatch) == [SearchResult(title="pandas", url="", snippet="")]
 
     def test_tries_the_configured_engines_in_order_until_one_answers(self, monkeypatch):
         """ddgs queries two engines at once and drops a slow one's answer when the other fails."""
         monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo,brave")
-        answers = {
-            "yahoo": RuntimeError("No results found."),
-            "duckduckgo": [{"title": "Auth", "href": "https://www.python-httpx.org/advanced/authentication/", "body": "b"}],
+        engines = {
+            "yahoo": _Engine(RuntimeError("connection reset")),
+            "duckduckgo": _Engine([_Hit("Auth", "https://www.python-httpx.org/advanced/authentication/", "b")]),
+            "brave": _Engine([]),
         }
 
-        def text(query, max_results, backend):
-            answer = answers[backend]
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.text.side_effect = text
-            results = LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
+        results = _live(engines).search("httpx BasicAuth", max_results=5)
 
         assert [r.title for r in results] == ["Auth"]
-        assert [c.kwargs["backend"] for c in ddgs_cls.return_value.text.call_args_list] == ["yahoo", "duckduckgo"]
+        assert [engines[name].calls for name in ("yahoo", "duckduckgo", "brave")] == [1, 1, 0]
 
-    def test_the_last_error_is_raised_when_no_engine_answers(self, monkeypatch):
+    def test_unavailability_is_raised_when_no_engine_answers(self, monkeypatch):
         monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.text.side_effect = RuntimeError("No results found.")
-            with pytest.raises(RuntimeError):
-                LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
+        engines = {"yahoo": _Engine(RuntimeError("reset")), "duckduckgo": _Engine(RuntimeError("reset"))}
 
-    def test_engines_default_to_the_library_choice(self, monkeypatch):
+        with pytest.raises(SearchUnavailable):
+            _live(engines).search("httpx BasicAuth", max_results=5)
+
+    def test_auto_asks_the_engines_that_answered_this_host(self, monkeypatch):
         monkeypatch.delenv("WEB_SEARCH_BACKENDS", raising=False)
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.text.return_value = []
-            LiveDDGSBackend().search("httpx BasicAuth", max_results=5)
 
-        assert ddgs_cls.return_value.text.call_args.kwargs["backend"] == "auto"
+        assert LiveDDGSBackend.configured_backends() == LiveDDGSBackend.AUTO_ENGINES
 
     def test_an_engine_the_library_does_not_offer_is_refused(self, monkeypatch):
         """ddgs 9.16 dropped bing and yandex and then searched 'auto' instead, Wikipedia first."""
@@ -250,70 +258,65 @@ class TestSearchDeadline:
 
         result = knowledge.web_search("anything")
 
-        assert result["status"] == "error"
+        assert result["status"] == "timeout"
         assert "timed out" in result["message"]
 
-    def test_live_backend_hands_ddgs_a_timeout(self):
-        with patch("tools.search_backend.DDGS") as ddgs_cls:
-            ddgs_cls.return_value.__enter__.return_value.text.return_value = []
-            LiveDDGSBackend(timeout_seconds=7).search("q", max_results=1)
+    def test_live_backend_hands_the_engines_a_timeout(self, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
+        timeouts = []
+        backend = LiveDDGSBackend(timeout_seconds=7, engine_factory=lambda name, timeout: timeouts.append(timeout) or _Engine([]))
 
-        assert ddgs_cls.call_args.kwargs.get("timeout") == 7
+        backend.search("q", max_results=1)
+
+        assert timeouts == [7]
 
 
 class TestLiveDDGSBackendConcurrency:
     """Eight parallel `web_search` tool calls froze the interpreter: each call built its
     own DDGS (a Rust HTTP client) while the library lazily imported itself under a class
-    lock. One client per backend, built once, and a bounded number of searches in flight."""
+    lock. One engine per name, built once, and a bounded number of searches in flight."""
 
-    def test_the_client_is_built_once_across_concurrent_searches(self):
+    def test_the_engine_is_built_once_across_concurrent_searches(self, monkeypatch):
         import threading
         from concurrent.futures import ThreadPoolExecutor
 
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
         constructions = []
         lock = threading.Lock()
 
-        class FakeDDGS:
-            def __init__(self, **kwargs):
-                with lock:
-                    constructions.append(kwargs)
+        def factory(name, timeout):
+            with lock:
+                constructions.append((name, timeout))
+            return _Engine(lambda query: [_Hit(query, f"https://x/{query}")])
 
-            def text(self, query, max_results, **kwargs):
-                return [{"title": query, "href": f"https://x/{query}", "body": ""}]
+        backend = LiveDDGSBackend(timeout_seconds=7, engine_factory=factory)
+        with ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(16)]))
 
-        with patch("tools.search_backend.DDGS", FakeDDGS):
-            backend = LiveDDGSBackend(timeout_seconds=7)
-            with ThreadPoolExecutor(8) as pool:
-                results = list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(16)]))
-
-        assert len(constructions) == 1 and constructions[0] == {"timeout": 7}
+        assert constructions == [("yahoo", 7)]
         assert sorted(r[0].title for r in results) == sorted(f"q{i}" for i in range(16))
 
-    def test_searches_in_flight_are_bounded(self):
+    def test_searches_in_flight_are_bounded(self, monkeypatch):
         import threading, time
         from concurrent.futures import ThreadPoolExecutor
 
+        monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
         in_flight, peak = 0, 0
         lock = threading.Lock()
 
-        class SlowDDGS:
-            def __init__(self, **kwargs):
-                pass
+        def slow(query):
+            nonlocal in_flight, peak
+            with lock:
+                in_flight += 1
+                peak = max(peak, in_flight)
+            time.sleep(0.05)
+            with lock:
+                in_flight -= 1
+            return []
 
-            def text(self, query, max_results, **kwargs):
-                nonlocal in_flight, peak
-                with lock:
-                    in_flight += 1
-                    peak = max(peak, in_flight)
-                time.sleep(0.05)
-                with lock:
-                    in_flight -= 1
-                return []
-
-        with patch("tools.search_backend.DDGS", SlowDDGS):
-            backend = LiveDDGSBackend(max_concurrent=2)
-            with ThreadPoolExecutor(8) as pool:
-                list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(8)]))
+        backend = _live({"yahoo": _Engine(slow)}, max_concurrent=2)
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(lambda q: backend.search(q, 3), [f"q{i}" for i in range(8)]))
 
         assert peak == 2
 
@@ -326,40 +329,31 @@ def test_engine_requests_are_spaced_by_the_minimum_interval(monkeypatch):
     monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
     starts: list[float] = []
 
-    def text(query, max_results, backend):
+    def failing(query):
         starts.append(time.monotonic())
-        if backend == "yahoo":
-            raise RuntimeError("No results found.")
-        return [{"title": query, "href": "https://x", "body": ""}]
+        return RuntimeError("connection reset")
 
-    with patch("tools.search_backend.DDGS") as ddgs_cls:
-        ddgs_cls.return_value.text.side_effect = text
-        backend = LiveDDGSBackend()
-        backend.search("a", max_results=5)
-        backend.search("b", max_results=5)
+    def answering(query):
+        starts.append(time.monotonic())
+        return [_Hit(query, "https://x")]
+
+    backend = _live({"yahoo": _Engine(failing), "duckduckgo": _Engine(answering)})
+    backend.search("a", max_results=5)
+    backend.search("b", max_results=5)
 
     gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
     assert len(starts) == 4 and min(gaps) >= 0.19
 
 
-def test_a_search_every_engine_failed_is_asked_again_after_a_pause(monkeypatch):
-    """Yahoo refused queries in bursts: 'No results found' for a query that answered 5 results
-    a minute later."""
+def test_a_search_no_engine_answered_is_asked_again_after_a_pause(monkeypatch):
+    """Yahoo refused queries in bursts and answered the same query 5 results a minute later."""
     monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
     monkeypatch.setenv("WEB_SEARCH_RETRY_AFTER_S", "7")
     pauses: list[float] = []
     monkeypatch.setattr("tools.search_backend.time.sleep", pauses.append)
-    answers = iter([RuntimeError("No results found."), [{"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": ""}]])
+    answers = iter([RuntimeError("connection reset"), [_Hit("Clients", "https://www.python-httpx.org/advanced/clients/")]])
 
-    def text(query, max_results, backend):
-        answer = next(answers)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    with patch("tools.search_backend.DDGS") as ddgs_cls:
-        ddgs_cls.return_value.text.side_effect = text
-        results = LiveDDGSBackend().search("httpx Client", max_results=5)
+    results = _live({"yahoo": _Engine(lambda query: next(answers))}).search("httpx Client", max_results=5)
 
     assert [r.title for r in results] == ["Clients"] and 7.0 in pauses
 
@@ -368,25 +362,21 @@ def test_hits_that_share_no_word_with_the_query_are_dropped(monkeypatch):
     """Yahoo answered an OAuth query with an adult Reddit thread, and Gemini looped on it."""
     monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo")
     hits = [
-        {"title": "Ultrawide porn? : r/ultrawidemasterrace", "href": "https://www.reddit.com/r/ultrawidemasterrace/", "body": "21:9"},
-        {"title": "Requests-OAuthlib: OAuth for Humans", "href": "https://requests-oauthlib.readthedocs.io/", "body": "OAuth1Session"},
-        {"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": "connection pooling"},
+        _Hit("Ultrawide porn? : r/ultrawidemasterrace", "https://www.reddit.com/r/ultrawidemasterrace/", "21:9"),
+        _Hit("Requests-OAuthlib: OAuth for Humans", "https://requests-oauthlib.readthedocs.io/", "OAuth1Session"),
+        _Hit("Clients", "https://www.python-httpx.org/advanced/clients/", "connection pooling"),
     ]
-    with patch("tools.search_backend.DDGS") as ddgs_cls:
-        ddgs_cls.return_value.text.return_value = hits
-        results = LiveDDGSBackend().search("requests-oauthlib OAuth1Session replacement with httpx", max_results=5)
+    results = _live({"yahoo": _Engine(hits)}).search("requests-oauthlib OAuth1Session replacement with httpx", max_results=5)
 
     assert [r.title for r in results] == ["Requests-OAuthlib: OAuth for Humans", "Clients"]
 
 
 def test_an_engine_whose_hits_are_all_off_topic_counts_as_no_answer(monkeypatch):
     monkeypatch.setenv("WEB_SEARCH_BACKENDS", "yahoo,duckduckgo")
-    answers = {
-        "yahoo": [{"title": "Sane Magic Item Prices", "href": "https://forums.giantitp.com/x", "body": "Scimitar of Speed"}],
-        "duckduckgo": [{"title": "Clients", "href": "https://www.python-httpx.org/advanced/clients/", "body": "pooling"}],
+    engines = {
+        "yahoo": _Engine([_Hit("Sane Magic Item Prices", "https://forums.giantitp.com/x", "Scimitar of Speed")]),
+        "duckduckgo": _Engine([_Hit("Clients", "https://www.python-httpx.org/advanced/clients/", "pooling")]),
     }
-    with patch("tools.search_backend.DDGS") as ddgs_cls:
-        ddgs_cls.return_value.text.side_effect = lambda query, max_results, backend: answers[backend]
-        results = LiveDDGSBackend().search("httpx Client connection pooling", max_results=5)
+    results = _live(engines).search("httpx Client connection pooling", max_results=5)
 
     assert [r.title for r in results] == ["Clients"]

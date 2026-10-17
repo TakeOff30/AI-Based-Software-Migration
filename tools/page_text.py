@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -54,3 +54,35 @@ def raw_source_url(url: str) -> str | None:
         return None
     owner, repo, ref_and_path = match.groups()
     return f"https://raw.githubusercontent.com/{owner}/{repo}/{ref_and_path}"
+
+
+_NOT_HTML_HOSTS = frozenset({"raw.githubusercontent.com"})
+_HTML_START = re.compile(r"^\s*(?:<!doctype html|<html|<head|<body)", re.IGNORECASE)
+_REFRESH_URL = re.compile(r"url\s*=\s*['\"]?([^'\";]+)", re.IGNORECASE)
+
+
+def readable_text(url: str, body: str, content_type: str) -> str:
+    """`page_text` for an HTML page; any other body as it came.
+
+    A raw README, a JSON document or a reStructuredText file run through the HTML cleanup lost its
+    line breaks and its code blocks. Without a content type the body itself decides.
+    """
+    if urlsplit(url).netloc.lower() in _NOT_HTML_HOSTS:
+        return body
+    media_type = content_type.split(";")[0].strip().lower()
+    is_html = "html" in media_type if media_type else bool(_HTML_START.match(body))
+    return page_text(body) if is_html else body
+
+
+def meta_refresh_target(html: str, base_url: str) -> str | None:
+    """The page a `<meta http-equiv="refresh">` sends the reader to, or None.
+
+    Documentation roots such as a project's `/` often redirect this way to `en/stable/`, and the
+    redirecting page has no text.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    tag = soup.find("meta", attrs={"http-equiv": re.compile("^refresh$", re.IGNORECASE)})
+    if tag is None:
+        return None
+    match = _REFRESH_URL.search(str(tag.get("content") or ""))
+    return urljoin(base_url, match.group(1).strip()) if match else None

@@ -26,6 +26,7 @@ from graph.pipeline_errors import (
     build_subagent_error_response,
     subagent_error_from_exception,
 )
+from graph.target_member_check import with_target_member_check
 from graph.utils import apply_approved_batch_and_run_tests, apply_approved_part_and_run_tests
 from models import Blackboard
 from models.patching import PatchReview
@@ -143,7 +144,8 @@ class OrchestratorToolContext:
             raise
         except Exception as exc:
             return subagent_error_from_exception("web-search-agent", exc)
-        self._researched.add(request)
+        if result["status"] == "ok":
+            self._researched.add(request)
         return result
 
     def run_fixer(self, orchestrator_instructions: str = "") -> dict[str, Any]:
@@ -279,7 +281,7 @@ def build_orchestrator_tools(
         board=board,
         tracker=tracker,
         callbacks=callbacks,
-        rescan=rescan_after_apply,
+        rescan=with_target_member_check(rescan_after_apply),
     )
     return [
         StructuredTool.from_function(ctx.read_blackboard_status),
