@@ -197,6 +197,11 @@ class OrchestratorToolContext:
             )
 
         self._reviewer_failed_for_wave = None
+        batch = self.board.proposed
+        if result.get("status") == "ok" and batch is not None:
+            result["fixer_summary"] = batch.fixer_summary
+            result["api_mappings"] = batch.api_mappings
+            result["patch_files"] = [patch.file_path for patch in batch.patches]
         result["budget"] = self.tracker.status()
         return result
 
@@ -296,8 +301,25 @@ class OrchestratorToolContext:
             result["next_action"] = "run_fixer"
         else:
             result["next_action"] = None
+        self._report_review(result, wave_id)
         result["budget"] = self.tracker.status()
         return result
+
+    def _report_review(self, result: dict[str, Any], wave_id: int) -> None:
+        """What the next fixer handoff needs: the reviewer's summary, why each file went back, which test edits landed."""
+        review = self.board.last_review
+        if review is not None:
+            result["reviewer_summary"] = review.reviewer_summary
+            result["revise_reasons"] = {
+                item.file_path: item.revise_instructions or "revise"
+                for item in review.items
+                if item.decision == "revise"
+            }
+        result["accepted_test_edits"] = [
+            record.file_path
+            for record in self.board.test_edit_log
+            if record.wave == wave_id and record.verdict == "accepted"
+        ]
 
     @staticmethod
     def _report_validation(result: dict[str, Any], validation: dict[str, Any]) -> None:

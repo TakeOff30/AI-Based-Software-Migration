@@ -534,10 +534,13 @@ def apply_approved_batch_and_run_tests(
         # code, not the migration problem metrics are scored against.
         board.reviewed_manifest = board.manifest
     rescan_payload = _rescan_patched_tree(board, rescan) if rescan and apply_payload["applied"] else None
+    rescan_directives = board.fixer_directives if rescan_payload and rescan_payload.get("remaining_removed") else None
 
     snapshot = run_migration_tests(board)
     if not snapshot.passed:
-        board.fixer_directives = format_test_failures_as_directives(snapshot)
+        board.fixer_directives = "\n\n".join(
+            filter(None, [format_test_failures_as_directives(snapshot), rescan_directives])
+        )
 
     response: dict[str, Any] = {
         "status": "ok",

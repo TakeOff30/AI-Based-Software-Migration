@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any, TypeVar
+from pathlib import Path
+from typing import Any, Callable, TypeVar
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -39,6 +40,7 @@ from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
 from models.research import research_digest_for
 from utils.code_retrieval import import_name_for
+from utils.source_paths import is_test_path
 from tools.installed_packages import installed_package_tools
 from system_prompts import (
     patch_reviewer_system_prompt,
@@ -97,7 +99,7 @@ def _invoke_config(
     return config
 
 
-def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
+def _answer_tool(schema: type[BaseModel], check: Callable[[Any], list[str]] | None = None) -> StructuredTool:
     """The agent's final answer as an ordinary tool named after *schema*.
 
     Not LangChain's ToolStrategy: that forces a tool call on every turn (tool_choice="any"),
@@ -105,10 +107,20 @@ def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
     came back as Markdown. An unforced call carries its arguments as JSON. The run does not end
     on the call (return_direct would end it on a validation error too, before the model could
     correct its answer); the validated answer is the tool result's artifact.
+
+    `check` names what makes a valid answer unacceptable (a test file approved without a
+    rationale); such an answer is not recorded and the model is asked to send it again.
     """
 
-    def submit(**answer: Any) -> tuple[str, BaseModel]:
+    def submit(**answer: Any) -> tuple[str, BaseModel | None]:
         validated, feedback = schema.model_validate(answer), ""
+        if check is not None and (problems := check(validated)):
+            return (
+                f"{schema.__name__} not recorded: approving a test file needs a rationale (what the edit changes "
+                f"and why it migrates harness code instead of standing in for the library). Missing for: "
+                f"{', '.join(problems)}. Call {schema.__name__} again with a rationale for each, or revise them.",
+                None,
+            )
         if isinstance(validated, ResearchDigest):
             validated, feedback = validated.accept()
         if feedback:
@@ -422,6 +434,13 @@ def invoke_fixer(
     return response
 
 
+def _is_test_in_repo(path: str, board: Blackboard) -> bool:
+    """A test file of the target repository, judged on its repository-relative path."""
+    root = Path(board.spec.target_repo_path).resolve()
+    resolved = (root / path).resolve()
+    return resolved.is_relative_to(root) and is_test_path(resolved.relative_to(root), board.spec.ecosystem)
+
+
 def invoke_patch_reviewer(
     board: Blackboard,
     tracker: BudgetTracker,
@@ -455,7 +474,10 @@ def invoke_patch_reviewer(
         tools=[
             *patch_reviewer_tools(board.spec.target_repo_path),
             *installed_package_tools(board.spec.target_repo_path),
-            _answer_tool(PatchReview),
+            _answer_tool(
+                PatchReview,
+                check=lambda review: review.unexplained_test_approvals(lambda path: _is_test_in_repo(path, board)),
+            ),
         ],
         system_prompt=patch_reviewer_system_prompt,
         middleware=[TransientModelRetry()],

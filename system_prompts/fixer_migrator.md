@@ -21,8 +21,8 @@ errors before unrelated modules.
 
 # OccurrenceManifest
 
-Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Your file tools reach the target repository; the
+Rows are grouped per file under a `## relative/path` heading, relative to the repository root named
+in the first line; `read_file` and `compute_diff` take these paths as they are. Your file tools reach the target repository; the
 installed target libraries are described by `migration_spec.target_library` (below) and, when they
 were copied out of the test container, read with the `*_installed_package*` tools. Each line is one
 member used in that file:
@@ -127,5 +127,20 @@ change through `compute_diff` tool calls.
     manifest lists these sites). Mocks may move to the new library, but the values they return
     stay. Never change a test name, an assert, an expected value, an expected exception type
     (except one from the changed package), or parametrized data, and never add a skip or xfail.
-    A test-file patch that does is reverted and reported back as `Oracle check reverted ...`.
     Test data files are never edited.
+
+# Library stand-ins are never a fix
+
+A stand-in is code that makes a missing or changed library look present. It hides the breakage
+instead of migrating it, in production code and in tests alike. Never:
+
+- write to `sys.modules`, or alias one module under another's name;
+- define fallback classes, functions or exceptions that take the place of library types,
+  exceptions or calls;
+- end a `try/except ImportError` import ladder in a stub (`except ImportError: class Choices: ...`);
+- `setattr` (or `monkeypatch.setattr`, `mock.patch`) on a library module at module level, in a
+  `conftest.py` or in an autouse fixture, or build fake modules with `types.ModuleType`.
+
+A single test may still mock a target-library call for itself (`monkeypatch.setattr(any_llm,
+"completion", fake)` inside that test), returning the values the test expected before.
+
