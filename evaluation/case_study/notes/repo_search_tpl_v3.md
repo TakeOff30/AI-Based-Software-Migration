@@ -386,3 +386,64 @@ cannot judge it unchanged.
 2. New tests for `DataSourceService` (18 sites: build, update and check-connection parameters,
    including `other` parsing at line 529) and the 13 untested `ProcessDefinitionService` sites
    (export/import of process definitions): up to about 85%.
+
+### 5.3 Oracle tests: 98 of 98 call sites (added 2026-10-17)
+
+**What was added** (`tpl_v3/dolphinscheduler/oracle_tests.patch`, `git apply -p0` on `c8ab27acb`, like
+dspy's): 32 tests in 5 new classes under `org.apache.dolphinscheduler.oracle`, plus one line in the root
+`pom.xml`. DolphinScheduler's surefire configuration lists every test class it runs (155 `<include>`
+lines), so the patch adds `**/oracle/*OracleTest.java`. None of the classes imports fastjson.
+
+| Class | Module | Tests | What it judges |
+|---|---|---|---|
+| `JsonUtilsOracleTest` | common | 13 | `JSONUtils` parse/serialize/map/list helpers, `ParameterUtils.curingGlobalParams`, `TaskNode.getTaskTimeoutParameter` |
+| `HadoopUtilsOracleTest` | common | 3 | YARN application state and active ResourceManager read from JSON answers (`HttpUtils.get` stubbed with PowerMock) |
+| `DataSourceServiceOracleTest` | api | 8 | `buildParameter` (incl. `other` parsing at line 529), `checkConnection` for all 8 database types, `updateDataSource` password handling, password masking in the paged list |
+| `ProcessDefinitionServiceOracleTest` | api | 6 | export (data source and dependency names), batch export file, import (data source, dependency and sub-process ids resolved in the target project, schedule), tree view of a sub-process task |
+| `InstanceAndResourceOracleTest` | api | 2 | `viewVariables` (global and local params), `authorizedFile` tree |
+
+How they stay library-neutral:
+- Results the project types with fastjson (`JSONUtils.parseObject(String)` returns `JSONObject`; the
+  developers changed it to Jackson's `ObjectNode`) are held as `Object` and compared as JSON text,
+  parsed with Jackson, which `common` already depends on. JSON is compared by structure, not by
+  text, so key order and null handling do not matter.
+- The tests enter only through methods that still exist after the developers' migration.
+  `JSONUtils.toJson`, which they removed, is reached through `DataSourceService`'s list query.
+- `DataSourceService` opens JDBC connections. The test deregisters the real drivers and registers a
+  driver that accepts every `jdbc:` URL and records URL, user and password. So the connection a
+  parameter string produces is checked without a database. Real drivers come back after the class.
+- `TaskNodeParamFactory` is a static registry. The test registers handlers built on its mocks and
+  restores the previous ones after each test.
+- Only Mockito/PowerMock, no Spring context: the 32 tests need neither PostgreSQL nor ZooKeeper.
+
+**Result on the base** (`coverage/dolphinscheduler_score.txt`; the before-numbers are kept as
+`dolphinscheduler_before_oracle_*`):
+
+| Run | Tests | Time | Sites run by passing fastjson-free tests |
+|---|---|---|---|
+| the 32 oracle tests alone, offline, no services | 32 passed | about 30 s incl. Maven | **98 / 98 (100%)** |
+| scoped suite + oracle, offline, PostgreSQL + ZooKeeper | 372, 3 failures (the same 3 as before, in `common`) | 4 min 11 s | **98 / 98 (100%)**; 71 eligible classes |
+
+**Check against the developers' migration** (`tpl_v3/dolphinscheduler/oracle_on_developer_migration.txt`):
+the 5 classes copied into `11c4c5832` (no fastjson anywhere) compile, and 29 of 32 pass. The
+3 failures are behaviour changes in that migration, not test artefacts:
+
+1. `DependentParam.addExportSpecialParam`/`addImportSpecialParam` read `taskNode.path("dependence").asText()`.
+   In a process definition `dependence` is a JSON object, and Jackson's `asText()` on an object is
+   `""`. So export no longer adds project/definition names and import no longer maps their ids
+   (fastjson's `getString` returned the object's JSON text). This pattern stayed until the refactor
+   in #5832 (2021-07-29). Two tests fail on it (export NPE, import `expected 2 but was 999`).
+2. `JSONUtils.toMap(String)` with Jackson cannot put the `localParams` array into a
+   `Map<String,String>`, returns null, and `ProcessInstanceService.viewVariables` throws a
+   NullPointerException for any task with local params. Whether upstream fixed this later was not
+   checked.
+
+The developers did ship a Jackson fix four days later (#2922, 2020-06-17, a different
+serialization bug in `TaskNode`). So the oracle passes the base, fails where the human migration
+changed behaviour, and runs in seconds without services. For the case study that means: a pipeline
+run that reproduces these two mistakes fails the judge, which is the intended reading.
+
+**Not done:** a break-the-site (mutation) check like dspy's; a rerun on the developers' tree after
+the last test edit (the `@After` that restores the static registry; no assertion changed);
+`ResourcesService` lines 1131–1132 only build log messages, so the test executes them but cannot judge
+their output.

@@ -1,0 +1,8 @@
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0
+[ERROR] Tests run: 16, Failures: 1, Errors: 2, Skipped: 0
+[ERROR] Tests run: 6, Failures: 1, Errors: 1, Skipped: 0, Time elapsed: 1.244 s <<< FAILURE! - in org.apache.dolphinscheduler.oracle.ProcessDefinitionServiceOracleTest
+[ERROR] importResolvesDataSourceDependencyAndSubProcessIdsInTheTargetProject(org.apache.dolphinscheduler.oracle.ProcessDefinitionServiceOracleTest)  Time elapsed: 0.058 s  <<< FAILURE!
+[ERROR] Tests run: 2, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.389 s <<< FAILURE! - in org.apache.dolphinscheduler.oracle.InstanceAndResourceOracleTest
+[ERROR]   ProcessDefinitionServiceOracleTest.importResolvesDataSourceDependencyAndSubProcessIdsInTheTargetProject:361 expected:<2> but was:<999>
+[ERROR]   InstanceAndResourceOracleTest.viewVariablesResolvesGlobalAndLocalParams:82 » NullPointer
+[ERROR]   ProcessDefinitionServiceOracleTest.exportAddsDataSourceAndDependencyNamesAndKeepsTheRest:201 NullPointer
