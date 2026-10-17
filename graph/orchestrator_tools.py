@@ -143,7 +143,8 @@ class OrchestratorToolContext:
             raise
         except Exception as exc:
             return subagent_error_from_exception("web-search-agent", exc)
-        self._researched.add(request)
+        if result["status"] == "ok":
+            self._researched.add(request)
         return result
 
     def run_fixer(self, orchestrator_instructions: str = "") -> dict[str, Any]:

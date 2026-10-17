@@ -4,6 +4,10 @@ from .sbom import SBOM
 from .sbom_diff import SBOMDiff
 from pathlib import Path, PurePosixPath
 
+def _canonical(distribution: str) -> str:
+    return distribution.strip().lower().replace("_", "-").replace(".", "-")
+
+
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
 
@@ -70,6 +74,15 @@ class MigrationSpec(BaseModel):
             return True
         parts = PurePosixPath(relative_path).parts
         return any(parts[: len(PurePosixPath(d).parts)] == PurePosixPath(d).parts for d in self.scan_paths)
+
+    def target_library_versions(self) -> dict[str, str]:
+        """Version each target library has in the target SBOM; libraries the diff does not list are left out."""
+        diff = self.sbom_diff
+        versions = {**diff.promoted, **diff.added, **{name: c.to_version for name, c in diff.upgraded.items()}}
+        canonical = {_canonical(name): version for name, version in versions.items()}
+        return {
+            name: canonical[_canonical(name)] for name in self.target_libraries if _canonical(name) in canonical
+        }
 
     @model_validator(mode="after")
     def validate_type_specific_fields(self) -> "MigrationSpec":

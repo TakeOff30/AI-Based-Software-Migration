@@ -312,11 +312,17 @@ def invoke_web_search(
     orchestrator_instructions: str | None = None,
     callbacks: list[BaseCallbackHandler] | None = None,
 ) -> dict[str, Any]:
-    """Run web-search-agent and merge ResearchDigest onto the blackboard."""
+    """Run web-search-agent and merge ResearchDigest onto the blackboard.
+
+    `research_unavailable` when no search was answered and at least one was blocked, timed out
+    or unreachable: an outage, not a finding that the web has nothing.
+    """
     schema = _digest_schema(board)
+    spec = board.spec
+    search = WebSearchToolContext(releases=spec.target_library_versions() if spec.migration_type == "substitution" else {})
     agent = create_agent(
         model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
-        tools=[*web_search_tools(WebSearchToolContext(), board.spec.migration_type), _answer_tool(schema)],
+        tools=[*web_search_tools(search, board.spec.migration_type), _answer_tool(schema)],
         system_prompt=web_search_system_prompt,
         # Raise once retries run out: a repair turn after a failed call made the model write
         # a digest from memory, without one search, and the fixer trusted it.
@@ -347,10 +353,15 @@ def invoke_web_search(
         ),
     )
     apply_web_search_result(board, digest.model_dump_json())
+    unavailable = search.successful_searches == 0 and search.unavailable_searches > 0
+    if unavailable:
+        board.research_unavailable += 1
     return {
-        "status": "ok",
+        "status": "research_unavailable" if unavailable else "ok",
         "subagent": WEB_SEARCH_AGENT_NAME,
         "notes": len(digest.notes),
+        "successful_searches": search.successful_searches,
+        "failed_searches": search.unavailable_searches,
         "summary": digest.summary,
     }
 

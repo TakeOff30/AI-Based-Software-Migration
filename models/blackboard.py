@@ -20,6 +20,8 @@ class Blackboard(BaseModel):
     #: `removed` members still used after the last rescan; None until a rescan ran.
     remaining_removed: int | None = None
     knowledge: list[ApiMigrationNote] = Field(default_factory=list)
+    #: Web-search handoffs in which no search was answered (blocked, timed out, unreachable).
+    research_unavailable: int = 0
 
     proposed: ProposedPatchBatch | None = None
     last_review: PatchReview | None = None
