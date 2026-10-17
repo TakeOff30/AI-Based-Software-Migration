@@ -125,3 +125,13 @@ def test_subagents_get_the_java_frames_of_the_top_failures():
     summary = summarize_test_snapshot(snapshot)
 
     assert any("DependentParam.java:61" in str(entry.get("traceback", "")) for entry in summary["failures"])
+
+
+def test_a_test_compile_error_in_one_module_is_named_when_other_modules_ran():
+    from graph.utils import build_test_run_snapshot, build_test_run_summary
+
+    raw = COMPILE.replace("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0", "Tests run: 178, Failures: 0, Errors: 1, Skipped: 1")
+    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": raw})
+
+    assert build_test_run_summary(snapshot) == (
+        "2 compiler error(s) kept a module's tests from running; 177 test(s) ran in the other modules.")

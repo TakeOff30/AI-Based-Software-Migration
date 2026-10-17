@@ -410,6 +410,9 @@ def _suite_summary(snapshot: TestRunSnapshot) -> str:
         return "Test run timed out."
     if snapshot.failure_kind == "error":
         return "Test command failed to run."
+    if snapshot.build_tool == "maven" and snapshot.collection_errors:
+        return (f"{snapshot.collection_errors} compiler error(s) kept a module's tests from running; "
+                f"{snapshot.total_tests} test(s) ran in the other modules.")
     if snapshot.failed_tests:
         return f"{snapshot.failed_tests} of {snapshot.total_tests} test(s) failed."
     if snapshot.total_tests == 0:
