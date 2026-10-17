@@ -36,12 +36,14 @@ from utils.agent_utils import (
     tool_call_repair_human_message,
 )
 from utils.budget_tracker import (
-    TEST_SUMMARY_MAX_CHARS,
     BudgetExceeded,
+    BudgetLimits,
     BudgetTracker,
+    NoProgress,
     format_budget_log_block,
     load_budget_limits,
     outcome_from_budget_exc,
+    test_summary,
 )
 from utils import (
     log_agent_final_response,
@@ -160,13 +162,20 @@ def _baseline_failure_summary(board: Blackboard) -> dict[str, Any] | None:
                 "test_id": item.test_id,
             }
         )
-    tail = baseline.raw_output_tail.strip()
+    tail = (baseline.feedback_tail or baseline.raw_output_tail).strip()
+    summary: dict[str, Any] = {"failure_kind": baseline.failure_kind}
+    if baseline.oracle is not None:
+        summary["oracle"] = {
+            "passed": baseline.oracle.passed,
+            "failed": baseline.oracle.failed,
+            "failing_ids": baseline.oracle.failing_ids,
+        }
     return {
-        "failure_kind": baseline.failure_kind,
+        **summary,
         "failed_tests": baseline.failed_tests,
         "collection_errors": baseline.collection_errors,
         "failures": failures,
-        "output_tail": tail[:800] if tail else None,
+        "output_tail": tail[-800:] if tail else None,
     }
 
 def orchestrator_num_predict() -> int | None:
@@ -190,7 +199,7 @@ def pending_work(board: Blackboard) -> str | None:
     verdict and is respected; everything else with budget left is unfinished.
     """
     review = board.last_review
-    if review is not None and review.batch_decision == "abort":
+    if (review is not None and review.batch_decision == "abort") or board.stop_reason:
         return None
     proposed = board.proposed
     if proposed is not None and proposed.patches and (review is None or board.reviewer_rounds == 0):
@@ -230,21 +239,19 @@ def build_resume_message(board: Blackboard, reason: str) -> str:
 def _substitution_task(spec) -> dict[str, Any]:
     """The developer's replacement decision, stated to the orchestrator for a substitution.
 
-    A version upgrade adds nothing, so its message stays as before (and benchmark runs
-    stay comparable); for a substitution the pairing is the task itself.
+    Only what the code must move to: the replaced and the replacing libraries, and the packages the
+    replacement makes direct dependencies. The transitive additions and removals of the SBOM diff (33
+    packages for dspy) are no task. A version upgrade adds nothing, so its message stays as before.
     """
     if spec.migration_type != "substitution":
         return {}
-    diff = spec.sbom_diff
     return {
         "migration_task": {
             "type": "substitution",
             "replace": list(spec.source_libraries),
             "with": list(spec.target_libraries),
-            "added": dict(diff.added),
-            "now_direct": dict(diff.promoted),
-            "removed": dict(diff.removed),
-            "upgraded": {name: f"{c.from_version} -> {c.to_version}" for name, c in diff.upgraded.items()},
+            "target_versions": spec.target_library_versions(),
+            "now_direct": dict(spec.sbom_diff.promoted),
         }
     }
 
@@ -274,15 +281,15 @@ def _import_statement(board: Blackboard, libraries: list[str]) -> str:
     )
 
 
-def build_orchestrator_initial_message(board: Blackboard) -> str:
-    """Seed prompt with spec summary; run_* tools build task JSON and accept orchestrator instructions."""
+def build_orchestrator_initial_message(board: Blackboard, limits: BudgetLimits | None = None) -> str:
+    """Seed prompt with spec summary and budget; run_* tools build task JSON and accept orchestrator instructions."""
     spec = board.spec
+    summary: dict[str, Any] = {"target_repo_path": str(spec.target_repo_path)}
+    if spec.migration_type != "substitution":
+        summary["changed_packages"] = sorted(spec.sbom_diff.all_changed_packages)
     payload = {
-        "migration_spec_summary": {
-            "target_repo_path": str(spec.target_repo_path),
-            "changed_packages": sorted(spec.sbom_diff.all_changed_packages),
-            "max_retries": spec.max_retries,
-        },
+        "migration_spec_summary": summary,
+        "budget": BudgetTracker(board, limits or load_budget_limits()).status(),
         **_substitution_task(spec),
         **_target_library(board),
         "baseline_passed": board.baseline.passed if board.baseline else None,
@@ -299,6 +306,11 @@ def build_orchestrator_initial_message(board: Blackboard) -> str:
             "them, re-scans the patched tree and runs tests before returning. Use the returned "
             "passed/summary/next_action fields and validation.rescan.remaining_removed to decide "
             "the next step — do not run tests yourself."
+        ),
+        "budget_guidance": (
+            "Every run_* result carries `budget`. A fixer round is capped at next_fixer_round_cap calls; "
+            "run_fixer is refused when only the reserve for one patch review is left, and the run stops "
+            "after no_progress_rounds test rounds in a row without a new oracle pass."
         ),
         "handoff_guidance": (
             "Each run_* subagent tool accepts orchestrator_instructions: a thorough brief with "
@@ -338,7 +350,7 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
+            test_summary=test_summary(board),
         )
     if (
         tests_passed
@@ -360,10 +372,14 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
             output_tokens=board.output_tokens,
             llm_calls_limit=limits.llm_calls_limit,
             fixer_iterations_limit=limits.fixer_iterations_limit,
-            test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
+            test_summary=test_summary(board),
         )
     reason = "Orchestrator finished without passing tests and approved patch review."
-    if review and review.batch_decision == "revise":
+    budget_exceeded = None
+    if board.stop_reason == "llm_reserve":
+        reason = "Only the LLM calls reserved for a patch review were left; no fixer round could start."
+        budget_exceeded = "llm_calls"
+    elif review and review.batch_decision == "revise":
         if board.review_bypassed and last_test and not last_test.passed:
             reason = "Patch review requested revise; budget fallback apply ran but tests still failed."
         elif board.review_bypassed:
@@ -384,9 +400,10 @@ def derive_migration_outcome(board: Blackboard, *, abort_reason: str | None = No
         llm_calls=board.llm_calls,
         input_tokens=board.input_tokens,
         output_tokens=board.output_tokens,
+        budget_exceeded=budget_exceeded,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
-        test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
+        test_summary=test_summary(board),
     )
 
 
@@ -446,7 +463,7 @@ def run_deep_orchestrator_node(
     callbacks = build_pipeline_callbacks(budget_tracker=tracker, board=board)
     callbacks += list(((config or {}).get("configurable") or {}).get("study_callbacks") or [])
     agent = build_orchestrator_agent(board, tracker, callbacks=callbacks)
-    user_message = build_orchestrator_initial_message(board)
+    user_message = build_orchestrator_initial_message(board, limits)
     log_pipeline_section("deep_orchestrator", phase="start")
     log_write("  [deep_orchestrator] Starting migration orchestrator agent...")
     started_config: dict[str, Any] = {
@@ -488,6 +505,14 @@ def run_deep_orchestrator_node(
         outcome = derive_migration_outcome(board)
         if outcome.status != "success":
             outcome = outcome_from_budget_exc(exc)
+        log_write(format_budget_log_block(board, limits))
+        return {
+            "blackboard": board.model_dump(mode="json"),
+            "outcome": outcome.model_dump(mode="json"),
+        }
+    except NoProgress as exc:
+        log_agent_invoke_error("migration_orchestrator", started_at, exc)
+        outcome = derive_migration_outcome(board, abort_reason=str(exc)).model_copy(update={"stop_reason": "no_progress"})
         log_write(format_budget_log_block(board, limits))
         return {
             "blackboard": board.model_dump(mode="json"),

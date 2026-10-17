@@ -92,6 +92,7 @@ def build_fixer_task(
     board: Blackboard,
     *,
     orchestrator_instructions: str | None = None,
+    round_call_cap: int | None = None,
 ) -> str:
     """Task brief passed to ``task(name='fixer-agent', task=...)``.
 
@@ -119,6 +120,7 @@ def build_fixer_task(
         "baseline": baseline_payload,
         "wave_id": board.wave + 1,
         "orchestrator_instructions": orchestrator_instructions,
+        "round_call_cap": round_call_cap,
     }
     return json.dumps(payload, indent=2, default=str)
 

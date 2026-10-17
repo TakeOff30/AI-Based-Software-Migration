@@ -17,3 +17,7 @@ class MigrationOutcome(BaseModel):
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
     test_summary: str | None = None
+    #: Why the pipeline stopped itself before its budget ran out ("no_progress": the oracle stopped improving).
+    stop_reason: Literal["no_progress"] | None = None
+    #: The subagent that was running when the budget ran out, if any.
+    running_subagent: str | None = None

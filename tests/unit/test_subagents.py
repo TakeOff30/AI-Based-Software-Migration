@@ -558,7 +558,7 @@ def test_propose_patches_message_leads_with_instructions_and_ends_with_the_basel
             received.append(inputs["messages"][0]["content"])
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     state = {
         "migration_spec": {"target_repo_path": "/tmp/target"},
         "orchestrator_instructions": "Patch yaml.load calls",
@@ -832,7 +832,7 @@ def test_a_retry_pass_tells_the_fixer_its_previous_pass_made_no_edit(monkeypatch
             received.append(inputs["messages"][0]["content"])
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     state = {
         "migration_spec": {"target_repo_path": "/tmp/target"},
         "orchestrator_instructions": "Patch yaml.load calls",
@@ -866,7 +866,7 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
                 )
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     monkeypatch.setattr(fixer_graph, "invoke_with_provider_retry", lambda call: call())
     state = {"migration_spec": {"target_repo_path": "/tmp/target"}, "subgraph_pass": 1}
 

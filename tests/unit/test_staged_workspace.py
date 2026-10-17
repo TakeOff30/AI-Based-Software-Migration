@@ -148,7 +148,7 @@ def test_the_fixer_graph_turns_a_carried_over_batch_into_the_next_batch(tmp_path
         def stream(self, inputs, _config, *, stream_mode=None):
             yield {"messages": [HumanMessage(content="task"), AIMessage(content="nothing else to change")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda workspace: _AgentThatStops())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda workspace, _cap=None: _AgentThatStops())
     task = {"migration_spec": {"target_repo_path": str(tmp_path)}, "wave_id": 2, "carry_over": [{"file_path": patch.file_path, "unified_diff": patch.unified_diff}]}
 
     result = fixer_graph.compile_fixer_graph().invoke({"messages": [HumanMessage(content=json.dumps(task))]})

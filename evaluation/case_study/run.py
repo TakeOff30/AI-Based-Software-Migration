@@ -95,6 +95,14 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # The benchmark's 5 fixer rounds fit one-file tasks; on certbot (194 uses in 8 files) a
     # round covered about one file. The call budget above stays the bound on cost.
     "MAX_FIXER_ITERATIONS": "20",
+    # The first dspy run spent ~120 calls per fixer round and started its fifth round with 47 calls left,
+    # which ended with nothing to review. A round now stops at this many calls and is made to edit; no round
+    # starts unless one patch review (the dearest so far, else the estimate) plus the margin stays available.
+    "FIXER_ROUND_MAX_CALLS": "60",
+    "REVIEWER_ESTIMATE_CALLS": "15",
+    "LLM_RESERVE_MARGIN_CALLS": "10",
+    # Test rounds in a row without a new oracle pass after which the run stops as `no_progress`.
+    "NO_PROGRESS_ROUNDS": "3",
     # ddgs 9.16 has no bing or yandex engine any more; naming them made it search "auto"
     # (Wikipedia first). From this host Yahoo answered 5 of 5 queries, DuckDuckGo 1 of 5,
     # Brave, Google, Mojeek and Startpage none. Engines also block a burst of queries.

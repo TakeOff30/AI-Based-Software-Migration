@@ -670,6 +670,8 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
         snapshot = build_test_run_snapshot(test_result)
         raw = str(test_result.get("raw_output") or test_result.get("message") or "")
     board.last_test = snapshot
+    if snapshot.oracle is not None:
+        board.oracle_passes.append(snapshot.oracle.passed)
     emit_test_run(snapshot, raw)
     return snapshot
 

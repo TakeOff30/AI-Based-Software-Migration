@@ -39,6 +39,15 @@ class Blackboard(BaseModel):
     test_edit_log: list[TestEditRecord] = Field(default_factory=list)
 
     fixer_directives: str | None = None
+    #: Model calls of each fixer round and of each patch review, measured by the orchestrator's tools.
+    fixer_round_calls: list[int] = Field(default_factory=list)
+    reviewer_pass_calls: list[int] = Field(default_factory=list)
+    #: Oracle tests passed in each test round, in order (rounds whose output has an oracle section).
+    oracle_passes: list[int] = Field(default_factory=list)
+    #: The `run_*` subagent running right now; recorded on an abort.
+    running_subagent: str | None = None
+    #: Set when the pipeline refused more work: "llm_reserve" (only the review reserve was left).
+    stop_reason: str | None = None
     review_bypassed: bool = False
     wave: int = 0
     reviewer_rounds: int = 0

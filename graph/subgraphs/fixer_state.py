@@ -30,3 +30,7 @@ class FixerGraphState(TypedDict, total=False):
     wave_id: int
     subgraph_pass: int
     max_subgraph_retries: int
+    #: Model calls the whole round may make (all passes); None leaves the round uncapped.
+    round_call_cap: int | None
+    round_calls_used: int
+    round_cap_hit: bool

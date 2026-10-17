@@ -74,6 +74,7 @@ TERMINATION_REASONS = (
     "pipeline_abort",
     "max_retries",
     "llm_budget",
+    "no_progress",
     "recursion_limit",
     "test_timeout",
     "llm_timeout",
@@ -143,6 +144,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
     result = outcome.outcome
     if result.status == "success":
         return "success"
+    if result.stop_reason == "no_progress":
+        return "no_progress"
     if result.budget_exceeded == "fixer_iterations":
         return "max_retries"
     if result.budget_exceeded == "llm_calls":

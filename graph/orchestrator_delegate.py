@@ -379,8 +379,12 @@ def invoke_fixer(
     *,
     orchestrator_instructions: str | None = None,
     callbacks: list[BaseCallbackHandler] | None = None,
+    round_call_cap: int | None = None,
 ) -> dict[str, Any]:
-    """Run fixer-agent subgraph and merge ProposedPatchBatch onto the blackboard."""
+    """Run fixer-agent subgraph and merge ProposedPatchBatch onto the blackboard.
+
+    `round_call_cap` bounds the round's model calls; the fixer is told the number and ends with edits.
+    """
     graph = compile_fixer_graph(tracker)
     config = _invoke_config(
         tracker,
@@ -388,7 +392,9 @@ def invoke_fixer(
         agent_name=FIXER_AGENT_NAME,
         callbacks=callbacks,
     )
-    task_json = build_fixer_task(board, orchestrator_instructions=orchestrator_instructions)
+    task_json = build_fixer_task(
+        board, orchestrator_instructions=orchestrator_instructions, round_call_cap=round_call_cap
+    )
     result = graph.invoke(
         {"messages": [_task_message(task_json)]},
         config,

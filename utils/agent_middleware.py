@@ -213,3 +213,42 @@ class OfferedTools(AgentMiddleware):
 
     def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         return handler(request.override(tools=[t for t in request.tools if _tool_name(t) in self.names]))
+
+
+class ModelCallCap(AgentMiddleware):
+    """End an agent's loop once it has made `limit - held_back` model calls; a repair turn may use the rest.
+
+    ```
+    before each model call:
+        calls so far >= allowed  -> end the loop with a note; `hit` is set
+        else                     -> count the call
+    allowed = limit - held_back, or limit once `repairing` is set
+    ```
+
+    The fixer's round cap: the first dspy run spent ~120 calls per round and its last round started with 47
+    calls left and ended with nothing. The calls held back let the step-cap repair turn turn what was read
+    into edits. One instance spans a whole round (retry passes and the repair turn included).
+    """
+
+    def __init__(self, limit: int, *, held_back: int = 0) -> None:
+        super().__init__()
+        self.limit = limit
+        self.held_back = min(held_back, max(limit - 1, 0))
+        self.calls = 0
+        self.hit = False
+        self.repairing = False
+
+    @property
+    def allowed(self) -> int:
+        return self.limit if self.repairing else self.limit - self.held_back
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
+        if self.calls >= self.allowed:
+            self.hit = True
+            return {
+                "jump_to": "end",
+                "messages": [AIMessage(content=f"Stopped: this round's {self.limit} model calls are used up.")],
+            }
+        self.calls += 1
+        return None

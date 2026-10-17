@@ -174,11 +174,10 @@ def test_substitution_tells_the_orchestrator_what_replaces_what():
         "type": "substitution",
         "replace": ["requests", "requests-oauthlib"],
         "with": ["httpx", "oauthlib"],
-        "added": {"httpx": "0.28.1"},
+        "target_versions": {"httpx": "0.28.1"},
         "now_direct": {},
-        "removed": {"requests": "2.34.2", "requests-oauthlib": "2.0.0"},
-        "upgraded": {},
     }
+    assert "changed_packages" not in payload["migration_spec_summary"]
 
 
 def test_a_version_upgrade_keeps_the_original_orchestrator_message():
