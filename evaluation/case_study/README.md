@@ -341,6 +341,14 @@ every call to it is unresolved, so `R_pre`, `R_post` and the pipeline's own scan
 tree whose root pom declares the removed libraries again (`utils/maven_scan_copy.py`), without the
 Maven wrapper, which would bypass the mirror. The case-study image has Maven for this.
 
+A Java test file that still references the removed library does not fail alone, as a Python test
+file does: it stops its module's test sources from compiling, so every test of that module fails and
+counts against the regression set. The source-touching files must therefore be migrated (as harness
+code, under the test-edit gate) for any regression-free result. Of the developers' own edits to
+dolphinscheduler's 9 fastjson test files, the gate accepts 7; it rejects `JSONUtilsTest` (a removed
+test, changed inputs: Jackson refuses the trailing comma fastjson accepted) and `HttpUtilsTest` (a
+changed assert), which are oracle changes.
+
 The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
 located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`
 for that), and its target-library node reads a Maven target in the image: version from the dependency
@@ -520,7 +528,7 @@ baseline tests in the subject image             -> baseline_tests.txt, as for th
 image = the study's subject image + the pinned CLI  (gemini_cli/Dockerfile; tag <subject image>_gemini_cli)
 gemini -p <task> -m <model> --yolo --sandbox=false -o stream-json
                                                   named container, target mounted at the workdir
-    test command = harness wrapper: the test-edit verdicts first, then the suite under `timeout 900`
+    test command = harness wrapper: the test-edit verdicts first, then the suite under `timeout <test_timeout_s>`
 timeout -> docker kill the container               termination `cli_timeout` (not rerun)
 finally: trace, test rounds, test edits through TestEditGate
 declared tools must not include invoke_agent, activate_skill, enter_plan_mode, else harness_error
@@ -579,7 +587,7 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
 - **Test edits.** The CLI can edit any file. The test command it is given is a wrapper
   (`/opt/case_study_cli/run_tests.sh`, mounted read-only): it asks the harness, through a folder
   mounted at `/tmp/case_study_checks`, to check every changed test file with the same `TestEditGate`
-  without applying anything, prints the verdicts, then runs the suite under `timeout 900`. After the
+  without applying anything, prints the verdicts, then runs the suite under `timeout <test_timeout_s>` (the subject's, as the pipeline's rounds). After the
   run, every test file changed since the baseline commit (also when the CLI committed it) goes
   through the gate: oracle-safe harness edits stay, the rest are restored, a deleted test file is
   restored and recorded as rejected, and a changed binary test file is compared as bytes and restored.

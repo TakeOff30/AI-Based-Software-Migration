@@ -9,7 +9,7 @@ image = the study's subject image + pinned CLI       (gemini_cli/Dockerfile), it
 gemini -p <task> --yolo --sandbox=false -o stream-json   in a named container, settings and policy below
     the task names a wrapper test command: it first asks the harness to check the changed test files
     (the same TestEditGate, without applying anything) and prints the verdicts, then runs the suite
-    under `timeout 900`
+    under `timeout <the subject's test_timeout_s>`
 timeout -> docker kill the container; the run ends as `cli_timeout`
 finally: trace records, test rounds, test edits through TestEditGate (whatever the exit)
 llm_call records: main-agent calls from the session log (deduplicated by message id, thinking counted
@@ -73,7 +73,7 @@ EXCLUDED_TOOLS = ("invoke_agent", "activate_skill", "enter_plan_mode")
 HARNESS_DIR = "/opt/case_study_cli"
 CHECKS_DIR = "/tmp/case_study_checks"
 TEST_WRAPPER = f"{HARNESS_DIR}/run_tests.sh"
-#: Seconds one test run of the CLI may take, as the pipeline's test rounds (`test_timeout_s` of dspy).
+#: Seconds one test run of the CLI may take when the subject sets none; otherwise its `test_timeout_s`, as the pipeline's rounds.
 TEST_RUN_TIMEOUT_S = 900
 POLICY_FILE = "case_study.toml"
 POLICY = """# Frozen for the case study: shell commands, redirection included, run without asking under yolo.
@@ -411,7 +411,7 @@ class GeminiCliHarness:
         (artifacts / "task.txt").write_text(task, encoding="utf-8")
         harness = artifacts / "harness"
         harness.mkdir(exist_ok=True)
-        (harness / "run_tests.sh").write_text(test_wrapper_script(self._subject.build.test_command), encoding="utf-8")
+        (harness / "run_tests.sh").write_text(test_wrapper_script(self._subject.build.test_command, self._subject.build.test_timeout_s or TEST_RUN_TIMEOUT_S), encoding="utf-8")
         return harness
 
     def _run_cli(self, spec: MigrationSpec, artifacts: Path, image: str, task: str) -> tuple[int | None, list[str], bool]:
