@@ -55,6 +55,13 @@ class MigrationSpec(BaseModel):
     # requests-oauthlib -> httpx + oauthlib. The orchestrator is told this pairing.
     source_libraries: list[str] = Field(default_factory=list)
     target_libraries: list[str] = Field(default_factory=list)
+
+    # Import roots of the target libraries as installed (any-llm-sdk -> any_llm), resolved from the
+    # distribution's top_level.txt / RECORD in the test image; empty when nobody resolved them.
+    target_import_roots: list[str] = Field(default_factory=list)
+
+    # Repo-relative paths (files or directories) the test-edit gate refuses under every policy.
+    protected_test_paths: list[str] = Field(default_factory=list)
     
     @model_validator(mode="after")
     def scan_paths_stay_inside_the_repository(self) -> "MigrationSpec":

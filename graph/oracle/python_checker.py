@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import builtins
-from math import prod
 
 from graph.oracle.base import (
     HOLE,
@@ -15,6 +14,7 @@ from graph.oracle.base import (
     TestOracle,
     builtin_type,
     other_type,
+    replacement_type,
 )
 
 MODULE_SCOPE = "<module>"
@@ -138,7 +138,9 @@ class _Fingerprinter:
         if origin is None:
             return builtin_type(dotted) if _is_builtin_exception(dotted) else other_type(dotted)
         qualified = f"{origin}.{rest}" if rest else origin
-        return LIBRARY_TYPE if self._checker.is_library_name(qualified) else other_type(qualified)
+        if self._checker.is_library_name(qualified):
+            return LIBRARY_TYPE
+        return replacement_type(qualified) if self._checker.is_replacement_name(qualified) else other_type(qualified)
 
     def assertion(self, node: ast.AST) -> str | None:
         if isinstance(node, ast.Assert):
@@ -157,6 +159,10 @@ class _Fingerprinter:
 
 
 class PythonOracleChecker(OracleChecker):
+    #: A specific builtin is an allowed replacement (`requests.Timeout` -> `TimeoutError`); the catch-alls
+    #: `Exception` and `BaseException` are not, since they would make the assert hold for any error.
+    replacement_pattern = r"(?:⟨LIB⟩|⟨TARGET:[^⟩]*⟩|⟨BUILTIN:(?!(?:Exception|BaseException)⟩)[^⟩]*⟩)"
+
     def extract(self, source: str) -> TestFileOracle:
         try:
             tree = ast.parse(source)
@@ -218,16 +224,14 @@ def _module_skips(tree: ast.Module) -> tuple[str, ...]:
 
 
 def _test_oracle(node: ast.FunctionDef | ast.AsyncFunctionDef, fingerprinter: _Fingerprinter) -> TestOracle:
-    cases: list[str] = []
-    case_counts: list[int] = []
+    groups: list[tuple[str, ...]] = []
     for decorator in node.decorator_list:
         if _last(_callee(decorator)) == "parametrize" and isinstance(decorator, ast.Call):
             values = _parametrize_values(decorator)
             if isinstance(values, (ast.List, ast.Tuple)):
-                cases += [fingerprinter.expr(v) for v in values.elts]
-                case_counts.append(len(values.elts))
+                groups.append(tuple(fingerprinter.expr(v) for v in values.elts))
             elif values is not None:
-                cases.append(fingerprinter.expr(values))
+                groups.append((fingerprinter.expr(values),))
     body_skips = tuple(
         f"{callee}()"
         for statement in node.body
@@ -236,8 +240,8 @@ def _test_oracle(node: ast.FunctionDef | ast.AsyncFunctionDef, fingerprinter: _F
     )
     return TestOracle(
         asserts=_assert_fingerprints(node, fingerprinter),
-        cases=tuple(cases),
-        case_count=prod(case_counts) if case_counts else 1,
+        cases=tuple(case for group in groups for case in group),
+        case_groups=tuple(groups),
         skips=(*_decorator_skips(node), *body_skips),
     )
 

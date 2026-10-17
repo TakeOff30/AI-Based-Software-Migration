@@ -29,6 +29,16 @@ _EXCLUDED_BY_ECOSYSTEM: dict[str, frozenset[str]] = {
 _JAVA_TEST_STEM_SUFFIXES = ("Test", "Tests", "TestCase", "IT")
 
 
+def excluded_dir_names(ecosystem: str) -> frozenset[str]:
+    """Directory names that never hold migration targets (dependency trees, build output, VCS)."""
+    return _EXCLUDED_BY_ECOSYSTEM[ecosystem]
+
+
+def is_git_path(path: str | PurePath) -> bool:
+    """Inside a `.git` directory: repository history, which no agent reads or writes."""
+    return ".git" in PurePath(path).parts
+
+
 def _java_test_name(name: str) -> bool:
     stem = name[: -len(".java")] if name.endswith(".java") else name
     return stem.startswith("Test") or stem.endswith(_JAVA_TEST_STEM_SUFFIXES)

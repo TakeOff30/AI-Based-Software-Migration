@@ -29,8 +29,12 @@ class ItemRepositoryTest {
 """
 
 
-def _reasons(before: str, after: str, prefixes: tuple[str, ...] = ("javax.persistence",)) -> list[str]:
-    return [v.reason for v in checker_for("maven", library_prefixes=prefixes).compare(before, after)]
+def _reasons(
+    before: str, after: str, prefixes: tuple[str, ...] = ("javax.persistence",),
+    replacements: tuple[str, ...] = ("jakarta.persistence",),
+) -> list[str]:
+    checker = checker_for("maven", library_prefixes=prefixes, replacement_prefixes=replacements)
+    return [v.reason for v in checker.compare(before, after)]
 
 
 def test_accepts_javax_to_jakarta_harness_migration():
@@ -38,6 +42,13 @@ def test_accepts_javax_to_jakarta_harness_migration():
         "item.getName()", "item.name()"
     )
     assert _reasons(BEFORE, after) == []
+
+
+def test_rejects_library_exception_swapped_for_a_type_outside_the_replacements():
+    after = BEFORE.replace("javax.persistence.EntityNotFoundException", "com.acme.testing.FakeNotFound").replace(
+        "assertThrows(EntityNotFoundException.class", "assertThrows(FakeNotFound.class"
+    )
+    assert _reasons(BEFORE, after) == ["assert_changed"]
 
 
 def test_accepts_added_assert():
@@ -114,7 +125,7 @@ def test_rejects_removed_test():
         "        assertThrows(EntityNotFoundException.class, () -> repo(1L).find(99L));\n    }\n",
         "",
     )
-    assert _reasons(BEFORE, after) == ["test_removed", "test_count_decreased"]
+    assert _reasons(BEFORE, after) == ["test_removed"]
 
 
 def test_rejects_renamed_test():
@@ -127,7 +138,7 @@ def test_counts_junit3_methods_as_tests():
         public void testAdd() { assertEquals(2, 1 + 1); }
     }
     """
-    assert _reasons(before, before.replace("testAdd", "checkAdd")) == ["test_removed", "test_count_decreased"]
+    assert _reasons(before, before.replace("testAdd", "checkAdd")) == ["test_removed"]
 
 
 def test_rejects_fewer_csv_cases():
@@ -139,7 +150,7 @@ def test_rejects_fewer_csv_cases():
     }
     """
     after = before.replace(', "3,9"', "")
-    assert _reasons(before, after) == ["test_data_changed", "test_count_decreased"]
+    assert _reasons(before, after) == ["test_data_changed", "node_ids_missing"]
 
 
 def test_rejects_changed_value_source():

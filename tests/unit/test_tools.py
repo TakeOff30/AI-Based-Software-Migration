@@ -241,6 +241,13 @@ class TestWriteFile:
         assert result["status"] == "error"
         assert not dest.exists()
 
+    def test_refuses_to_write_git_metadata(self, source_target_dirs):
+        source, target = source_target_dirs
+        dest = target / ".git" / "config"
+        result = write_file(str(dest), "[core]", str(source))
+        assert result["status"] == "error"
+        assert not dest.exists()
+
     def test_path_traversal_cannot_bypass_source_guard(self, source_target_dirs):
         source, target = source_target_dirs
         traversal = str(target / ".." / "source" / "client.py")
