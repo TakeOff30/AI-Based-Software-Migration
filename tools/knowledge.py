@@ -2,11 +2,18 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 import os
+import re
 import httpx
+import primp
 from bs4 import BeautifulSoup
-from ddgs import DDGS
-from tools.page_text import page_text, raw_source_url
-from tools.search_backend import active_backend, canonical_url
+from tools.page_text import meta_refresh_target, raw_source_url, readable_text
+from tools.search_backend import (
+    NotRecorded,
+    SearchUnavailable,
+    active_backend,
+    canonical_url,
+    fetch_unless_none,
+)
 from utils.agent_utils import tool_guard
 
 
@@ -161,6 +168,41 @@ def fetch_changelog(
     }
 
 
+_RELEASE_SOURCE = "pypi_release"
+
+
+def fetch_release_docs(package_name: str, version: str) -> dict[str, Any]:
+    """README (`description`) and project links of one release, from PyPI's versioned JSON.
+
+    The unversioned `/pypi/<name>/json` describes the newest release: any-llm-sdk 1.37.0 when
+    the project pins 1.12.1. Raises when PyPI cannot be read, so a failure is never recorded.
+    """
+
+    def fetch() -> dict[str, Any]:
+        response = httpx.get(f"https://pypi.org/pypi/{package_name}/{version}/json", follow_redirects=True, timeout=10.0)
+        response.raise_for_status()
+        info = response.json().get("info") or {}
+        return {
+            "version": info.get("version") or version,
+            "summary": info.get("summary") or "",
+            "description": info.get("description") or "",
+            "description_content_type": info.get("description_content_type") or "",
+            "project_urls": info.get("project_urls") or {},
+        }
+
+    return _cached(_RELEASE_SOURCE, f"{package_name}@{version}", fetch)
+
+
+_NOT_DOCUMENTATION = re.compile(r"issue|bug|tracker|fund|sponsor|donat|chat|discord|slack|twitter|forum", re.IGNORECASE)
+
+
+def release_doc_urls(package_name: str, version: str, project_urls: dict[str, str]) -> list[str]:
+    """The release's PyPI page, then its documentation, home and repository links, without repeats."""
+    links = [url for label, url in project_urls.items() if not _NOT_DOCUMENTATION.search(label)]
+    urls = [f"https://pypi.org/project/{package_name}/{version}/", *links]
+    return list(dict.fromkeys(url for url in urls if isinstance(url, str) and url.startswith("http")))
+
+
 @tool_guard
 def web_search(query: str, max_results: int = 5) -> dict:
     """
@@ -178,7 +220,9 @@ def web_search(query: str, max_results: int = 5) -> dict:
         query: Search query string.
         max_results: Maximum number of results to return. Default 5.
 
-    Returns:
+    Returns ``status`` ``success`` (possibly with no results), ``unavailable`` (every engine
+    blocked this host or failed to answer), ``timeout``, ``not_recorded`` (a replay run's
+    snapshot lacks the query) or ``error``:
         {
           "status": "success",
           "results": [
@@ -200,9 +244,13 @@ def web_search(query: str, max_results: int = 5) -> dict:
         )
     except DeadlineExceeded:
         return {
-            "status": "error",
+            "status": "timeout",
             "message": f"Search timed out after {lookup_timeout_seconds():.0f}s; proceed without it.",
         }
+    except SearchUnavailable as e:
+        return {"status": "unavailable", "message": f"No search engine answered: {e}"}
+    except NotRecorded:
+        return {"status": "not_recorded", "message": "This query is not in the recorded snapshot; use another one."}
     except Exception as e:
         return {"status": "error", "message": f"Search failed: {e}"}
 
@@ -230,23 +278,46 @@ def page_window(text: str, start_line: int = 1) -> dict[str, Any]:
     return window
 
 
-def _fetch_page_text(url: str) -> str | None:
+@dataclass(frozen=True)
+class FetchedPage:
+    url: str
+    body: str
+    content_type: str
+
+
+def _http_get(url: str) -> FetchedPage | None:
+    """GET with a browser fingerprint, which documentation hosts behind bot protection accept."""
+    client = primp.Client(impersonate="random", impersonate_os="random", timeout=20, follow_redirects=True)
+    response = client.get(url)
+    if response.status_code != 200:
+        return None
+    headers = {key.lower(): value for key, value in (response.headers or {}).items()}
+    return FetchedPage(url=str(response.url or url), body=response.text, content_type=headers.get("content-type", ""))
+
+
+#: Meta-refresh redirects followed before a page counts as unreadable.
+MAX_REFRESH_HOPS = 2
+
+
+def _fetch_page_text(url: str, get: Callable[[str], FetchedPage | None] = _http_get) -> str | None:
     """The page's main text with its code blocks, or the raw file behind a GitHub file page.
 
-    None when it cannot be fetched. ddgs fetches with a browser fingerprint, which documentation
-    hosts behind bot protection accept.
+    None when it cannot be fetched. A meta-refresh redirect is followed; a body that is not HTML
+    (a raw README, JSON) is returned as it came.
     """
-    raw_url = raw_source_url(url)
-    try:
-        page = call_with_deadline(
-            lambda: DDGS(timeout=20).extract(raw_url or url, fmt="text"), seconds=lookup_timeout_seconds()
-        )
-    except Exception:  # noqa: BLE001 - any failure means the page is not available
-        return None
-    content = page.get("content")
-    if not isinstance(content, str):
-        return None
-    text = content if raw_url else page_text(content)
+    target = raw_source_url(url) or url
+    for _ in range(MAX_REFRESH_HOPS + 1):
+        try:
+            page = call_with_deadline(lambda: get(target), seconds=lookup_timeout_seconds())
+        except Exception:  # noqa: BLE001 - any failure means the page is not available
+            return None
+        if page is None:
+            return None
+        follow = meta_refresh_target(page.body, page.url) if "<meta" in page.body[:20000].lower() else None
+        if not follow or follow == target:
+            break
+        target = follow
+    text = readable_text(page.url, page.body, page.content_type)
     return text if text.strip() else None
 
 
@@ -289,8 +360,13 @@ def _find_changelog_url(project_urls: dict) -> str | None:
 
 
 def fetch_page_text(url: str) -> str | None:
-    """Main text of a web page with its code blocks, read through the lookup cache; None when unreachable."""
-    return _cached(_WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_page_text(url))
+    """Main text of a web page with its code blocks, read through the lookup cache; None when unreachable.
+
+    An unreachable page is not recorded, so a later run may read it.
+    """
+    if _config.cache is None:
+        return _fetch_page_text(url)
+    return fetch_unless_none(_config.cache, _WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_page_text(url))
 
 
 def _fetch_url_content(url: str) -> str | None:

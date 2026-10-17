@@ -57,6 +57,10 @@ class TraceRecorder:
         run_dir.mkdir(parents=True, exist_ok=True)
         self._trace_path.touch()
 
+    @property
+    def run_dir(self) -> Path:
+        return self._trace_path.parent
+
     def write_test_round(self, number: int, output: str) -> None:
         (self._trace_path.parent / f"test_round{number}.txt").write_text(output, encoding="utf-8")
 
@@ -173,6 +177,11 @@ class TraceCallbackHandler(BaseCallbackHandler):
         self._test_run_output: str | None = None
 
     # -- attribution helpers ------------------------------------------------
+
+    @property
+    def recorder(self) -> TraceRecorder:
+        """For a harness that records its own calls (Gemini CLI) rather than through callbacks."""
+        return self._recorder
 
     def _remember(self, run_id: UUID, parent_run_id: UUID | None) -> None:
         self._parents[run_id] = parent_run_id

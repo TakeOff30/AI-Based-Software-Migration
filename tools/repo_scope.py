@@ -11,9 +11,11 @@ from langchain_core.tools import StructuredTool
 
 from tools import diff_tools, filesystem
 from utils.agent_utils import tool_guard
+from utils.source_paths import is_git_path
 
 SCOPE_NOTE = (
-    "Paths are absolute or relative to the task repository; paths outside it are refused."
+    "Paths are absolute or relative to the task repository; paths outside it, and its .git "
+    "directory, are refused."
 )
 
 
@@ -22,20 +24,31 @@ class RepoScopedFileTools:
 
     Unconfined, the fixer read /etc/passwd and /proc/self/environ (the process
     environment, API keys included) while it searched for a clone that had been deleted.
+    `.git` is refused too: the repository's history must not reach the agents.
     """
 
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root).resolve()
 
     def resolve(self, path: str) -> Path | None:
-        """The real path (symlinks followed) when it lies inside the repository, else None."""
+        """The real path (symlinks followed) when it lies inside the repository and outside .git, else None."""
+        resolved = self._absolute(path).resolve()
+        if not resolved.is_relative_to(self.root) or is_git_path(resolved.relative_to(self.root)):
+            return None
+        return resolved
+
+    def _absolute(self, path: str) -> Path:
         candidate = Path(path)
-        if not candidate.is_absolute():
-            candidate = self.root / candidate
-        resolved = candidate.resolve()
-        return resolved if resolved.is_relative_to(self.root) else None
+        return candidate if candidate.is_absolute() else self.root / candidate
 
     def _outside(self, path: str) -> dict[str, Any]:
+        resolved = self._absolute(path).resolve()
+        if resolved.is_relative_to(self.root) and is_git_path(resolved.relative_to(self.root)):
+            return {
+                "status": "error",
+                "reason": "git_metadata",
+                "message": f"{path} is inside the repository's .git directory, which is not part of the task.",
+            }
         return {
             "status": "error",
             "reason": "outside_repository",
@@ -48,7 +61,11 @@ class RepoScopedFileTools:
         resolved = self.resolve(directory)
         if resolved is None:
             return self._outside(directory)
-        return filesystem.list_files(str(resolved))
+        listing = filesystem.list_files(str(resolved))
+        if listing.get("status") == "success" and ".git/" in listing["directories"]:
+            listing["directories"].remove(".git/")
+            listing["total"] -= 1
+        return listing
 
     @tool_guard
     def read_file(self, file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
@@ -71,7 +88,11 @@ class RepoScopedFileTools:
         resolved = self.resolve(directory)
         if resolved is None:
             return self._outside(directory)
-        return filesystem.grep_pattern(pattern, str(resolved), file_extensions, context_lines, max_results)
+        found = filesystem.grep_pattern(pattern, str(resolved), file_extensions, context_lines, max_results)
+        if found.get("status") == "success":
+            found["matches"] = [m for m in found["matches"] if not is_git_path(m["file_path"])]
+            found["total_matches"] = len(found["matches"])
+        return found
 
     @tool_guard
     def compute_diff(

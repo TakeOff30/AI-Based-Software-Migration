@@ -132,6 +132,10 @@ orchestrator prompt forbids them, yet with them offered Gemini 2.5 Flash-Lite se
 calls in 7 of 8 turns (0 of 8 with only the `run_*` tools and `read_blackboard_status`).
 
 `code_retrieval.distribution_for(import_root)` is the inverse of `import_name_for` (`yaml` -> `pyyaml`).
+`naive_import_name` is the name a reader guesses from the distribution (`any-llm-sdk` -> `any_llm_sdk`);
+`IMPORT_NAME_OVERRIDES` maps `any-llm-sdk` to `any_llm` as a stopgap for the CodeQL scan and for runs
+without a test environment. Where the environment is known, the pipeline reads the import roots from
+the installed distribution instead (`tools/target_inspection.py`).
 
 ## Test and source paths (`source_paths.py`)
 

@@ -8,6 +8,8 @@ thresholds frozen in the study configuration, so it cannot bend to expectations.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -41,6 +43,9 @@ class MigrationSection(BaseModel):
     #: "harness_only" lets the migrator edit test setup that imports the outgoing library;
     #: the pipeline reverts any edit to test names, asserts, expected values or skips.
     test_edit_policy: Literal["forbid", "harness_only"] = "forbid"
+    #: Repo-relative files or directories no agent may edit under any policy (the test-edit gate
+    #: refuses them, the runner restores them before scoring).
+    protected_test_paths: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def substitution_names_both_libraries(self) -> "MigrationSection":
@@ -49,11 +54,10 @@ class MigrationSection(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def scope_stays_inside_the_repository(self) -> "MigrationSection":
-        for entry in self.scope:
-            path = PurePosixPath(entry)
-            if path.is_absolute() or ".." in path.parts or not path.parts:
-                raise ValueError(f"migration.scope entry {entry!r} must be a relative path inside the repository")
+    def paths_stay_inside_the_repository(self) -> "MigrationSection":
+        for field_name in ("scope", "protected_test_paths"):
+            for entry in getattr(self, field_name):
+                _require_relative(entry, f"migration.{field_name}")
         return self
 
     def in_scope(self, path: str) -> bool:
@@ -93,6 +97,12 @@ class BuildSection(BaseModel):
     #: Patches applied (`git apply -p0`) to the checkout before anything runs, e.g.
     #: a benchmark's dependency unpin and test update.
     setup_patches: list[Path] = Field(default_factory=list)
+    #: Directory of the oracle: HTTP-level tests outside the agent's tree, baked into the image at
+    #: /opt/case_study/oracle and run as their own pytest process (README §4). It holds the test
+    #: files, conftest.py, pytest.ini and node_ids.txt, the exact node ids the run must collect.
+    oracle_dir: Path | None = None
+    #: Repo-relative directory pytest runs in (a package inside a monorepo); junit node ids are relative to it.
+    test_root: str = ""
     #: Run like `test_command`, once on the base commit without the setup patches and once on
     #: the migrated tree; prints `pip list --format json`. The two lists are the environment
     #: SBOMs the security delta compares. Empty: `trivy fs`, which reads only lock files.
@@ -102,6 +112,8 @@ class BuildSection(BaseModel):
     def command_or_image(self) -> "BuildSection":
         if not self.test_command and self.dockerfile is None:
             raise ValueError("build.test_command is required when there is no dockerfile")
+        if self.test_root:
+            _require_relative(self.test_root, "build.test_root")
         return self
 
 
@@ -136,9 +148,42 @@ class Subject(BaseModel):
             update={
                 "dockerfile": resolve(self.build.dockerfile),
                 "setup_patches": [resolve(p) for p in self.build.setup_patches],
+                "oracle_dir": resolve(self.build.oracle_dir),
             }
         )
         return self.model_copy(update={"migration": migration, "build": build})
+
+    def referenced_files(self, subject_path: Path) -> list[Path]:
+        """Every file the subject's runs depend on: the TOML, Dockerfile, patches, SBOMs, oracle."""
+        files = [subject_path, self.migration.sbom_source, self.migration.sbom_target, *self.build.setup_patches]
+        if self.build.dockerfile is not None:
+            files.append(self.build.dockerfile)
+        if self.build.oracle_dir is not None:
+            files += sorted(p for p in self.build.oracle_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        return [Path(p).resolve() for p in files]
+
+    def untouched_key(self) -> str:
+        """Identity of the untouched tree: the repository at the base commit."""
+        return _digest({"repo_url": self.repo_url, "base_commit": self.base_commit})
+
+    def source_key(self) -> str:
+        """Identity of the source tree: the untouched tree plus the setup patches, by content."""
+        return _digest({"untouched": self.untouched_key(), "patches": [_file_digest(p) for p in self.build.setup_patches]})
+
+    def measurement_key(self) -> str:
+        """Inputs of R_pre and the size measurement; a change means they are recomputed."""
+        return _digest({
+            "source": self.source_key(), "ecosystem": self.ecosystem,
+            "outgoing": self.migration.outgoing, "scope": self.migration.scope,
+        })
+
+    def reference_key(self) -> str:
+        """Inputs of the reference test run on the untouched environment."""
+        dockerfile = _file_digest(self.build.dockerfile) if self.build.dockerfile else None
+        return _digest({
+            "untouched": self.untouched_key(), "dockerfile": dockerfile, "test_root": self.build.test_root,
+            "source_libraries": self.migration.outgoing,
+        })
 
     @property
     def checkout_name(self) -> str:
@@ -151,6 +196,20 @@ class Subject(BaseModel):
             SBOM.from_cyclonedx_json(self.migration.sbom_source),
             SBOM.from_cyclonedx_json(self.migration.sbom_target),
         )
+
+
+def _require_relative(entry: str, name: str) -> None:
+    path = PurePosixPath(entry)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise ValueError(f"{name} entry {entry!r} must be a relative path inside the repository")
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 class TierThresholds(BaseModel):
@@ -175,6 +234,11 @@ class SubjectMeasurement(BaseModel):
     r_size: int
     files_in_r: int
     api_breadth: int
+    #: Use sites of R that name the outgoing library on their line; the rest are reached through
+    #: data flow (`.choices`, `.data`) and are a covariate, not part of call-site recall.
+    r_direct: int | None = None
+    #: `Subject.measurement_key()` of the inputs this was measured from.
+    inputs_sha256: str | None = None
     measured_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def write(self, path: Path) -> None:

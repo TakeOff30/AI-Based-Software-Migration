@@ -9,7 +9,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
 | T1 repo search | done | cs/T1 | `evaluation/case_study/notes/repo_search.md` (pair: chemprop + anomalib, Lightning CVE-2026-58659, deps at base-commit date) |
 | T1b supply-chain repo search | done: dspy + PraisonAI subjects, smoke-tested | cs/T1b | `evaluation/case_study/notes/repo_search_supply_chain.md`, `notes/supply_chain/`, `subjects/dspy*`, `subjects/praisonai*` |
-| T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
+| T2 Gemini CLI arm + smoke tests | done (S1, S2 pass on gemini-3.8-flash) | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
 | T3 candidate retrieval | in progress | cs/T3 | |
 | T1b repo search v2 | in progress | cs/T1b | |
 | T1c TPL search v3 (Java) | done: dolphinscheduler subject (fastjson → Jackson, 113 sites, oracle 113/113); measure-only and baseline checked | cs/T1c | `evaluation/case_study/notes/repo_search_tpl_v3.md`, `notes/tpl_v3/`, `subjects/dolphinscheduler*` |
@@ -188,7 +188,10 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 - Depends on: T3 choice for that repo. T4a and T4b run in parallel.
 - Using nanobot's files as the template: `subjects/<id>.toml` (migration_type and libraries from
   the pick, `outgoing` prefixes, `scope`, `test_edit_policy`, `sbom_command`, `reference_tests`),
-  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change), SBOM pair.
+  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change, and removal of
+  agent instruction files: `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.claude/`, `.agents/`
+  — Gemini CLI auto-loads every `GEMINI.md` and the harness refuses to start it while one exists),
+  SBOM pair.
 - Verify: tests green on the untouched environment (record `reference_tests`, deselect only
   environment-drift failures with a one-line reason); baseline fails in the target environment;
   `--measure-only` gives `files_total`, `|R|`; CodeQL rows include the repo's `load_from_checkpoint`

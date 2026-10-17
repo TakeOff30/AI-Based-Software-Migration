@@ -15,6 +15,7 @@ from pathlib import Path
 from pyflakes import checker, messages
 
 from tools import diff_tools, filesystem
+from tools.installed_packages import installed_package_tools
 from tools.repo_scope import SCOPE_NOTE, RepoScopedFileTools
 from utils.agent_utils import tool_guard
 
@@ -250,5 +251,8 @@ class StagedWorkspace(RepoScopedFileTools):
             }
 
     def tools(self, *names: str):
-        """The fixer's tools: listing, budgeted windowed reads and working-copy edits."""
-        return super().tools(*(names or ("list_files", "read_file", "compute_diff")))
+        """The fixer's tools: listing, budgeted windowed reads, working-copy edits, and read-only
+        access to the installed target libraries when the run copied them out."""
+        if names:
+            return super().tools(*names)
+        return [*super().tools("list_files", "read_file", "compute_diff"), *installed_package_tools(self.root)]

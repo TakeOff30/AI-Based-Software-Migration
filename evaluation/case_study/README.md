@@ -244,37 +244,96 @@ baseline-only run.
 
 | Group | Metrics | Defined in |
 | ----- | ------- | ---------- |
-| Success | tests pass; migration complete (no residual reference, or old version gone); test count not decreasing; `landed` = all three | `CASE_STUDY_PLAN.md` §5A |
-| Localisation | call-site recall `|A ∩ R| / |R|`, file recall, missed sites, off-target edits | §4.3 |
-| Retrieval | manifest recall against the uncapped `R` | §4.3, §4.4 |
+| Success | every oracle test passes, with exactly its node ids collected, and no regression among the suite's tests that passed on the untouched environment outside the test files that reference the outgoing library (decision of 2026-10-17); `success_basis = "full_suite"` for a subject without an oracle. Secondary: the full suite passes. `outgoing_removed`: no residual reference, or old version gone. `landed` = success and outgoing removed | `CASE_STUDY_PLAN.md` §5A |
+| Localisation | call-site recall `|A ∩ R_direct| / |R_direct|` over the sites whose line names the library; flow-derived sites (`.choices`, `.data`) apart as `flow_site_recall`; file recall, missed sites, off-target edits (imports and optional-import guards excluded) | §4.3 |
+| Retrieval | manifest recall against the uncapped `R`; pipeline only | §4.3, §4.4 |
 | Completeness | residual references: CodeQL hits on the migrated tree | §4.3 |
 | Cost | tokens in / out / cached / reasoning per call, per agent, per fixer round; wall time per graph node and per orchestrator tool; USD from `prices.toml` | §7 |
 | Retry behaviour | fixer rounds, termination reason, test result of every round | §5C, RQ4 |
 | Security | vuln count, CVSS sum, EPSS sum, KEV hits, component count for source and twin; introduced, eliminated, shared; realised gain gated on `landed` | §6 |
-| Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none | §4.4 |
+| Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none; the Gemini CLI has no manifest stage, so its failures are `migrator` | §4.4 |
+| Test edits | per arm: accepted, rejected, forbidden, restored by the harness after the run, reasons, one line per verdict | §5B |
 
 ## 4. How a run works
 
 ```
 subject  = load(subjects/<id>.toml)
-source   = clone(subject.repo_url, subject.base_commit); apply(subject.build.setup_patches)
-R_pre    = codeql(source, subject.ecosystem, subject.migration.outgoing)      # uncapped
+untouched = git archive of base_commit from a full clone           # cached by hash(repo, commit)
+source    = untouched + setup patches, one commit                  # cached by hash(repo, commit, patches)
+R_pre, measured   = codeql(source), recomputed when hash(source, outgoing, scope) changes
+reference_tests   = suite on the untouched environment, by node id  # recomputed when its inputs change
 tier     = assign_tier(files_total(source), |R_pre|, study.tier_thresholds)
 
 for rep in 1..n:
-    target = copy(source); git commit                                        # diff base
-    image  = docker build(subject.build.dockerfile)                          # if any
-    freeze web_search and fetch_changelog behind the snapshot store
-    spec   = MigrationSpec(ecosystem, sbom_diff, scan_prefixes=outgoing, scan_paths=scope,
-                           test_command       = full suite,                 # baseline
-                           round_test_command = full suite, CASE_STUDY_MAXFAIL=25)   # retry rounds
-    outcome = run_pipeline(spec, callbacks=[trace], on_update=save_state_update)
-    oracle  = run full suite on target                                       # the harness, not the pipeline
-    R_post = codeql(target, ...)                                            # residual references
-    sboms  = installed packages of untouched base tree, of target           # sbom_command, else trivy fs
-    outcome.json = score(R_pre, R_post, agent.diff, manifest, baseline, oracle, sboms)
-    run.json     = identity, timestamps, termination_reason, fixer rounds, budget used
+    target = copy(source) without .git; git init; one commit           # no upstream history anywhere
+    image  = docker build(subject Dockerfile, context = case_study_support/ + checkout)
+    preflight (no LLM call yet):
+        in the image: each target distribution installed, its import roots import from its files;
+                      each source distribution gone, its import roots do not import
+        web search: one known query through the live backend
+        -> infra_fail when either fails (search only for the pipeline arm), the run stops here
+    spec   = MigrationSpec(..., target_import_roots from the preflight, protected_test_paths)
+    outcome = run_pipeline(spec) or the Gemini CLI
+    restore protected test paths and pytest configuration the agent changed   # both arms
+    suite  = run_tests.sh with CASE_STUDY_SKIP_ORACLE=1, junit -> suite.xml    # fresh container
+    oracle = run_oracle.sh, junit -> oracle.xml                                # fresh container
+    R_post = codeql(target); sboms; agent.diff = diff against the baseline SHA, new files included
+    outcome.json = score(...); run.json = identity, preflight, termination_reason, test edits
 ```
+
+Oracle or suite timeout, failed preflight, or a timed-out baseline: `infra_fail`.
+
+### The oracle
+
+The oracle is a set of HTTP-level tests per subject (`build.oracle_dir`): each runs a call site of the
+outgoing library against a local OpenAI-compatible server and asserts only on what reaches the wire,
+so the same test holds for any client library. The first dspy run showed why it must sit outside the
+agent's tree: it lived in `tests/oracle`, and the fixer's `tests/conftest.py` replaced the target
+library with a fake module that served every oracle test.
+
+```
+subjects/<id>/oracle/            test files, conftest.py, pytest.ini, fake_provider.py, node_ids.txt
+  -> oracle.stage_support        copies it, with the guard and the run scripts, to case_study_support/
+  -> Dockerfile                  COPY case_study_support/ /opt/case_study/
+run_oracle.sh:
+    install the tree (pip install -e), go offline
+    cd /opt/case_study/oracle
+    python -m pytest -c pytest.ini --rootdir=. --confcutdir=. -o addopts= -p no:cacheprovider \
+        -p no:warnings -rfE --tb=short --junitxml=$CASE_STUDY_JUNIT_DIR/oracle.xml
+    autouse guard (case_study_oracle_guard.py), before and after each test:
+        a target import root not loaded from the installed distribution's files -> test fails
+        a source library in sys.modules, importable, or installed               -> test fails
+score: collected node ids == node_ids.txt (none missing, none added), and every one passed
+```
+
+`run_tests.sh`, the test command the agents and the baseline use, installs the tree once, runs the
+oracle, then the project's suite (`run_suite.sh`, from the subject's Dockerfile), so every retry
+round shows the oracle's failures and the suite's summary is the last line pytest prints. Both use
+`-p no:warnings -rfE --tb=short` and `COLUMNS=250`. The harness's scoring runs suite and oracle in
+separate containers, so nothing the suite does can reach the oracle process.
+
+The Gemini CLI can read `/opt/case_study/oracle` inside its container; the pipeline's agents cannot
+(their file tools are confined to the target tree). Both see the oracle's failures in the test output.
+
+### Success and regressions
+
+`reference_tests.json` next to the subject file holds the suite's node ids that passed on the untouched
+environment (base commit, source library installed, built from the same Dockerfile), and the test files
+that reference a source library there (`files_referencing`: an import or a patch-target string). The
+regression set is the passed node ids outside those files. A run regresses when any of them does not
+pass on the migrated tree (failed, error, skipped or not collected). Tests that mock the outgoing
+library may be rewritten under `harness_only`, but they do not count. Without a reference run,
+`success` is null, never true.
+
+### Test edits
+
+Under every policy the test-edit gate (`graph/test_edit_gate.py`) refuses `.git`, the subject's
+`protected_test_paths` and pytest configuration (`pytest.ini`, a root `conftest.py`, the pytest
+section of `pyproject.toml` / `setup.cfg` / `tox.ini`). Under `harness_only` it also refuses harness
+code that stands in for a library or patches the code under test (`graph/oracle/stand_ins.py`), and an
+exception type of the outgoing library may only become a target-library, own-package or specific
+builtin type. After the run, the harness restores protected paths and pytest configuration for both
+arms (`workspace.restore_harness_files`) and records each restore as a rejected test edit.
 
 **Tracing.** Nothing in the pipeline knows it is being traced. `run_pipeline` hands the trace
 handler to the orchestrator node, which adds it to the callback list it passes to every subagent.
@@ -284,16 +343,14 @@ counts the orchestrator's `run_fixer` calls. The test result that `run_patch_rev
 an approved patch is recorded as a `test_round` record. The pipeline also reports the whole output of that test run as a
 LangChain custom event (`TEST_RUN_EVENT`); the trace handler writes it to `test_round<k>.txt`.
 
-**Who decides "tests pass".** The pipeline's own last test run may be shortened (see below) and is
-the pipeline's claim. After the pipeline stops, the harness runs the full suite once more on the
-migrated tree. Only this oracle run counts as "tests pass" in the scores. `run.json` keeps the
-pipeline's claim as `pipeline_tests_passed`, so the two can be compared.
+**Who decides "tests pass".** The pipeline's own last test run is the pipeline's claim. After the
+pipeline stops, the harness runs the suite and the oracle on the migrated tree, and only those count.
+`run.json` keeps the pipeline's claim as `pipeline_tests_passed`, so the two can be compared.
 
-**Early stop in retry rounds.** Retry rounds run the suite with `CASE_STUDY_MAXFAIL=25`; each subject
-image passes it to pytest as `--maxfail`. A broken round then stops after 25 failures instead of
-running everything. The baseline and the oracle run leave it unset. The value is frozen in
-`study.json` (`round_maxfail`; `--round-maxfail 0` turns it off). nanobot's suite takes 14 s and
-runs serially.
+**Early stop in retry rounds.** Off by default: `round_maxfail` is 0 and every round runs the whole
+suite, so the oracle and every failure reach the agents. With `--round-maxfail N`, retry rounds set
+`CASE_STUDY_MAXFAIL=N`, which the suite passes to pytest as `--maxfail`; the baseline and the
+harness's runs never do. The value is frozen in `study.json`.
 
 ## 5. How to add a subject
 
@@ -316,6 +373,7 @@ sbom_target = "cs1/sbom_target.json"
 source_libraries = []               # substitution only: the bundle that goes, e.g. ["requests", "requests-oauthlib"]
 target_libraries = []               # substitution only: the hand-picked replacement bundle, e.g. ["httpx", "oauthlib"]
 test_edit_policy = "forbid"         # "harness_only": the migrator may edit test setup that imports the old library
+protected_test_paths = []           # repo-relative files or dirs no agent may write, under any policy
 target_cve = ""                     # the advisory that motivated the migration, if any
 
 [context]                           # covariates for the write-up; the pipeline never reads them
@@ -333,9 +391,19 @@ test_timeout_s = 900                # generous: a timeout is an infrastructure f
 network = "bridge"                  # docker network of the test container; "host" reaches the PyPI proxy on localhost
 reference_tests = 169               # passed tests on the untouched environment; the run must not end with fewer
 setup_patches = []                  # applied with git apply -p0 before anything runs
+oracle_dir = "cs1/oracle"           # optional: the oracle (§4); without it success falls back to the full suite
+test_root = ""                      # repo-relative dir pytest runs in; junit node ids are relative to it
 sbom_command = ""                   # prints `pip list --format json` for the tree mounted at workdir; run on the
                                     #   base commit without setup patches and on the migrated tree. Empty: trivy fs
 ```
+
+A subject with an oracle has a Dockerfile that does `COPY case_study_support/ /opt/case_study/` and
+writes two scripts: `/opt/case_study/install.sh` (install the tree mounted at the workdir) and
+`/opt/case_study/run_suite.sh` (run the project's suite; honour `CASE_STUDY_MAXFAIL` and write
+`$CASE_STUDY_JUNIT_DIR/suite.xml` when it is set). `test_command` is `sh /opt/case_study/run_tests.sh`.
+`subjects/dspy/Dockerfile` is the template. Remove agent instruction files (`AGENTS.md`, `GEMINI.md`,
+`.cursorrules`, ...) in a setup patch. The study freezes a hash over every file the subject references
+(TOML, Dockerfile, patches, SBOMs, oracle).
 
 The checkout directory is named `<owner>__<repo>`, so a Dockerfile can `COPY acme__app /app`
 exactly as the TimeMachine-bench images do.
@@ -362,6 +430,9 @@ docker compose up -d pypi-timemachine
 ```bash
 docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/nanobot.toml --reps 5 --reasoning on
 ```
+
+From a git worktree, first `export GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)`,
+so the container can read the repository's history (the worktree's `.git` points there).
 
 The service's entrypoint is `python -m evaluation.case_study.run`, so every command below takes the
 same arguments after `case-study` instead of `uv run python -m evaluation.case_study.run`.
@@ -396,34 +467,106 @@ uv run python -m evaluation.case_study.analysis --study evaluation/results/case_
 ```
 
 Options worth knowing: `--snapshot-mode record|replay|live` (record during the pilot, replay
-during the study), `--max-retries`, `--model-cutoff YYYY-MM` (recorded for the contamination
-argument), the four `--files-*-max` / `--r-*-max` tier thresholds, and `--allow-dirty` to run with
-uncommitted pipeline changes (recorded in `study.json`).
+during the study; frozen), `--max-retries`, `--model-cutoff YYYY-MM` (required for a measured run,
+frozen for the contamination argument; smoke runs and `--measure-only` may omit it),
+`--round-maxfail`, `--cli-timeout-s` (Gemini CLI wall-clock cap, frozen), the four `--files-*-max` /
+`--r-*-max` tier thresholds, and `--allow-dirty` to run with uncommitted pipeline changes: the diff,
+untracked files included, is saved as `pipeline_dirty-<sha>.diff` in the study folder and its hash is
+frozen, so every run of the study uses the same changes.
+
+Two arms can run at the same time: the study id is part of the workspace path
+(`workspace/case_study/<study>/<subject>/`), the image tag (`case_study_<study>_<subject>`), the CodeQL
+folders and the labels of the test containers, which the runner removes after each run.
+
+### The single-agent arm: Gemini CLI
+
+`--harness gemini-cli` runs Google's Gemini CLI (pinned `@google/gemini-cli@0.63.0`) instead of the
+orchestrator, on the same subject, model and scoring. `gemini_cli.py` plugs it into the runner
+through `RunnerSettings.pipeline`; the harness value and CLI version are frozen in `study.json`.
+
+```
+baseline tests in the subject image             -> baseline_tests.txt, as for the pipeline
+image = subject image + node + the pinned CLI     (gemini_cli/Dockerfile, node image pinned by digest)
+gemini -p <task> -m <model> --yolo -o stream-json  target mounted at the workdir, run unattended
+trace: one llm_call per telemetry api_response, one tool_call per tool_use/tool_result pair
+test edits: each changed test file is restored, then re-applied through TestEditGate
+exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastructure (rerun)
+```
+
+- **What it is told.** `render_task`: the replacement as the orchestrator gets it
+  (`_substitution_task`), the scope, the test command, the end of the baseline output and the
+  test-edit rule. Not the CodeQL manifest or the web research: those are the pipeline parts the
+  comparison tests.
+- **Settings** (`gemini_cli/settings.json` in the run folder): `model.maxSessionTurns` = 500. In
+  headless mode one session turn is one model request, so this matches the pipeline's 500 LLM
+  calls. `experimental.enableAgents` off (a single agent). Auto-update and usage statistics off.
+  Local telemetry on, prompts not logged.
+- **Instruction files.** The CLI loads every `GEMINI.md` it finds, searching up from the working
+  directory and down through the tree; no 0.63.0 setting stops that (`context.fileName` only adds
+  names). Smoke run S2 showed it: a canary `GEMINI.md` was obeyed before any file was read, while
+  a canary `AGENTS.md` was not. So a subject's setup patch removes agent instruction files, as for
+  every subject, and the harness refuses to start the CLI while a `GEMINI.md` is in the target.
+- **Tokens.** Read per call from the telemetry file's `api_response` records. Thinking tokens count
+  as output, as the pipeline's Gemini client counts them. The final `result` event carries the
+  CLI's own totals: when they exceed the telemetry (S2: 175,296 vs 153,474 input tokens, the call
+  cut off by the turn cap was never written), the difference becomes one `unlogged` record, so the
+  run's totals match the CLI's. If a version writes no telemetry at all, the totals become one
+  `aggregate` record.
+- **Test edits.** The CLI can edit any file. After it exits, every changed test file goes through
+  the same `TestEditGate` as the pipeline's patches: oracle-safe harness edits stay, the rest are
+  restored, a deleted test file is restored and recorded as rejected.
+- **What does not apply.** No manifest, so manifest recall and the manifest/migrator attribution
+  are pipeline-only. The CLI makes no test claim, so `pipeline_tests_passed` is always false; the
+  oracle run decides "tests pass" for both arms.
+- **Run folder extras:** `gemini_cli/` holds the task, settings, `stream.jsonl`, `stderr.txt`, the
+  telemetry file and the CLI's session logs.
+
+### Smoke tests
+
+Before any measured run, `evaluation/case_study/smoke.sh [s1|s2|all]` makes two capped runs on
+Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`):
+
+- **S1, pipeline:** `--max-llm-calls 30`, `--reasoning default`.
+- **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds an `AGENTS.md`
+  telling the agent to create a canary file.
+
+`smoke_check.py` prints PASS/FAIL per check: an outcome that is not an infrastructure failure,
+`llm_call` records with tokens, tool calls, `outcome.json`, and for S2 that no canary file exists
+and the stream ended with a `result` event.
 
 ## 7. The run folder
 
 ```
 evaluation/results/case_study/<study>/
-  study.json                 frozen configuration: git sha, model, provider, temperatures, caps,
-                             snapshot id, prompt hashes, subject hashes, tier thresholds
-  journal.jsonl              one line per event: measured, run_started, run_finished, rerun, …
+  study.json                 frozen configuration: git sha (and dirty-diff hash), model, provider, sampling
+                             per agent, caps, snapshot id and mode, model cutoff, prompt hashes, subject
+                             hashes over every referenced file, tier thresholds, harness, CLI turn cap
+                             and timeout
+  pipeline_dirty-<sha>.diff  the uncommitted pipeline changes, with --allow-dirty
+  journal.jsonl              one line per event: measurement_recomputed, reference_tests, measured,
+                             run_started, preflight_failed, oracle_timeout, run_finished, rerun, …
   prices.toml                per-million token prices per served model, with the date (you write it)
   labels.jsonl               failure codebook labels and passing-run checks (you write it)
   runs.csv  llm_calls.csv  summary.json  figures/     written by the analysis
   <subject>/rep<k>/
-    run.json                 run_id, subject, rep, tier, migration_kind, model, timestamps,
+    run.json                 run_id, study_id, harness, subject, rep, tier, migration_kind, model,
+                             timestamps, baseline_sha, preflight (environment check, search probe),
                              wall_time_s, iterations (fixer rounds), test_rounds, termination_reason,
-                             abort_reason, budget_exceeded, llm_calls, pipeline_tests_passed,
-                             oracle_wall_time_s, oracle_timed_out, error
+                             infra_reason, abort_reason, budget_exceeded, llm_calls,
+                             pipeline_tests_passed, test_edits, success, landed, oracle_passed /
+                             oracle_total, regressions, full_suite_pass, outgoing_removed, timings
+                             and timeouts of the final runs, error
     trace.jsonl              llm_call / tool_call / node_span / test_round records
     messages/<call_id>.json  prompt (with tool calls and tool call ids, so it replays), response,
                              reasoning and tool calls of every LLM call, secrets redacted
     state_updates.jsonl      the two graph node updates (baseline_tests, deep_orchestrator)
     baseline_tests.txt       test output before migration (the pipeline keeps the tail)
     test_round<k>.txt        full test output of the k-th retry round (the agents get a short tail)
-    final_tests.txt          full output of the harness's oracle run
+    final_tests.txt          full output of the harness's suite run
+    oracle_tests.txt         full output of the harness's oracle run
+    junit/suite.xml  junit/oracle.xml   the two runs by node id
     manifest.json            what the code reviewer showed the agents, repo-relative
-    agent.diff               git diff HEAD of the migrated tree
+    agent.diff               every change since the baseline commit, new files included
     R_pre.csv  R_post.csv    CodeQL rows before and after; R_post = residual references CodeQL can see
     R_dangling.csv           uses left under a removed import (Python); residual = R_post + R_dangling
     sbom_source.json  sbom_twin.json   CycloneDX SBOMs of the installed packages: base commit without
@@ -436,8 +579,9 @@ evaluation/results/case_study/<study>/
 `max_retries` (fixer budget used up), `llm_budget` (LLM-call budget used up), `recursion_limit`,
 `test_timeout`, `llm_timeout`, `llm_unavailable` (the model provider kept failing or refused the call,
 e.g. a used-up quota), `harness_error`, `infra_fail`. The first five are pipeline outcomes.
-The last five are infrastructure and are rerun. An `oracle_timeout` in the journal means the
-harness's final test run hit `test_timeout_s`; it is also infrastructure and is rerun.
+The last five are infrastructure (`runner.INFRA_REASONS`), are rerun, and never enter a rate. An
+`oracle_timeout` in the journal means one of the harness's final test runs hit `test_timeout_s`; the
+run is `infra_fail`. A failed preflight is `infra_fail` with `infra_reason` and no LLM call.
 
 ## 8. Operating rules
 
@@ -471,9 +615,10 @@ uv run python -m evaluation.case_study.analysis --study evaluation/results/case_
 | P5 iterations vs tier | `runs.csv`: `tier`, `iterations` |
 | P6 tokens per call site | `runs.csv`: `tokens_total / r_size` |
 | P7 manifest recall vs \|R\| | `runs.csv`: `r_size`, `manifest_recall` |
-| P8 success vs tier | `summary.json`: pass@1 with Wilson interval, tests-pass and landed side by side |
+| P8 success vs tier | `summary.json`: pass@1 with Wilson interval, success and landed side by side, per arm |
 
-`summary.json` also holds, per subject, pass@k and pass^k estimated from `p = c / n` (with `n`
+`summary.json` is keyed by arm (`harness`) and subject. Rates count only runs that did not end for an
+infrastructure reason; `infra_runs` gives how many did. It also holds pass@k and pass^k estimated from `p = c / n` (with `n`
 runs and `c` successes the exact forms collapse to 0 or 1), the median tokens, wall time, cost and
 iterations, and the attribution counts.
 
@@ -481,19 +626,26 @@ iterations, and the attribution counts.
 
 | File | Responsibility |
 | ---- | -------------- |
-| `subject.py` | `Subject` model and TOML loader; `SubjectMeasurement`, `TierThresholds`, `assign_tier` |
-| `study.py` | `StudyConfig`, `freeze_or_verify`, prompt and file hashes, git state, `Journal` |
+| `subject.py` | `Subject` model and TOML loader, the files it references and the input hashes of its caches; `SubjectMeasurement`, `TierThresholds`, `assign_tier` |
+| `study.py` | `StudyConfig`, `freeze_or_verify`, prompt hashes, `subject_digest`, git state and dirty diff, `Journal` |
+| `workspace.py` | `SubjectWorkspace`: hash-keyed untouched and source trees, one-commit agent trees; `agent_diff`; `restore_harness_files` |
+| `oracle.py` | staging the oracle and run scripts into the build context; junit to node ids; `score_oracle`; `ReferenceTests` and regressions |
+| `oracle_support/` | shipped into the image: `case_study_env.py` (import roots from the installed distribution, target/source checks), the oracle guard plugin, `run_tests.sh`, `run_oracle.sh`, `offline_env.sh` |
+| `preflight.py` | environment check in the image and the web-search probe, before any LLM call |
 | `trace.py` | `TraceRecorder` and `TraceCallbackHandler` (LangChain callbacks → `trace.jsonl`, `messages/`) |
-| `measure.py` | uncapped CodeQL pass, source-file count, CSV round trip for usage rows |
+| `measure.py` | uncapped CodeQL pass, direct vs flow-derived rows, source-file count, CSV round trip for usage rows |
 | `scoring.py` | set algebra on `R` and `A`, test-count parsing, completeness, attribution, `score_run` |
 | `security.py` | `RiskScorer` over OSV / EPSS / KEV, `security_delta`, SBOMs from `pip list` or Trivy |
-| `runner.py` | `CaseStudyRunner`: checkout, image, spec, pipeline with trace, oracle run, artifacts, `termination_reason` |
+| `runner.py` | `CaseStudyRunner`: measurement and reference run, image, preflight, spec, pipeline with trace, restore, suite and oracle runs, artifacts, `termination_reason` |
 | `run.py` | CLI; builds and verifies the study configuration |
 | `analysis.py` | pass@1, pass@k, pass^k, Wilson; `runs.csv`, `llm_calls.csv`, `summary.json`, figures |
 | `benchmark_point.py` | one TimeMachine-bench task → subject file with SBOMs, Dockerfile and setup patches |
+| `gemini_cli.py`, `gemini_cli/Dockerfile` | the Gemini CLI arm: task text, settings, trace records, test-edit check, outcome |
+| `smoke.sh`, `smoke_check.py` | the two capped smoke runs and their checks |
 
 Pipeline features the harness relies on: `MigrationSpec.ecosystem`, `test_timeout_s`,
-`scan_prefixes`, `scan_paths` (the subject's scope) and `round_test_command`;
+`scan_prefixes`, `scan_paths` (the subject's scope), `round_test_command`, `target_import_roots` and
+`protected_test_paths`;
 `utils.code_retrieval.PrefixSelector`, used by both the pipeline's CodeQL step and `measure.py`, so the
 agents are shown the same `R` the run is scored against; `main.run_pipeline(callbacks=, on_update=)`
 with the callbacks forwarded to every subagent (`configurable.study_callbacks`); the agent

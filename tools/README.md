@@ -6,10 +6,12 @@ Pipeline tools used by LangGraph subagents and deterministic nodes.
 
 | Tool | Purpose |
 |------|---------|
-| `web_search` | Text search (ddgs engines, see `WEB_SEARCH_BACKENDS`) for migration notes: titles, URLs, short snippets |
-| `fetch_page_text` | Main text of one web page with its code blocks (`page_text.py`), read through the lookup cache |
+| `web_search` | Text search (ddgs engines, see `WEB_SEARCH_BACKENDS`) for migration notes: titles, URLs, short snippets. Status `success` (results may be empty), `unavailable` (no engine answered: blocked or unreachable), `timeout`, `not_recorded` (replay snapshot lacks the query) or `error` |
+| `fetch_page_text` | Main text of one web page with its code blocks (`page_text.py`), read through the lookup cache; an unreachable page is not recorded |
 | `page_window` | `PAGE_WINDOW_LINES` (150) lines of a page from `start_line`, with a note naming the next one |
 | `fetch_changelog` | PyPI metadata + changelog URL and its whole text |
+| `fetch_release_docs` | README (`info.description`) and `project_urls` of one release from `https://pypi.org/pypi/<name>/<version>/json`, through the lookup cache (`pypi_release` source, key `name@version`) |
+| `release_doc_urls` | The versioned PyPI page, then the release's documentation, home and repository links (issue trackers and chat links dropped) |
 
 A snippet is about 150 characters and never shows how an API is called, so the web-search agent
 opens pages with `read_page`, which serves `fetch_page_text` in `page_window`s. Pages go through
@@ -28,7 +30,16 @@ one line per block element, whitespace collapsed inside a line
 
 A GitHub file page (`github.com/<owner>/<repo>/blob/<ref>/<path>`) is read from
 `raw.githubusercontent.com` instead (`raw_source_url`): the blob page holds the file only in a
-script payload. Pages are fetched through ddgs, which sends a browser fingerprint.
+script payload. Pages are fetched with `primp` and a browser fingerprint (documentation hosts behind
+bot protection accept it). `readable_text` runs the HTML cleanup only on HTML: a raw README, JSON or
+reStructuredText body comes back as it was (the cleanup had joined its lines). A
+`<meta http-equiv="refresh">` page is followed up to `MAX_REFRESH_HOPS` (2) times
+(`meta_refresh_target`); documentation roots redirect that way and hold no text themselves.
+
+The unversioned PyPI JSON describes the newest release: for any-llm-sdk it showed 1.37.0 while the
+project pinned 1.12.1. `fetch_release_docs` therefore always names the version. `fetch_changelog`
+still reads the unversioned JSON: a changelog URL rarely moves, and its cache key stays the one
+recorded benchmark runs replay.
 
 `LiveDDGSBackend` drops hits that share no word of three letters or more with the query
 (`on_topic`): engines pad thin answers with unrelated pages. An engine whose hits are all off
@@ -38,19 +49,90 @@ The web-search agent does not call these directly: `graph/subagents/web_search.W
 
 ### Search backend (`search_backend.py`)
 
-`LiveDDGSBackend` queries the ddgs metasearch library; `RecordedSearchBackend` puts a record/replay cache in front of any backend. `graph/web_research_cache.py` wires both from `WEB_SEARCH_CACHE_MODE`.
+`LiveDDGSBackend` asks the ddgs engines one at a time, calling each engine class directly rather
+than `DDGS.text`; `RecordedSearchBackend` puts a record/replay cache in front of any backend.
+`graph/web_research_cache.py` wires both from `WEB_SEARCH_CACHE_MODE`.
+
+ddgs answers any non-200 page with None and `DDGS.text` turns that into "No results found", so in
+the dspy run a host DuckDuckGo had blocked after one query looked like a query nobody had answered,
+and the agent stopped researching. Every engine is now a `BlockAwareEngine`: HTTP 202, 403 or 429,
+and an empty page that mentions a captcha or challenge (Mojeek serves its captcha with 200), raise
+`EngineBlocked`; another non-200 raises `EngineError`.
+
+```
+search(query):
+    for engine in WEB_SEARCH_BACKENDS:
+        skip while it cools down from a block       # WEB_SEARCH_BLOCK_COOLDOWN_S
+        EngineBlocked     -> start its cooldown, next engine
+        any other error   -> next engine
+        hits on topic     -> return them
+        no hits           -> an engine answered; next engine
+    an engine answered    -> []                       # a real empty answer, never retried
+    none answered         -> wait WEB_SEARCH_RETRY_AFTER_S, ask once more, then SearchUnavailable
+```
+
+`YahooEngine` parses both layouts Yahoo serves. Chrome fingerprints get `div.relsrch` results,
+which ddgs 9.16 reads; Firefox fingerprints get `section.algo-sr`, which ddgs reads as zero results
+(0 of 10 on the saved page). In the new layout the title comes from the link's `aria-label`, because
+the `h3` also holds the URL breadcrumb, and every field takes its first match, because each section
+leaves a `div` open and the parser nests the next result inside it. Links are unwrapped from
+`r.search.yahoo.com/.../RU=<url>/RK=...` by ddgs's own post-processing. `tests/unit/fixtures/`
+holds one saved result list of each layout.
+
+`NotRecorded` is the error a replay snapshot raises for a lookup it lacks
+(`candidate_retrieval.snapshot.SnapshotMiss` subclasses it); the tools answer it with status
+`not_recorded`, which the web-search agent does not count as a failure. `fetch_unless_none` is
+`cache.fetch` without recording a None answer: an unreadable page or document stays unrecorded, so a
+later recording can still read it.
 
 ### Settings
 
 | Env var | Default | Applies to |
 |---------|---------|------------|
 | `LOOKUP_TIMEOUT_SECONDS` | 45 | `web_search`, `read_page` (each lookup runs in a thread with a wall-clock limit) |
-| `WEB_SEARCH_BACKENDS` | `auto` | `web_search`: comma-separated engines, asked one at a time until one answers (e.g. `yahoo,duckduckgo`); a name the installed ddgs does not offer is refused (ddgs itself would log a warning and search `auto`); a single ddgs call with the list would query two at once and drop the slower one's answer when the other fails. `auto` is the library's choice: Wikipedia first, then engines at random. Engines that rate-limit the host answer "No results found" |
+| `WEB_SEARCH_BACKENDS` | `auto` | `web_search`: comma-separated engines, asked one at a time until one answers (e.g. `yahoo,duckduckgo`); a name the installed ddgs does not offer is refused. `auto` is `yahoo,duckduckgo,brave,mojeek` (on 2026-10-17 Yahoo and DuckDuckGo answered this host, Brave answered 429 and Mojeek a captcha) |
 | `WEB_SEARCH_MIN_INTERVAL_S` | 0 | `web_search`: seconds between two engine requests from the process; engines block a host that sends a burst |
-| `WEB_SEARCH_RETRY_AFTER_S` | 0 | `web_search`: when every engine failed, wait this long and ask them all once more; 0 = no second pass. Engines refuse queries in bursts |
-| `WEB_SEARCH_MAX_CONCURRENT` | 2 | `web_search`: searches in flight at once; one shared DDGS client per backend, built once (parallel client constructions froze the interpreter) |
+| `WEB_SEARCH_RETRY_AFTER_S` | 0 | `web_search`: when no engine answered (blocked, cooling down or unreachable), wait this long and ask once more; 0 = no second pass. An empty answer is never retried |
+| `WEB_SEARCH_BLOCK_COOLDOWN_S` | 300 | `web_search`: seconds an engine that blocked the host is skipped |
+| `WEB_SEARCH_MAX_CONCURRENT` | 2 | `web_search`: searches in flight at once; one engine instance per name, built once (parallel client constructions froze the interpreter) |
 
 PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.
+
+## Target libraries (`target_inspection.py`, `installed_packages.py`)
+
+`inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, workdir)` writes two scripts into
+`workdir` and runs one of them in `environment`: `DockerImage(image)` (`docker run --rm --network
+none --user <uid>:<gid> -v <workdir>:/inspect --entrypoint python <image>`) or
+`LocalInterpreter(python)`. `environment_for(spec)` picks the image when the spec names one.
+
+```
+inspect_targets.py, inside the environment, per distribution:
+    not installed                        -> missing
+    surface_walk.py in its own process   -> import roots, kinds, signatures, origins
+    copy the RECORD files (no .pyc/.so, none over 2 MB) -> workdir/packages/<site-packages path>
+```
+
+`surface_walk.py` is `candidate_retrieval.services.runtime_surface.DISTRIBUTION_WALK_SCRIPT` plus a
+step that writes what the pipeline needs. Its import roots come from
+`importlib.metadata.packages_distributions()` (top_level.txt or RECORD), so `any-llm-sdk` resolves
+to `any_llm`. The scripts are named so that they cannot shadow a module they import: a first
+version called `inspect.py` replaced the stdlib `inspect`. A failure is returned in `error`, never
+raised. Measured on a python:3.12-slim image with any-llm-sdk 1.12.1: 11 s for any-llm-sdk (13,551
+names) and its dependency openai (253,974 names); the copied files take 15 MB.
+
+`models.research.TargetLibrarySurface.prompt_listing(max_chars)` renders a surface for a prompt:
+root module first, each class or function once under its shallowest public module (identified by
+where it is defined), signatures cut at 160 characters, and without private modules, names a
+module only imports (`typing.Callable`), and methods inherited from outside the library or present
+on more than four classes.
+
+`InstalledPackageView(root)` is the read-only view of the copied files: `list_installed_package`,
+`read_installed_package_file` (at most 400 lines, rendered as plain text like `read_file`) and
+`grep_installed_packages` (`.py`/`.pyi`), each refusing paths outside the view
+(`outside_installed_packages`). `register_installed_packages(repo_root, view_root)` offers it to
+the agents of that repository; `installed_package_tools(repo_root)` returns its tools or none.
+`StagedWorkspace.tools()` appends them to the fixer's tools, and `invoke_patch_reviewer` to the
+reviewer's. The tool descriptions name the top-level folders (`any_llm/`, `any_llm_sdk-1.12.1.dist-info/`).
 
 ## Filesystem (`filesystem.py`)
 
@@ -58,13 +140,13 @@ PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"statu
 
 ## Repository scope (`repo_scope.py`)
 
-`RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The `read_file` tool answers a successful read as plain text (`filesystem.render_read`: a header line with path, line range and notes, then the file text verbatim); as JSON every quote and newline reached the model escaped and came back escaped in `old_string`. Errors stay dicts, and the Python method still returns the dict. The patch reviewer (`patch_reviewer_tools`) gets `read_file` and `grep_pattern` for the target repository; `list_files` is scoped the same way.
+`RepoScopedFileTools(root)` gives the agents their file tools: `read_file`, `grep_pattern` and `compute_diff`, each delegating to the unconfined function after resolving the path (relative paths against the repository root, symlinks followed) and answering `{"status": "error", "reason": "outside_repository"}` for anything outside it and `"reason": "git_metadata"` for anything inside its `.git` directory; `list_files` hides `.git/` and `grep_pattern` drops matches inside it, so the repository's history never reaches an agent. `tools(*names)` builds the `StructuredTool`s with the unconfined tool's description plus the scope rule. The `read_file` tool answers a successful read as plain text (`filesystem.render_read`: a header line with path, line range and notes, then the file text verbatim); as JSON every quote and newline reached the model escaped and came back escaped in `old_string`. Errors stay dicts, and the Python method still returns the dict. The patch reviewer (`patch_reviewer_tools`) gets `read_file` and `grep_pattern` for the target repository; `list_files` is scoped the same way.
 
 The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTools` (below). Unconfined, the fixer read `/etc/passwd` and `/proc/self/environ` (the process environment, API keys included) while searching for a clone that had been deleted. Approved patches were already refused outside the target by `graph.utils` when applied.
 
 ## Execution (`execution.py`)
 
-`run_tests` runs the test command as given, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail.
+`run_tests` runs the test command as given in its own process group, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail. On a timeout `stop_process_group` sends SIGTERM to the whole group, then SIGKILL after 10 s: killing only the shell left `docker run` and its test container running (the case study runs its containers with `--init`, so the SIGTERM the docker client forwards reaches the tests).
 
 ## Diffs (`diff_tools.py`)
 
@@ -73,7 +155,8 @@ The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTool
 ## Fixer working copy (`staged_workspace.py`)
 
 `StagedWorkspace(root)` (a `RepoScopedFileTools`) is created once per fixer round and gives the
-fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository. Edits are
+fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository, plus the
+read-only installed-package tools when the run registered a view for the repository. Edits are
 kept in memory; disk is not touched.
 
 ```
@@ -119,4 +202,4 @@ the agent can see what differs (stray backslashes, indentation).
 
 ## Write tools (`write_tools.py`)
 
-`write_file` / `copy_file` refuse the source repository and any test file name (`utils.source_paths.is_test_path`). The orchestrator does not expose them (the fixer proposes diffs that `graph.utils` applies through `diff_tools.apply_diff`); test-file edits on that path are governed by `graph/test_edit_gate.py`.
+`write_file` / `copy_file` refuse the source repository, any path inside `.git`, and any test file name (`utils.source_paths.is_test_path` on the file name: the tools get no repository root, so a parent directory named `tests` cannot be told apart from the workspace's own path). The orchestrator does not expose them (the fixer proposes diffs that `graph.utils` applies through `diff_tools.apply_diff`); test-file edits on that path are governed by `graph/test_edit_gate.py`.

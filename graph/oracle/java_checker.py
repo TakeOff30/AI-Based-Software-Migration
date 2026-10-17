@@ -20,6 +20,7 @@ from graph.oracle.base import (
     TestOracle,
     builtin_type,
     other_type,
+    replacement_type,
 )
 
 _JAVA = Language(tree_sitter_java.language())
@@ -125,7 +126,9 @@ class _Fingerprinter:
         if qualified is None:
             # java.lang or the test's own package: either way the type must not change.
             return builtin_type(written)
-        return LIBRARY_TYPE if self._checker.is_library_name(qualified) else other_type(qualified)
+        if self._checker.is_library_name(qualified):
+            return LIBRARY_TYPE
+        return replacement_type(qualified) if self._checker.is_replacement_name(qualified) else other_type(qualified)
 
     def assertion(self, node: Node) -> tuple[str, Node] | None:
         """The fingerprint of an assert call, with its AssertJ chain, and the outermost node."""
@@ -200,7 +203,9 @@ def _test_oracle(method: Node, fingerprinter: _Fingerprinter) -> TestOracle:
             if n.type == "method_invocation" and _text(n.child_by_field_name("name")).startswith("assume")
         ]
         asserts += _assert_fingerprints(body, fingerprinter)
-    return TestOracle(asserts=tuple(asserts), cases=tuple(cases), case_count=max(1, len(cases)), skips=tuple(skips))
+    return TestOracle(
+        asserts=tuple(asserts), cases=tuple(cases), case_groups=(tuple(cases),) if cases else (), skips=tuple(skips)
+    )
 
 
 def _data_values(annotation: Node) -> list[Node]:

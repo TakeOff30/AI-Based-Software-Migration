@@ -4,6 +4,10 @@ from .sbom import SBOM
 from .sbom_diff import SBOMDiff
 from pathlib import Path, PurePosixPath
 
+def _canonical(distribution: str) -> str:
+    return distribution.strip().lower().replace("_", "-").replace(".", "-")
+
+
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
 
@@ -22,6 +26,11 @@ class MigrationSpec(BaseModel):
 
     source_repo_path: Path
     target_repo_path: Path
+
+    # Docker image the tests run in (the case study's subject image). The target libraries of a
+    # substitution are read from it before the migration starts (graph/target_library_node.py);
+    # without it `python_executable` is used, and without both they are not read.
+    environment_image: str | None = None
 
     # Path to the Python interpreter inside the target project's venv.
     # Pre-built by pipeline_setup before the pipeline starts so graph nodes never
@@ -55,6 +64,13 @@ class MigrationSpec(BaseModel):
     # requests-oauthlib -> httpx + oauthlib. The orchestrator is told this pairing.
     source_libraries: list[str] = Field(default_factory=list)
     target_libraries: list[str] = Field(default_factory=list)
+
+    # Import roots of the target libraries as installed (any-llm-sdk -> any_llm), resolved from the
+    # distribution's top_level.txt / RECORD in the test image; empty when nobody resolved them.
+    target_import_roots: list[str] = Field(default_factory=list)
+
+    # Repo-relative paths (files or directories) the test-edit gate refuses under every policy.
+    protected_test_paths: list[str] = Field(default_factory=list)
     
     @model_validator(mode="after")
     def scan_paths_stay_inside_the_repository(self) -> "MigrationSpec":
@@ -70,6 +86,15 @@ class MigrationSpec(BaseModel):
             return True
         parts = PurePosixPath(relative_path).parts
         return any(parts[: len(PurePosixPath(d).parts)] == PurePosixPath(d).parts for d in self.scan_paths)
+
+    def target_library_versions(self) -> dict[str, str]:
+        """Version each target library has in the target SBOM; libraries the diff does not list are left out."""
+        diff = self.sbom_diff
+        versions = {**diff.promoted, **diff.added, **{name: c.to_version for name, c in diff.upgraded.items()}}
+        canonical = {_canonical(name): version for name, version in versions.items()}
+        return {
+            name: canonical[_canonical(name)] for name in self.target_libraries if _canonical(name) in canonical
+        }
 
     @model_validator(mode="after")
     def validate_type_specific_fields(self) -> "MigrationSpec":

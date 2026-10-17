@@ -19,7 +19,7 @@ from utils.source_paths import is_production_source_file
 from .scoring import UsageRow, required_sites, rows_from_codeql
 from .subject import Subject, SubjectMeasurement
 
-_ROW_FIELDS = ("file", "line_start", "line_end", "member")
+_ROW_FIELDS = ("file", "line_start", "line_end", "member", "direct")
 
 
 def ecosystem_object(name: str) -> Ecosystem:
@@ -119,6 +119,38 @@ def dangling_uses(source_root: Path, target_root: Path, files: Iterable[str], pr
     return sorted(rows, key=lambda r: (r.file, r.line_start, r.member))
 
 
+def mark_direct(rows: Iterable[UsageRow], repo_root: Path, prefixes: Iterable[str]) -> list[UsageRow]:
+    """Mark each row direct when its lines name the outgoing library (an import of it, or a name it bound).
+
+    CodeQL also follows values the library returned (`response.choices`, `.data`): those rows are
+    flow-derived. They describe how far the library's objects travel, but need no edit of their own
+    when the new client returns the same shape, so call-site recall counts only direct rows.
+    """
+    prefixes = list(prefixes)
+    lines_by_file: dict[str, set[int]] = {}
+    marked: list[UsageRow] = []
+    for row in rows:
+        if row.file not in lines_by_file:
+            lines_by_file[row.file] = _lines_naming_outgoing(repo_root / row.file, prefixes)
+        direct = any(line in lines_by_file[row.file] for line in range(row.line_start, row.line_end + 1))
+        marked.append(row.model_copy(update={"direct": direct}))
+    return marked
+
+
+def _lines_naming_outgoing(path: Path, prefixes: list[str]) -> set[int]:
+    tree = _parse(path)
+    if tree is None:
+        return set()
+    bound = _bound_to_outgoing(tree, prefixes)
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in bound:
+            lines.add(node.lineno)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and _bound_to_outgoing(ast.Module(body=[node], type_ignores=[]), prefixes):
+            lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return lines
+
+
 def write_rows_csv(rows: Iterable[UsageRow], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -141,6 +173,8 @@ def measure_subject(subject: Subject, repo_root: Path, rows: list[UsageRow]) -> 
         subject_id=subject.id,
         files_total=count_source_files(repo_root, subject.ecosystem),
         r_size=len(required_sites(rows)),
+        r_direct=len(required_sites(row for row in rows if row.direct)),
         files_in_r=len({row.file for row in rows}),
         api_breadth=len({row.member for row in rows}),
+        inputs_sha256=subject.measurement_key(),
     )

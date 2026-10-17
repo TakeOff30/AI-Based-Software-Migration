@@ -81,25 +81,40 @@ with open(modules_path) as handle:
     roots = json.load(handle)
 '''
 
-_INTROSPECT_BODY = r'''
+_INTROSPECT_WALK = r'''
 _SKIP = {"tests", "test", "testing", "conftest", "benchmarks", "_pytesttester"}
 names = set()
 params = {}
+kinds = {}
+signatures = {}
+origins = {}
 
 
-def parameters(obj):
-    """`[name, kind, has_default]` per parameter; None for non-callables and C builtins
-    without a signature. Compared structurally: default reprs differ between versions."""
+def signature_of(obj):
+    """None for non-callables and C builtins without a signature."""
     if not callable(obj):
         return None
     try:
-        signature = inspect.signature(obj)
+        return inspect.signature(obj)
     except (TypeError, ValueError):
         return None
+
+
+def parameters(signature):
+    """`[name, kind, has_default]` per parameter. Compared structurally: default reprs
+    differ between versions."""
     return [
         [p.name, p.kind.name, p.default is not inspect.Parameter.empty]
         for p in signature.parameters.values()
     ]
+
+
+def kind_of(obj):
+    if inspect.ismodule(obj):
+        return "module"
+    if inspect.isclass(obj):
+        return "exception" if issubclass(obj, BaseException) else "class"
+    return "function" if callable(obj) else "attribute"
 
 
 def load(module_name):
@@ -121,9 +136,14 @@ def record(prefix, obj, depth):
             attr = getattr(obj, name)
             path = prefix + "." + name
             names.add(path)
-            signature = parameters(attr)
+            kinds[path] = kind_of(attr)
+            origin, qualname = getattr(attr, "__module__", None), getattr(attr, "__qualname__", None)
+            if isinstance(origin, str) and isinstance(qualname, str):
+                origins[path] = origin + "." + qualname
+            signature = signature_of(attr)
             if signature is not None:
-                params[path] = signature
+                params[path] = parameters(signature)
+                signatures[path] = str(signature)[:300]
             if depth == 0 and inspect.isclass(attr):
                 record(path, attr, 1)
         except BaseException:
@@ -136,6 +156,7 @@ def walk(module_name, module):
     `pkgutil.walk_packages` propagates anything but ImportError (Django raises
     ImproperlyConfigured from several packages without settings), so recurse by hand.
     """
+    kinds[module_name] = "module"
     record(module_name, module, 0)
     for info in pkgutil.iter_modules(getattr(module, "__path__", []), module_name + "."):
         if _SKIP & set(info.name.split(".")):
@@ -146,6 +167,7 @@ def walk(module_name, module):
         if info.ispkg:
             walk(info.name, sub)
         else:
+            kinds[info.name] = "module"
             record(info.name, sub, 0)
 
 
@@ -153,13 +175,20 @@ for root in roots:
     module = load(root)
     if module is not None:
         walk(root, module)
+'''
 
+_WRITE_NAMES_AND_PARAMS = r'''
 with open(out_path, "w") as handle:
     json.dump({"names": sorted(names), "params": params}, handle)
 '''
 
-INTROSPECT_SCRIPT = _DISTRIBUTION_HEAD + _INTROSPECT_BODY
-STDLIB_INTROSPECT_SCRIPT = _STDLIB_HEAD + _INTROSPECT_BODY
+#: The walk over a distribution's import roots without an output step: `roots`, `names`,
+#: `params`, `kinds`, `signatures` and `origins` (where each class or function is defined) are
+#: set; a caller appends the step that writes what it needs.
+DISTRIBUTION_WALK_SCRIPT = _DISTRIBUTION_HEAD + _INTROSPECT_WALK
+
+INTROSPECT_SCRIPT = DISTRIBUTION_WALK_SCRIPT + _WRITE_NAMES_AND_PARAMS
+STDLIB_INTROSPECT_SCRIPT = _STDLIB_HEAD + _INTROSPECT_WALK + _WRITE_NAMES_AND_PARAMS
 
 
 class SurfaceUnavailable(RuntimeError):

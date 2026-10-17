@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from ddgs import DDGS
 from ddgs.engines import ENGINES
+from ddgs.engines.yahoo import Yahoo
+from ddgs.results import TextResult
 
 logger = logging.getLogger(__name__)
 
@@ -86,88 +87,212 @@ class SearchBackend(Protocol):
         """Full text behind a search result, or None when the backend has no corpus."""
 
 
-class LiveDDGSBackend:
-    """Live web search through the ddgs metasearch library. Non-deterministic by nature;
-    record a run (`WEB_SEARCH_CACHE_MODE=record`) to make it replayable.
+class EngineError(RuntimeError):
+    """A search engine did not answer: transport failure or an HTTP error page."""
 
-    One `DDGS` client per backend, built on first use under a lock, and at most
-    `max_concurrent` searches in flight. Eight parallel `web_search` tool calls
-    once froze the whole interpreter: every call constructed its own client (a
-    Rust HTTP client behind a lazily imported class) at the same moment, and
-    the timed waits of the calling threads never returned.
+
+class EngineBlocked(EngineError):
+    """The engine refused this host (HTTP 202/403/429, or a captcha page). Not "no results"."""
+
+    def __init__(self, engine: str, status: int, detail: str = "") -> None:
+        super().__init__(f"{engine} blocked this host (HTTP {status}{', ' + detail if detail else ''})")
+        self.engine = engine
+        self.status = status
+
+
+class SearchUnavailable(RuntimeError):
+    """No engine answered the query: each one was blocked, cooling down, or failed in transport."""
+
+    def __init__(self, failures: dict[str, Exception]) -> None:
+        super().__init__("; ".join(f"{engine}: {error}" for engine, error in failures.items()) or "no engine configured")
+        self.failures = failures
+        self.blocked = [engine for engine, error in failures.items() if isinstance(error, EngineBlocked)]
+
+
+class NotRecorded(LookupError):
+    """A replay run asked for a lookup its snapshot does not hold."""
+
+
+class BlockAwareEngine:
+    """Mixin for a ddgs engine: a refused request raises instead of returning None.
+
+    ddgs returns None for any status but 200, and `DDGS.text` turns that into
+    "No results found", so a host that DuckDuckGo blocked after one query looked like a
+    query nobody had answered. Mojeek serves its captcha with status 200.
     """
 
-    #: Per-request timeout handed to the library; the tool adds a hard deadline on top.
+    BLOCK_STATUSES = frozenset({202, 403, 429})
+    _CHALLENGE = re.compile(r"captcha|unusual traffic|are you a robot|complete this challenge", re.IGNORECASE)
+
+    def request(self, *args: Any, **kwargs: Any) -> str:
+        response = self.http_client.request(*args, **kwargs)
+        if response.status_code in self.BLOCK_STATUSES:
+            raise EngineBlocked(self.name, response.status_code)
+        if response.status_code != 200:
+            raise EngineError(f"{self.name} answered HTTP {response.status_code}")
+        return response.text
+
+    def extract_results(self, html_text: str) -> list[TextResult]:
+        results = super().extract_results(html_text)
+        if not results and self._CHALLENGE.search(html_text):
+            raise EngineBlocked(self.name, 200, "challenge page")
+        return results
+
+
+@dataclass(frozen=True)
+class _ResultLayout:
+    items: str
+    title: str
+    href: str
+    body: str
+
+
+class YahooEngine(BlockAwareEngine, Yahoo):
+    """Yahoo with both result layouts it serves; which one depends on the browser fingerprint.
+
+    ddgs 9.16 reads only `div.relsrch` (sent to Chrome). Firefox gets `section.algo-sr`, where
+    the `h3` also holds the URL breadcrumb, so the title is read from the link's aria-label.
+    Each section leaves a `div` open, so the parser nests the next result inside it: every
+    field takes the first match only.
+    """
+
+    LAYOUTS = (
+        _ResultLayout(
+            items="//div[contains(@class, 'relsrch')]",
+            title=".//div[contains(@class, 'Title')]//h3//text()",
+            href=".//div[contains(@class, 'Title')]//a/@href",
+            body=".//div[contains(@class, 'Text')]//text()",
+        ),
+        _ResultLayout(
+            items="//section[contains(concat(' ', normalize-space(@class), ' '), ' algo-sr ')]",
+            title="(.//h3//a/@aria-label)[1]",
+            href="(.//h3//a/@href)[1]",
+            body="(.//div[contains(@class, 'compText')])[1]//text()",
+        ),
+    )
+
+    def extract_results(self, html_text: str) -> list[TextResult]:
+        tree = self.extract_tree(self.pre_process_html(html_text))
+        results: list[TextResult] = []
+        for layout in self.LAYOUTS:
+            for item in tree.xpath(layout.items):
+                fields = {
+                    key: " ".join("".join(item.xpath(xpath)).split())
+                    for key, xpath in (("title", layout.title), ("href", layout.href), ("body", layout.body))
+                }
+                results.append(TextResult(**fields))
+            if results:
+                return results
+        if self._CHALLENGE.search(html_text):
+            raise EngineBlocked(self.name, 200, "challenge page")
+        return results
+
+
+def make_engine(name: str, timeout: float) -> Any:
+    """A ddgs text engine that raises `EngineBlocked` instead of answering nothing."""
+    if name == "yahoo":
+        return YahooEngine(timeout=timeout)
+    engine_class = ENGINES["text"][name]
+    return type(f"BlockAware{engine_class.__name__}", (BlockAwareEngine, engine_class), {})(timeout=timeout)
+
+
+class LiveDDGSBackend:
+    """Live web search through the ddgs engines, asked one at a time. Non-deterministic by
+    nature; record a run (`WEB_SEARCH_CACHE_MODE=record`) to make it replayable.
+
+    ```
+    for engine in configured order:
+        skip it while it cools down from a block
+        blocked        -> cool down, next engine
+        failed         -> next engine
+        hits on topic  -> answer
+        no hits        -> remember that an engine answered, next engine
+    some engine answered          -> []          (a real empty answer)
+    none answered                 -> pause, ask once more, then SearchUnavailable
+    ```
+
+    One engine instance per name, built on first use under a lock, and at most
+    `max_concurrent` searches in flight. Eight parallel `web_search` tool calls once froze
+    the whole interpreter when every call constructed its own Rust HTTP client at once.
+    """
+
+    #: Per-request timeout handed to the engines; the tool adds a hard deadline on top.
     DEFAULT_TIMEOUT_SECONDS = 20
-    #: Searches allowed at the same time; DuckDuckGo rate-limits bursts anyway.
+    #: Searches allowed at the same time; engines rate-limit bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
-    #: Comma-separated engines tried one at a time, e.g. "yahoo,duckduckgo". "auto" lets the
-    #: library pick: Wikipedia first, then engines at random. Engines that rate-limit the host
-    #: answer "No results found", so a long run can need an explicit list.
+    #: Comma-separated engines tried one at a time, e.g. "yahoo,duckduckgo"; "auto" is `AUTO_ENGINES`.
     BACKENDS_ENV = "WEB_SEARCH_BACKENDS"
-    #: Seconds between two engine requests from this process; 0 = no pacing. Engines
-    #: block a host that sends a burst and keep answering at one query every few seconds.
+    AUTO_ENGINES = ("yahoo", "duckduckgo", "brave", "mojeek")
+    #: Seconds between two engine requests from this process; 0 = no pacing.
     MIN_INTERVAL_ENV = "WEB_SEARCH_MIN_INTERVAL_S"
-    #: Seconds to wait before asking every engine once more when all of them failed; 0 = no
-    #: second pass. Engines refuse queries in bursts and answer the same query a minute later.
+    #: Seconds to wait before asking once more when no engine answered; 0 = no second pass.
     RETRY_AFTER_ENV = "WEB_SEARCH_RETRY_AFTER_S"
+    #: Seconds a blocked engine is skipped; asking it again at once only extends the block.
+    BLOCK_COOLDOWN_ENV = "WEB_SEARCH_BLOCK_COOLDOWN_S"
+    DEFAULT_BLOCK_COOLDOWN_S = 300.0
 
     def __init__(
-        self, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_concurrent: int | None = None
+        self,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        max_concurrent: int | None = None,
+        engine_factory: Callable[[str, float], Any] = make_engine,
     ) -> None:
         self._timeout = timeout_seconds
         self._backends = self.configured_backends()
         self._min_interval = float(os.getenv(self.MIN_INTERVAL_ENV, "0") or 0)
         self._retry_after = float(os.getenv(self.RETRY_AFTER_ENV, "0") or 0)
+        self._cooldown = float(os.getenv(self.BLOCK_COOLDOWN_ENV, "") or self.DEFAULT_BLOCK_COOLDOWN_S)
         self._next_request_at = 0.0
         self._pace_lock = threading.Lock()
-        self._client: Any = None
-        self._client_lock = threading.Lock()
+        self._factory = engine_factory
+        self._engines: dict[str, Any] = {}
+        self._engine_lock = threading.Lock()
+        self._blocked_until: dict[str, float] = {}
         limit = max_concurrent or int(os.getenv(self.MAX_CONCURRENT_ENV, str(self.DEFAULT_MAX_CONCURRENT)))
         self._gate = threading.BoundedSemaphore(max(1, limit))
 
     @classmethod
-    def configured_backends(cls) -> str:
+    def configured_backends(cls) -> tuple[str, ...]:
         """The engine list, refused when it names an engine the installed ddgs does not offer.
 
         ddgs only logs a warning for an unknown name and then searches "auto": after ddgs
         disabled bing and yandex, a run configured with them searched Wikipedia first.
         """
-        backends = os.getenv(cls.BACKENDS_ENV, "").strip() or "auto"
+        raw = os.getenv(cls.BACKENDS_ENV, "").strip() or "auto"
+        names = cls.AUTO_ENGINES if raw == "auto" else tuple(n.strip() for n in raw.split(",") if n.strip())
         offered = set(ENGINES["text"])
-        unknown = [name for name in (n.strip() for n in backends.split(",")) if name not in offered | {"auto"}]
+        unknown = [name for name in names if name not in offered]
         if unknown:
             raise ValueError(
                 f"{cls.BACKENDS_ENV} names engines ddgs does not offer: {', '.join(unknown)}. "
                 f"Available: {', '.join(sorted(offered))}"
             )
-        return backends
+        return names
 
-    def _shared_client(self) -> Any:
-        if self._client is None:
-            with self._client_lock:
-                if self._client is None:
-                    self._client = DDGS(timeout=self._timeout)
-        return self._client
+    def _engine(self, name: str) -> Any:
+        with self._engine_lock:
+            if name not in self._engines:
+                self._engines[name] = self._factory(name, self._timeout)
+            return self._engines[name]
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         with self._gate:
             try:
-                hits = self._first_answer(query, max_results)
-            except Exception:
+                hits = self._first_answer(query)
+            except SearchUnavailable:
                 if self._retry_after <= 0:
                     raise
                 time.sleep(self._retry_after)
-                hits = self._first_answer(query, max_results)
+                hits = self._first_answer(query)
         results = []
-        for hit in hits:
-            url = hit.get("href", "")
+        for hit in hits[:max_results]:
+            url = hit.href or ""
             results.append(
                 SearchResult(
-                    title=hit.get("title", ""),
+                    title=hit.title or "",
                     url=url,
-                    snippet=hit.get("body", ""),
+                    snippet=hit.body or "",
                     doc_id=doc_id_for(url) if url else None,
                 )
             )
@@ -182,26 +307,30 @@ class LiveDDGSBackend:
             self._next_request_at = start + self._min_interval
         time.sleep(start - now)
 
-    def _first_answer(self, query: str, max_results: int) -> list[dict[str, Any]]:
-        """Ask the engines one at a time, in the configured order.
-
-        Handing ddgs the whole list makes it query two engines at once and return as soon
-        as one fails, which drops a slower engine's answer.
-        """
-        error: Exception | None = None
-        for engine in self._backends.split(","):
+    def _first_answer(self, query: str) -> list[Any]:
+        failures: dict[str, Exception] = {}
+        answered = False
+        for name in self._backends:
+            if time.monotonic() < self._blocked_until.get(name, 0.0):
+                failures[name] = EngineBlocked(name, 0, "cooling down from an earlier block")
+                continue
             self._wait_for_turn()
             try:
-                hits = list(self._shared_client().text(query, max_results=max_results, backend=engine.strip()))
-            except Exception as exc:  # noqa: BLE001 - next engine; the last error is raised below
-                error = exc
+                hits = self._engine(name).search(query) or []
+            except EngineBlocked as exc:
+                self._blocked_until[name] = time.monotonic() + self._cooldown
+                failures[name] = exc
                 continue
-            hits = [hit for hit in hits if on_topic(hit, query)]
+            except Exception as exc:  # noqa: BLE001 - transport or parse failure: the next engine may answer
+                failures[name] = exc
+                continue
+            answered = True
+            hits = [hit for hit in hits if on_topic({"title": hit.title, "body": hit.body, "href": hit.href}, query)]
             if hits:
                 return hits
-        if error is not None:
-            raise error
-        return []
+        if answered:
+            return []
+        raise SearchUnavailable(failures)
 
     def get_document(self, doc_id: str) -> str | None:
         return None
@@ -244,9 +373,29 @@ class RecordedSearchBackend:
         ]
 
     def get_document(self, doc_id: str) -> str | None:
-        return self._cache.fetch(
-            self.DOCUMENT_SOURCE, doc_id, lambda: self._inner.get_document(doc_id)
-        )
+        return fetch_unless_none(self._cache, self.DOCUMENT_SOURCE, doc_id, lambda: self._inner.get_document(doc_id))
+
+
+class _NothingToRecord(Exception):
+    pass
+
+
+def fetch_unless_none(cache: LookupCache, source: str, key: str, fetcher: Callable[[], Any]) -> Any:
+    """`cache.fetch`, except that a None answer is returned without being recorded.
+
+    A page that could not be read once was recorded as None and replayed as unreadable forever.
+    """
+
+    def present() -> Any:
+        value = fetcher()
+        if value is None:
+            raise _NothingToRecord
+        return value
+
+    try:
+        return cache.fetch(source, key, present)
+    except _NothingToRecord:
+        return None
 
 
 _active: SearchBackend = LiveDDGSBackend()

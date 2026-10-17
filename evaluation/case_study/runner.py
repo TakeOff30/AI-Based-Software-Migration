@@ -4,19 +4,24 @@ A run never overwrites another. Every artifact a reader may need to explain the
 outcome is written even when the pipeline crashes: the trace, every state update,
 the diff, the manifest, both CodeQL passes, the SBOMs and the scores.
 
-"Tests pass" is decided by the harness, not by the pipeline: after the pipeline
-stops, the full suite runs once more on the migrated tree (the oracle run). The
-pipeline's own retry rounds may run a shortened suite (`round_maxfail`).
+    build the agent's tree (one commit) and the study's image
+    preflight: target imports, source gone, web search      -> infra_fail, no LLM call, when it fails
+    the pipeline or the Gemini CLI migrates the tree
+    restore protected test paths and pytest configuration    (both arms)
+    the project's suite, then the oracle, each in a fresh container, junit XML
+    score: oracle, regressions against the reference run, residual uses, recall
+
+"Tests pass" is decided by the harness, not by the pipeline. The pipeline's own
+retry rounds may run a shortened suite (`round_maxfail`).
 """
 
 from __future__ import annotations
 
-import io
 import json
 import os
+import re
 import shutil
 import subprocess
-import tarfile
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -28,15 +33,41 @@ from candidate_retrieval.services.exploitability import ExploitabilityService
 from candidate_retrieval.services.osv import OSVService
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
 from models import MigrationSpec, PipelineOutcome
+from models.testing import TestEditRecord
 from tools import execution, knowledge
 from tools.search_backend import LiveDDGSBackend, RecordedSearchBackend, set_search_backend
 
-from .measure import codeql_usage_rows, dangling_uses, ecosystem_object, measure_subject, read_rows_csv, write_rows_csv
-from .scoring import RunScores, UsageRow, score_run
+from .analysis import INFRA_REASONS  # noqa: F401  (re-exported: the reasons that are rerun)
+from .measure import (
+    codeql_usage_rows,
+    dangling_uses,
+    ecosystem_object,
+    mark_direct,
+    measure_subject,
+    read_rows_csv,
+    write_rows_csv,
+)
+from .oracle import (
+    ORACLE_JUNIT,
+    SUITE_JUNIT,
+    OracleScore,
+    ReferenceTests,
+    TestOutcomes,
+    expected_node_ids,
+    files_referencing,
+    read_junit,
+    regressions,
+    score_oracle,
+    stage_support,
+    test_files,
+)
+from .preflight import EnvironmentCheck, check_environment, probe_search
+from .scoring import RunScores, UsageRow, score_run, test_edit_summary
 from .security import RiskScorer, generate_sbom, sbom_components, security_delta, write_pip_sbom
 from .study import Journal
 from .subject import Subject, SubjectMeasurement, Tier, TierThresholds, assign_tier
 from .trace import TraceCallbackHandler, TraceRecorder
+from .workspace import SubjectWorkspace, agent_diff, restore_harness_files
 
 TERMINATION_REASONS = (
     "success",
@@ -46,6 +77,7 @@ TERMINATION_REASONS = (
     "recursion_limit",
     "test_timeout",
     "llm_timeout",
+    "llm_unavailable",
     "harness_error",
     "infra_fail",
 )
@@ -53,6 +85,13 @@ TERMINATION_REASONS = (
 _TEST_TIMEOUT_MARKER = "test run timed out after"
 #: Environment variable the subject images read to stop a retry round after N failures.
 ROUND_MAXFAIL_ENV = "CASE_STUDY_MAXFAIL"
+#: Where run_suite.sh / run_oracle.sh write suite.xml / oracle.xml when set.
+JUNIT_DIR_ENV = "CASE_STUDY_JUNIT_DIR"
+#: run_tests.sh runs the suite alone; the harness runs the oracle in a container of its own.
+SKIP_ORACLE_ENV = "CASE_STUDY_SKIP_ORACLE"
+_CONTAINER_JUNIT_DIR = "/case_study_junit"
+_ORACLE_COMMAND = "sh /opt/case_study/run_oracle.sh"
+_SUITE_ONLY_COMMAND = "sh /opt/case_study/install.sh && . /opt/case_study/offline_env.sh && sh /opt/case_study/run_suite.sh"
 
 _CURRENT_UID_GID = f"{os.getuid()}:{os.getgid()}"
 
@@ -71,8 +110,8 @@ def _dump(value: Any) -> Any:
     return value
 
 
-def _git(args: list[str], cwd: Path) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+def _docker_name(text: str) -> str:
+    return re.sub(r"[^a-z0-9_.-]+", "-", text.lower())
 
 
 # --- classification ---------------------------------------------------------------
@@ -111,6 +150,15 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
     if "recursion limit" in (result.abort_reason or "").lower():
         return "recursion_limit"
     return "pipeline_abort"
+
+
+def preflight_failure(environment: EnvironmentCheck, search: dict[str, Any], harness: str) -> str | None:
+    """Why the run must not start, or None. The Gemini CLI does not use the pipeline's search backend."""
+    if not environment.ok:
+        return "environment: " + "; ".join(environment.problems)
+    if harness == "pipeline" and search.get("status") == "failed":
+        return f"web search probe failed: {search.get('error') or 'no results'}"
+    return None
 
 
 # --- per-run artifact writer -----------------------------------------------------------
@@ -159,25 +207,45 @@ def relative_manifest_rows(rows: list[dict[str, Any]], target_root: Path) -> lis
     return out
 
 
+@dataclass
+class FinalTests:
+    """The harness's own test runs on the migrated tree."""
+
+    suite_passed: bool
+    suite_output: str
+    suite: TestOutcomes | None
+    oracle: OracleScore | None
+    timed_out: bool
+
+
 # --- the runner ---------------------------------------------------------------------------
 
 
 @dataclass
 class RunnerSettings:
     study_dir: Path
+    #: Parent of every study's workspace; the runner works in `<workspace_dir>/<study id>/`.
     workspace_dir: Path
     snapshot_dir: Path
     snapshot_id: str
     snapshot_mode: SnapshotMode = SnapshotMode.RECORD
     thresholds: TierThresholds = field(default_factory=TierThresholds)
     max_retries: int = 5
-    #: Retry rounds stop after this many failures; the baseline and the oracle run never do.
-    round_maxfail: int | None = 25
+    #: Retry rounds stop after this many failures; None runs the full suite every round.
+    round_maxfail: int | None = None
     model: str = field(default_factory=lambda: os.getenv("MODEL", "unknown"))
     #: Recorded per run: the same weights served by another provider are another setup.
     provider: str = "unknown"
+    #: "pipeline" or "gemini-cli"; decides whether a failed search probe stops the run.
+    harness: str = "pipeline"
     #: Injected so tests can run the loop without a graph; defaults to `main.run_pipeline`.
     pipeline: Callable[..., PipelineOutcome] | None = None
+    #: Injected so tests run without the network; defaults to `preflight.probe_search`.
+    search_probe: Callable[[], dict[str, Any]] | None = None
+
+    @property
+    def study_id(self) -> str:
+        return _docker_name(self.study_dir.name)
 
 
 class CaseStudyRunner:
@@ -185,39 +253,35 @@ class CaseStudyRunner:
         self._s = settings
         self._journal = journal
         self._store = SnapshotStore(root=settings.snapshot_dir, snapshot_id=settings.snapshot_id, mode=settings.snapshot_mode)
+        self._references: dict[str, ReferenceTests | None] = {}
 
     # -- preparation -----------------------------------------------------------------
 
+    def workspace(self, subject: Subject) -> SubjectWorkspace:
+        return SubjectWorkspace(self._s.workspace_dir / self._s.study_id, subject)
+
     def source_checkout(self, subject: Subject) -> Path:
-        """Clone once per subject at `base_commit`, apply setup patches, keep pristine."""
-        checkout = self._s.workspace_dir / subject.id / "source" / subject.checkout_name
-        if checkout.exists():
-            return checkout
-        checkout.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "--quiet", subject.repo_url, str(checkout)], check=True)
-        _git(["checkout", "--quiet", subject.base_commit], checkout)
-        for patch in subject.build.setup_patches:
-            _git(["apply", "-p0", str(patch)], checkout)
-        return checkout
+        """The base commit plus the setup patches, rebuilt when either changes."""
+        return self.workspace(subject).source()
 
     def untouched_checkout(self, subject: Subject) -> Path:
         """The base commit without the setup patches: the environment before the developer's change."""
-        tree = self._s.workspace_dir / subject.id / "untouched" / subject.checkout_name
-        if not tree.exists():
-            archive = subprocess.run(
-                ["git", "archive", "--format=tar", "HEAD"], cwd=self.source_checkout(subject), check=True, capture_output=True
-            ).stdout
-            tree.mkdir(parents=True)
-            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-                tar.extractall(tree, filter="data")
-        return tree
+        return self.workspace(subject).untouched()
+
+    def image_tag(self, subject: Subject, suffix: str = "") -> str:
+        return _docker_name(f"case_study_{self._s.study_id}_{subject.id}{suffix}")
 
     def prepare(self, subject: Subject, subject_path: Path) -> tuple[SubjectMeasurement, list[UsageRow], Tier]:
-        """Measure the subject on its untouched tree; writes <id>.measured.json and <id>.R_pre.csv."""
+        """Measure R and the size on the untouched tree, and the reference test run; cached by input hash.
+
+        Writes <id>.measured.json, <id>.R_pre.csv and <id>.reference_tests.json next to the subject file.
+        """
         source = self.source_checkout(subject)
         rows_path = subject_path.with_suffix(".R_pre.csv")
         measured_path = subject_path.with_suffix(".measured.json")
-        if rows_path.exists() and measured_path.exists():
+        key = subject.measurement_key()
+        cached = measured_path.exists() and rows_path.exists() and SubjectMeasurement.read(measured_path).inputs_sha256 == key
+        if cached:
             measurement = SubjectMeasurement.read(measured_path)
             rows = read_rows_csv(rows_path)
         else:
@@ -225,55 +289,93 @@ class CaseStudyRunner:
             write_rows_csv(rows, rows_path)
             measurement = measure_subject(subject, source, rows)
             measurement.write(measured_path)
+            self._journal.log("measurement_recomputed", subject=subject.id, inputs_sha256=key)
+        self._references[subject.id] = self._reference_tests(subject, subject_path)
         tier = assign_tier(measurement, self._s.thresholds)
         self._journal.log("measured", subject=subject.id, tier=tier, **measurement.model_dump(exclude={"subject_id"}))
         return measurement, rows, tier
 
     def _outgoing_uses(self, subject: Subject, tree: Path, label: str) -> list[UsageRow]:
-        """CodeQL uses of the outgoing library in `tree`, restricted to the subject's scope."""
-        rows = codeql_usage_rows(tree, subject.ecosystem, subject.migration.outgoing, self._codeql_dir(subject, label))
-        return [row for row in rows if subject.migration.in_scope(row.file)]
+        """CodeQL uses of the outgoing library in `tree`, restricted to the subject's scope, marked direct or not."""
+        rows = codeql_usage_rows(tree, subject.ecosystem, subject.migration.outgoing, self.workspace(subject).codeql_dir(label))
+        in_scope = [row for row in rows if subject.migration.in_scope(row.file)]
+        return mark_direct(in_scope, tree, subject.migration.outgoing) if subject.ecosystem == "pypi" else in_scope
 
-    def _codeql_dir(self, subject: Subject, label: str) -> Path:
-        path = self._s.workspace_dir / subject.id / f"codeql_{label}"
-        shutil.rmtree(path, ignore_errors=True)
-        return path
+    def _reference_tests(self, subject: Subject, subject_path: Path) -> ReferenceTests | None:
+        """The suite on the untouched environment (source library installed), by node id. Needs an oracle subject."""
+        path = subject_path.with_suffix(".reference_tests.json")
+        key = subject.reference_key()
+        if path.exists():
+            reference = ReferenceTests.read(path)
+            if reference.inputs_sha256 == key:
+                return reference
+        if subject.build.dockerfile is None or subject.build.oracle_dir is None:
+            return None
+        workspace = self.workspace(subject)
+        tree = workspace.root / "reference" / subject.checkout_name
+        shutil.rmtree(tree.parent, ignore_errors=True)
+        shutil.copytree(self.untouched_checkout(subject), tree, symlinks=True)
+        junit = workspace.root / "reference" / "junit"
+        junit.mkdir(parents=True)
+        image = self._build_image(subject, self.untouched_checkout(subject).parent, self.image_tag(subject, "_reference"))
+        try:
+            result = execution.run_tests(
+                self._test_command(subject, tree, image, env={JUNIT_DIR_ENV: _CONTAINER_JUNIT_DIR},
+                                   mounts={junit: _CONTAINER_JUNIT_DIR}, command=_SUITE_ONLY_COMMAND),
+                str(tree), timeout_seconds=subject.build.test_timeout_s, truncate_tail_lines=None,
+            )
+        finally:
+            subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
+        output = str(result.get("raw_output") or result.get("message") or "")
+        (workspace.root / "reference" / "reference_tests.txt").write_text(output, encoding="utf-8")
+        test_root = tree / subject.build.test_root
+        files = test_files(test_root, subject.ecosystem)
+        outcomes = read_junit(junit / SUITE_JUNIT, files)
+        if outcomes is None:
+            raise RuntimeError(f"the reference run of {subject.id} wrote no junit file; see {workspace.root / 'reference'}")
+        reference = ReferenceTests(
+            subject_id=subject.id,
+            inputs_sha256=key,
+            counts={kind: outcomes.count(kind) for kind in ("passed", "failed", "error", "skipped")}
+            | {"collection_errors": len(outcomes.collection_errors)},
+            source_touching_files=files_referencing(test_root, files, subject.migration.outgoing),
+            passed=sorted(node for node, outcome in outcomes.outcomes.items() if outcome == "passed"),
+        )
+        reference.write(path)
+        self._journal.log("reference_tests", subject=subject.id, inputs_sha256=key, **reference.counts,
+                          regression_set=len(reference.regression_set()))
+        return reference
 
     # -- one repetition --------------------------------------------------------------------
 
     def run_dir(self, subject: Subject, rep: int) -> Path:
         return self._s.study_dir / subject.id / f"rep{rep}"
 
-    def _fresh_target(self, subject: Subject, rep: int) -> Path:
-        source = self.source_checkout(subject)
-        target = self._s.workspace_dir / subject.id / f"rep{rep}" / subject.checkout_name
-        if target.exists():
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, target, symlinks=True)
-        _git(["add", "-A"], target)
-        subprocess.run(
-            ["git", "-c", "user.email=case-study@local", "-c", "user.name=case-study", "-c", "commit.gpgsign=false",
-             "commit", "--quiet", "--allow-empty", "-m", "case-study baseline"],
-            cwd=target, check=True, capture_output=True,
-        )
-        return target
-
-    def _build_image(self, subject: Subject, target: Path) -> str | None:
+    def _build_image(self, subject: Subject, context: Path, tag: str) -> str | None:
         dockerfile = subject.build.dockerfile
         if dockerfile is None:
             return None
-        tag = f"case_study_{subject.id}".lower()
+        stage_support(subject, context)
         proc = subprocess.run(
-            ["docker", "build", "--network=host", "-f", str(dockerfile), "-t", tag, str(target.parent)],
+            ["docker", "build", "--network=host", "-f", str(dockerfile), "-t", tag, str(context)],
             capture_output=True, text=True,
         )
         if proc.returncode != 0:
             raise RuntimeError(f"docker build failed for {subject.id}:\n{proc.stdout}\n{proc.stderr}")
         return tag
 
+    def _labels(self, subject: Subject) -> dict[str, str]:
+        return {"case_study.study": self._s.study_id, "case_study.subject": subject.id}
+
     def _test_command(
-        self, subject: Subject, target: Path, image: str | None, *, env: dict[str, str] | None = None, command: str | None = None
+        self,
+        subject: Subject,
+        target: Path,
+        image: str | None,
+        *,
+        env: dict[str, str] | None = None,
+        command: str | None = None,
+        mounts: dict[Path, str] | None = None,
     ) -> str:
         env = env or {}
         command = subject.build.test_command if command is None else command
@@ -281,8 +383,11 @@ class CaseStudyRunner:
             prefix = " ".join(f"{key}={value}" for key, value in env.items())
             return f"{prefix} {command}".strip()
         flags = "".join(f" -e {key}={value}" for key, value in env.items())
+        flags += "".join(f" --label {key}={value}" for key, value in self._labels(subject).items())
+        flags += "".join(f" -v {path.resolve()}:{inside}" for path, inside in (mounts or {}).items())
+        # --init: a timeout's SIGTERM reaches the tests through tini, so the container stops and --rm removes it.
         docker = (
-            f"docker run --rm --network {subject.build.network} --user {_CURRENT_UID_GID}{flags}"
+            f"docker run --rm --init --network {subject.build.network} --user {_CURRENT_UID_GID}{flags}"
             f" -v {target.resolve()}:{subject.build.workdir} {image}"
         )
         if command:
@@ -292,7 +397,7 @@ class CaseStudyRunner:
     def _round_env(self) -> dict[str, str]:
         return {ROUND_MAXFAIL_ENV: str(self._s.round_maxfail)} if self._s.round_maxfail else {}
 
-    def _spec(self, subject: Subject, source: Path, target: Path, image: str | None) -> MigrationSpec:
+    def _spec(self, subject: Subject, source: Path, target: Path, image: str | None, target_roots: list[str]) -> MigrationSpec:
         return MigrationSpec(
             migration_type=subject.migration.migration_type,
             ecosystem=subject.ecosystem,
@@ -308,6 +413,8 @@ class CaseStudyRunner:
             scan_paths=list(subject.migration.scope) or None,
             source_libraries=list(subject.migration.source_libraries),
             target_libraries=list(subject.migration.target_libraries),
+            target_import_roots=target_roots,
+            protected_test_paths=list(subject.migration.protected_test_paths),
             test_edit_policy=subject.migration.test_edit_policy,
         )
 
@@ -315,6 +422,9 @@ class CaseStudyRunner:
         """Route the migrator's web and changelog reads through the snapshot store."""
         knowledge.configure(ecosystem=subject.ecosystem, cache=self._store)
         set_search_backend(RecordedSearchBackend(LiveDDGSBackend(), self._store))
+
+    def _probe_search(self) -> dict[str, Any]:
+        return self._s.search_probe() if self._s.search_probe else probe_search(self._s.snapshot_mode)
 
     def run_once(
         self,
@@ -333,6 +443,8 @@ class CaseStudyRunner:
         write_rows_csv(required_rows, run_dir / "R_pre.csv")
         record: dict[str, Any] = {
             "run_id": run_id,
+            "study_id": self._s.study_id,
+            "harness": self._s.harness,
             "subject": subject.id,
             "rep": rep,
             "tier": tier,
@@ -350,17 +462,31 @@ class CaseStudyRunner:
         outcome: PipelineOutcome | None = None
         error: BaseException | None = None
         image: str | None = None
+        refused: str | None = None
         updates = StateUpdateWriter(run_dir)
         recorder = TraceRecorder(run_dir, run_id=run_id)
-        source = self.source_checkout(subject)
+        workspace = self.workspace(subject)
+        source = workspace.source()
         target: Path | None = None
+        baseline_sha = ""
         try:
-            target = self._fresh_target(subject, rep)
-            image = self._build_image(subject, target)
-            self._freeze_lookups(subject)
-            spec = self._spec(subject, source, target, image)
-            pipeline = self._s.pipeline or self._default_pipeline()
-            outcome = pipeline(spec, callbacks=[TraceCallbackHandler(recorder)], on_update=updates)
+            target, baseline_sha = workspace.fresh_target(rep)
+            record["baseline_sha"] = baseline_sha
+            image = self._build_image(subject, target.parent, self.image_tag(subject))
+            if image:
+                # gemini_cli.py builds FROM the unscoped name; remove this alias once it uses image_tag().
+                subprocess.run(["docker", "tag", image, _docker_name(f"case_study_{subject.id}")], capture_output=True)
+            environment = check_environment(subject, image)
+            search = self._probe_search()
+            record["preflight"] = {"environment": environment.model_dump(), "search": search}
+            refused = preflight_failure(environment, search, self._s.harness)
+            if refused is None:
+                self._freeze_lookups(subject)
+                spec = self._spec(subject, source, target, image, environment.import_roots)
+                pipeline = self._s.pipeline or self._default_pipeline()
+                outcome = pipeline(spec, callbacks=[TraceCallbackHandler(recorder)], on_update=updates)
+            else:
+                self._journal.log("preflight_failed", run_id=run_id, reason=refused)
         except BaseException as exc:  # every failure is data; the artifacts must still be written
             error = exc
             (run_dir / "error.txt").write_text("".join(traceback.format_exception(exc)), encoding="utf-8")
@@ -371,10 +497,8 @@ class CaseStudyRunner:
         rounds = [r for r in recorder.records() if r.get("kind") == "test_round"]
         round_timed_out = bool(rounds) and _TEST_TIMEOUT_MARKER in str(rounds[-1].get("output_tail") or "").lower()
         reason = termination_reason(outcome, error, test_timed_out=round_timed_out)
-        if updates.baseline_timed_out:
-            reason = "infra_fail"
+        infra_reason = refused or ("baseline test run timed out" if updates.baseline_timed_out else None)
         result = outcome.outcome if outcome else None
-        record["termination_reason"] = reason
         record["error"] = None if error is None else f"{type(error).__name__}: {error}"
         record["iterations"] = result.fixer_iterations if result else 0
         record["test_rounds"] = len(rounds)
@@ -385,33 +509,78 @@ class CaseStudyRunner:
         record["llm_calls"] = result.llm_calls if result else None
 
         self._write_baseline_output(run_dir, updates)
-        if target is not None:
-            oracle = self._oracle_run(subject, target, image, run_dir, record)
-            self._write_post_run_artifacts(subject, source, target, image, run_dir, updates, required_rows, record, outcome, oracle)
+        if target is not None and refused is None:
+            restored = restore_harness_files(target, baseline_sha, list(subject.migration.protected_test_paths))
+            test_edits = list(outcome.test_edits) if outcome else []
+            record["test_edits"] = test_edit_summary(test_edits, restored)
+            final = self._final_tests(subject, target, image, run_dir, record)
+            if final.timed_out:
+                infra_reason = infra_reason or "the harness's final test run timed out"
+            scores = self._write_post_run_artifacts(
+                subject, source, target, baseline_sha, image, run_dir, updates, required_rows, record, outcome, final,
+                test_edits, restored,
+            )
+            record.update({key: getattr(scores, key) for key in ("success", "landed", "oracle_passed", "oracle_total",
+                                                                  "full_suite_pass", "outgoing_removed")})
+            record["regressions"] = None if scores.regressions is None else len(scores.regressions)
+        if infra_reason:
+            reason, record["infra_reason"] = "infra_fail", infra_reason
+        record["termination_reason"] = reason
         (run_dir / "run.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
         self._journal.log("run_finished", run_id=run_id, termination_reason=reason, wall_time_s=record["wall_time_s"])
+        self._remove_containers(subject)
         if image:
             subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
         return record
 
-    def _oracle_run(
+    def _remove_containers(self, subject: Subject) -> None:
+        """Containers a killed test run left behind, by this study's and subject's labels."""
+        filters = [arg for key, value in self._labels(subject).items() for arg in ("--filter", f"label={key}={value}")]
+        try:
+            listed = subprocess.run(["docker", "ps", "-aq", *filters], capture_output=True, text=True).stdout.split()
+        except OSError:
+            return
+        if listed:
+            subprocess.run(["docker", "rm", "-f", *listed], capture_output=True)
+
+    def _final_tests(
         self, subject: Subject, target: Path, image: str | None, run_dir: Path, record: dict[str, Any]
-    ) -> dict[str, Any]:
-        """The full suite on the migrated tree, run by the harness: the only source of 'tests pass'."""
+    ) -> FinalTests:
+        """The suite, then the oracle, each in a fresh container on the migrated tree."""
+        junit = run_dir / "junit"
+        junit.mkdir(exist_ok=True)
+        inside = _CONTAINER_JUNIT_DIR if image else str(junit.resolve())
+        env = {JUNIT_DIR_ENV: inside}
+        mounts = {junit: _CONTAINER_JUNIT_DIR} if image else None
+
         started = time.monotonic()
-        result = execution.run_tests(
-            self._test_command(subject, target, image),
-            str(target),
-            timeout_seconds=subject.build.test_timeout_s,
-            truncate_tail_lines=None,
+        suite_run = execution.run_tests(
+            self._test_command(subject, target, image, env={**env, SKIP_ORACLE_ENV: "1"}, mounts=mounts),
+            str(target), timeout_seconds=subject.build.test_timeout_s, truncate_tail_lines=None,
         )
-        output = str(result.get("raw_output") or result.get("message") or "")
-        (run_dir / "final_tests.txt").write_text(output, encoding="utf-8")
-        record["oracle_wall_time_s"] = round(time.monotonic() - started, 1)
-        record["oracle_timed_out"] = _TEST_TIMEOUT_MARKER in output.lower()
-        if record["oracle_timed_out"]:
+        suite_output = str(suite_run.get("raw_output") or suite_run.get("message") or "")
+        (run_dir / "final_tests.txt").write_text(suite_output, encoding="utf-8")
+        record["final_tests_wall_time_s"] = round(time.monotonic() - started, 1)
+        timed_out = record["final_tests_timed_out"] = _TEST_TIMEOUT_MARKER in suite_output.lower()
+        suite = read_junit(junit / SUITE_JUNIT, test_files(target / subject.build.test_root, subject.ecosystem))
+
+        oracle: OracleScore | None = None
+        if subject.build.oracle_dir is not None:
+            started = time.monotonic()
+            oracle_run = execution.run_tests(
+                self._test_command(subject, target, image, env=env, mounts=mounts, command=_ORACLE_COMMAND),
+                str(target), timeout_seconds=subject.build.test_timeout_s, truncate_tail_lines=None,
+            )
+            oracle_output = str(oracle_run.get("raw_output") or oracle_run.get("message") or "")
+            (run_dir / "oracle_tests.txt").write_text(oracle_output, encoding="utf-8")
+            record["oracle_wall_time_s"] = round(time.monotonic() - started, 1)
+            record["oracle_timed_out"] = _TEST_TIMEOUT_MARKER in oracle_output.lower()
+            timed_out = timed_out or record["oracle_timed_out"]
+            expected = expected_node_ids(subject)
+            oracle = score_oracle(read_junit(junit / ORACLE_JUNIT, {node.split("::", 1)[0] for node in expected}), expected)
+        if timed_out:
             self._journal.log("oracle_timeout", run_id=record["run_id"])
-        return {"passed": bool(result.get("passed")), "output": output}
+        return FinalTests(bool(suite_run.get("passed")), suite_output, suite, oracle, timed_out)
 
     @staticmethod
     def _default_pipeline() -> Callable[..., PipelineOutcome]:
@@ -429,14 +598,17 @@ class CaseStudyRunner:
         subject: Subject,
         source: Path,
         target: Path,
+        baseline_sha: str,
         image: str | None,
         run_dir: Path,
         updates: StateUpdateWriter,
         required_rows: list[UsageRow],
         record: dict[str, Any],
         outcome: PipelineOutcome | None,
-        oracle: dict[str, Any],
-    ) -> None:
+        final: FinalTests,
+        test_edits: list[TestEditRecord],
+        restored: list[TestEditRecord],
+    ) -> RunScores:
         manifest = outcome.occurrence_manifest if outcome else None
         manifest_rows = relative_manifest_rows(
             [o.model_dump(mode="json") for o in manifest.occurrences] if manifest else [], target
@@ -445,7 +617,7 @@ class CaseStudyRunner:
             json.dumps({"search_summary": manifest.search_summary if manifest else None, "occurrences": manifest_rows}, indent=2),
             encoding="utf-8",
         )
-        diff_text = subprocess.run(["git", "diff", "HEAD"], cwd=target, capture_output=True, text=True).stdout
+        diff_text = agent_diff(target, baseline_sha)
         (run_dir / "agent.diff").write_text(diff_text, encoding="utf-8")
 
         residual_rows: list[UsageRow] = []
@@ -461,6 +633,7 @@ class CaseStudyRunner:
             write_rows_csv(dangling, run_dir / "R_dangling.csv")
             residual_rows = residual_rows + dangling
 
+        reference = self._references.get(subject.id)
         twin_versions = self._sboms(subject, target, image, run_dir, record)
         scores = score_run(
             ecosystem=subject.ecosystem,
@@ -469,16 +642,23 @@ class CaseStudyRunner:
             residual_rows=residual_rows,
             manifest_rows=manifest_rows,
             diff_text=diff_text,
-            tests_pass=oracle["passed"],
+            full_suite_pass=final.suite_passed,
             baseline_output=updates.baseline_output,
-            final_output=oracle["output"],
+            final_output=final.suite_output,
             twin_versions=twin_versions,
             upgraded={name: (c.from_version, c.to_version) for name, c in subject.sbom_diff().upgraded.items()},
             reference_tests=subject.build.reference_tests,
+            oracle=final.oracle,
+            regressions=regressions(reference, final.suite),
+            regression_set_size=None if reference is None else len(reference.regression_set()),
+            test_edits=test_edits,
+            restored=restored,
+            harness=self._s.harness,
         )
         outcome_payload = scores.model_dump(mode="json")
         outcome_payload["security"] = self._security(subject, run_dir, scores, record)
         (run_dir / "outcome.json").write_text(json.dumps(outcome_payload, indent=2, default=str), encoding="utf-8")
+        return scores
 
     def _sboms(
         self, subject: Subject, target: Path, image: str | None, run_dir: Path, record: dict[str, Any]
@@ -524,4 +704,3 @@ class CaseStudyRunner:
         except Exception as exc:
             record["security_error"] = f"{type(exc).__name__}: {exc}"
             return None
-

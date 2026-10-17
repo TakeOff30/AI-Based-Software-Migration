@@ -241,6 +241,13 @@ class TestWriteFile:
         assert result["status"] == "error"
         assert not dest.exists()
 
+    def test_refuses_to_write_git_metadata(self, source_target_dirs):
+        source, target = source_target_dirs
+        dest = target / ".git" / "config"
+        result = write_file(str(dest), "[core]", str(source))
+        assert result["status"] == "error"
+        assert not dest.exists()
+
     def test_path_traversal_cannot_bypass_source_guard(self, source_target_dirs):
         source, target = source_target_dirs
         traversal = str(target / ".." / "source" / "client.py")
@@ -687,3 +694,23 @@ def test_compute_diff_deletes_text_with_an_empty_new_string(tmp_path):
     result = compute_diff(str(path), "import github3.null\n", "")
 
     assert result["status"] == "success" and "-import github3.null" in result["unified_diff"]
+
+
+
+def test_a_timed_out_test_command_leaves_no_process_behind(tmp_path):
+    import os
+    import time
+
+    from tools.execution import run_tests
+
+    result = run_tests("sleep 30 & echo $! > child.pid; wait", str(tmp_path), timeout_seconds=1)
+
+    assert result["timed_out"] is True and result["passed"] is False
+    child = int((tmp_path / "child.pid").read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"process {child} still runs after the timeout")
