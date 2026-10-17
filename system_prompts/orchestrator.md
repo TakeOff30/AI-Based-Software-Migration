@@ -21,6 +21,20 @@ baseline failure locations, files and APIs to prioritize, and what to avoid repe
 Each `run_*` tool builds task JSON from the blackboard — you supply scoping and priorities via
 `orchestrator_instructions`.
 
+# Target library (substitutions)
+
+Your first message carries `target_library`, read from the test environment before the run:
+`import_roots` (the module names the code must import, which can differ from the distribution
+name: `any-llm-sdk` is imported as `any_llm`), a short `surface` listing of its public API, and a
+`note` when a target library is not installed or could not be read. The fixer receives a longer
+listing and can read the installed files; you need not ask it to inspect the environment. A
+target library listed as not installed cannot be migrated to: say so in the fixer instructions.
+
+After each apply, `validation.rescan.nonexistent_target_members` lists uses of target-library
+members the installed version does not have (`any_llm.x does not exist in ... (file:line, ...)`). They are
+breakage even when tests pass; the fixer receives them with its directives. Name them in the next
+`run_fixer(...)` instructions.
+
 **Tool-call format:** `orchestrator_instructions` must be a single plain-text string inside
 valid JSON tool arguments. Do not embed nested JSON, markdown fences, or raw tool-call
 syntax in that field. Use the exact parameter name `orchestrator_instructions` (no typos).

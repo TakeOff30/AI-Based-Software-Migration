@@ -4,7 +4,7 @@ from models.code_retriever import OccurrenceManifest
 from models.input_layer import MigrationSpec
 from models.migration_executor import ExecutionReport
 from models.patching import PatchReview, ProposedPatchBatch
-from models.research import ApiMigrationNote
+from models.research import ApiMigrationNote, TargetLibrary
 from models.testing import TestEditRecord, TestRunSnapshot
 
 
@@ -22,6 +22,14 @@ class Blackboard(BaseModel):
     knowledge: list[ApiMigrationNote] = Field(default_factory=list)
     #: Web-search handoffs in which no search was answered (blocked, timed out, unreachable).
     research_unavailable: int = 0
+    #: The substitution's target libraries as installed in the test environment (graph/target_library_node.py).
+    target_libraries: list[TargetLibrary] = Field(default_factory=list)
+    #: Read-only copy of the target distributions' files; None when they were not copied.
+    target_packages_dir: str | None = None
+    #: Why the target libraries are unknown or incomplete (not installed, inspection failed); None when all is known.
+    target_inspection_note: str | None = None
+    #: Uses of target-library members the installed version does not have, after the last apply.
+    nonexistent_target_members: list[str] = Field(default_factory=list)
 
     proposed: ProposedPatchBatch | None = None
     last_review: PatchReview | None = None

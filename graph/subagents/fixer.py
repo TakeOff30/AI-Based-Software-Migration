@@ -61,13 +61,46 @@ def build_fixer_compiled_subagent(
     }
 
 
+def _target_library(board: Blackboard) -> dict[str, Any] | None:
+    if not board.target_libraries and not board.target_inspection_note:
+        return None
+    return {
+        "import_roots": {library.distribution: library.import_roots for library in board.target_libraries},
+        "surface": "\n\n".join(library.listing for library in board.target_libraries),
+        "installed_files": (
+            "list_installed_package, read_installed_package_file and grep_installed_packages read them"
+            if board.target_packages_dir
+            else None
+        ),
+        "note": board.target_inspection_note,
+    }
+
+
+def _directives(board: Blackboard) -> str | None:
+    """The board's directives, plus the target-library members the code uses that do not exist."""
+    missing = board.nonexistent_target_members
+    if not missing:
+        return board.fixer_directives
+    section = "\n".join(
+        ["These target-library members do not exist in the installed version; use members from target_library:"]
+        + missing
+    )
+    return f"{board.fixer_directives}\n\n{section}" if board.fixer_directives else section
+
+
 def build_fixer_task(
     board: Blackboard,
     *,
     orchestrator_instructions: str | None = None,
 ) -> str:
-    """Task brief passed to ``task(name='fixer-agent', task=...)``."""
+    """Task brief passed to ``task(name='fixer-agent', task=...)``.
+
+    The fixer graph forwards only known payload keys to the model, so the target library travels
+    inside `migration_spec` (as `target_library`) and its missing members inside `fixer_directives`.
+    """
     spec = board.spec.model_dump(mode="json")
+    if (target_library := _target_library(board)) is not None:
+        spec["target_library"] = target_library
     manifest_payload: Any = None
     if board.manifest is not None:
         manifest_payload = board.manifest.model_dump(mode="json")
@@ -81,7 +114,7 @@ def build_fixer_task(
         "knowledge": knowledge_payload,
         "prior_proposed": prior_payload,
         "carry_over": _unapplied_patches(board),
-        "fixer_directives": board.fixer_directives,
+        "fixer_directives": _directives(board),
         "last_test": summarize_test_snapshot(board.last_test),
         "baseline": baseline_payload,
         "wave_id": board.wave + 1,

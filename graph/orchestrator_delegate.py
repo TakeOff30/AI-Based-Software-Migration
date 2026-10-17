@@ -39,6 +39,7 @@ from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
 from models.research import research_digest_for
 from utils.code_retrieval import import_name_for
+from tools.installed_packages import installed_package_tools
 from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
@@ -294,13 +295,19 @@ def _task_message(
 
 
 def _digest_schema(board: Blackboard) -> type[ResearchDigest]:
-    """For a substitution, notes may only name the target libraries and packages the target adds."""
+    """For a substitution, notes may only name the target libraries and packages the target adds.
+
+    Modules are the import roots read from the installed distributions when known (`any_llm` for
+    any-llm-sdk), else the mapped import name.
+    """
     spec = board.spec
     if spec.migration_type != "substitution":
         return ResearchDigest
     diff = spec.sbom_diff
     packages = list(dict.fromkeys([*spec.target_libraries, *diff.promoted, *diff.added]))
-    return research_digest_for(packages, modules=[import_name_for(package) for package in packages])
+    installed = {library.distribution: library.import_roots for library in board.target_libraries}
+    modules = [root for package in packages for root in installed.get(package) or [import_name_for(package)]]
+    return research_digest_for(packages, modules=modules)
 
 
 def invoke_web_search(
@@ -439,7 +446,11 @@ def invoke_patch_reviewer(
             temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
-        tools=[*patch_reviewer_tools(board.spec.target_repo_path), _answer_tool(PatchReview)],
+        tools=[
+            *patch_reviewer_tools(board.spec.target_repo_path),
+            *installed_package_tools(board.spec.target_repo_path),
+            _answer_tool(PatchReview),
+        ],
         system_prompt=patch_reviewer_system_prompt,
         middleware=[TransientModelRetry()],
         name=PATCH_REVIEWER_AGENT_NAME,

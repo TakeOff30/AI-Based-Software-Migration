@@ -98,6 +98,42 @@ later recording can still read it.
 
 PyPI metadata and page downloads use a 10 s httpx timeout. Tools return `{"status": "error", "message": "..."}` via `@tool_guard` instead of raising, so the agent can continue.
 
+## Target libraries (`target_inspection.py`, `installed_packages.py`)
+
+`inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, workdir)` writes two scripts into
+`workdir` and runs one of them in `environment`: `DockerImage(image)` (`docker run --rm --network
+none --user <uid>:<gid> -v <workdir>:/inspect --entrypoint python <image>`) or
+`LocalInterpreter(python)`. `environment_for(spec)` picks the image when the spec names one.
+
+```
+inspect_targets.py, inside the environment, per distribution:
+    not installed                        -> missing
+    surface_walk.py in its own process   -> import roots, kinds, signatures, origins
+    copy the RECORD files (no .pyc/.so, none over 2 MB) -> workdir/packages/<site-packages path>
+```
+
+`surface_walk.py` is `candidate_retrieval.services.runtime_surface.DISTRIBUTION_WALK_SCRIPT` plus a
+step that writes what the pipeline needs. Its import roots come from
+`importlib.metadata.packages_distributions()` (top_level.txt or RECORD), so `any-llm-sdk` resolves
+to `any_llm`. The scripts are named so that they cannot shadow a module they import: a first
+version called `inspect.py` replaced the stdlib `inspect`. A failure is returned in `error`, never
+raised. Measured on a python:3.12-slim image with any-llm-sdk 1.12.1: 11 s for any-llm-sdk (13,551
+names) and its dependency openai (253,974 names); the copied files take 15 MB.
+
+`models.research.TargetLibrarySurface.prompt_listing(max_chars)` renders a surface for a prompt:
+root module first, each class or function once under its shallowest public module (identified by
+where it is defined), signatures cut at 160 characters, and without private modules, names a
+module only imports (`typing.Callable`), and methods inherited from outside the library or present
+on more than four classes.
+
+`InstalledPackageView(root)` is the read-only view of the copied files: `list_installed_package`,
+`read_installed_package_file` (at most 400 lines, rendered as plain text like `read_file`) and
+`grep_installed_packages` (`.py`/`.pyi`), each refusing paths outside the view
+(`outside_installed_packages`). `register_installed_packages(repo_root, view_root)` offers it to
+the agents of that repository; `installed_package_tools(repo_root)` returns its tools or none.
+`StagedWorkspace.tools()` appends them to the fixer's tools, and `invoke_patch_reviewer` to the
+reviewer's. The tool descriptions name the top-level folders (`any_llm/`, `any_llm_sdk-1.12.1.dist-info/`).
+
 ## Filesystem (`filesystem.py`)
 
 `read_file` refuses binary files (a NUL byte in the first 8 KiB, git's test) with `reason: binary_file`, and returns at most `READ_FILE_MAX_CHARS` (100,000 characters, about 25k tokens) per call, cut at a whole line (a single longer line is cut at the limit); a capped read has `truncated: true` and a `message` naming the `start_line` to continue from. `grep_pattern` skips binary files. One read of a SQLite test database had put about 208k tokens into every later turn of the fixer.
@@ -119,7 +155,8 @@ The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTool
 ## Fixer working copy (`staged_workspace.py`)
 
 `StagedWorkspace(root)` (a `RepoScopedFileTools`) is created once per fixer round and gives the
-fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository. Edits are
+fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository, plus the
+read-only installed-package tools when the run registered a view for the repository. Edits are
 kept in memory; disk is not touched.
 
 ```

@@ -1,0 +1,100 @@
+"""The target library is read from the environment the tests run in: import roots, public surface, files."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tools.target_inspection import DockerImage, LocalInterpreter, inspect_target_libraries
+
+
+def _make_distribution(site: Path) -> None:
+    """A distribution `any-llm-sdk` whose import root is `any_llm`, installed with a RECORD."""
+    package = site / "any_llm"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(
+        "from any_llm.api import completion\n"
+        "from any_llm.exceptions import ProviderError\n"
+        "class AnyLLM:\n"
+        "    @classmethod\n"
+        "    def create(cls, provider: str, api_key: str | None = None):\n"
+        "        return cls()\n",
+        encoding="utf-8",
+    )
+    (package / "api.py").write_text(
+        "def completion(model: str, messages: list, *, provider: str | None = None, **kwargs):\n    return None\n",
+        encoding="utf-8",
+    )
+    (package / "exceptions.py").write_text("class ProviderError(Exception):\n    pass\n", encoding="utf-8")
+    info = site / "any_llm_sdk-1.12.1.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: any-llm-sdk\nVersion: 1.12.1\n", encoding="utf-8")
+    (info / "RECORD").write_text(
+        "any_llm/__init__.py,,\nany_llm/api.py,,\nany_llm/exceptions.py,,\n"
+        "any_llm_sdk-1.12.1.dist-info/METADATA,,\nany_llm_sdk-1.12.1.dist-info/RECORD,,\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def environment(tmp_path, monkeypatch) -> LocalInterpreter:
+    site = tmp_path / "site"
+    _make_distribution(site)
+    monkeypatch.setenv("PYTHONPATH", str(site))
+    return LocalInterpreter(sys.executable)
+
+
+def test_the_import_root_comes_from_the_installed_distribution_not_the_name(environment, tmp_path):
+    inspection = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work")
+
+    [surface] = inspection.surfaces
+    assert surface.import_roots == ["any_llm"]
+    assert surface.installed_version == "1.12.1"
+
+
+def test_the_surface_lists_functions_with_signatures_classes_and_exceptions(environment, tmp_path):
+    [surface] = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work").surfaces
+
+    assert surface.kinds["any_llm"] == "module"
+    assert surface.kinds["any_llm.completion"] == "function"
+    assert surface.signatures["any_llm.completion"].startswith("(model: str, messages: list, *, provider")
+    assert surface.kinds["any_llm.AnyLLM"] == "class"
+    assert surface.kinds["any_llm.AnyLLM.create"] == "function"
+    assert surface.kinds["any_llm.ProviderError"] == "exception"
+
+
+def test_the_distribution_files_are_copied_out_for_reading(environment, tmp_path):
+    inspection = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work")
+
+    assert (inspection.packages_dir / "any_llm" / "api.py").read_text(encoding="utf-8").startswith("def completion")
+    assert (inspection.packages_dir / "any_llm_sdk-1.12.1.dist-info" / "METADATA").is_file()
+
+
+def test_a_target_that_is_not_installed_is_reported(environment, tmp_path):
+    inspection = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1", "no-such-sdk": "1.0"}, tmp_path / "work")
+
+    assert [s.distribution for s in inspection.surfaces] == ["any-llm-sdk"]
+    assert inspection.missing == ["no-such-sdk"]
+
+
+def test_a_failing_environment_is_an_error_not_an_exception(tmp_path):
+    inspection = inspect_target_libraries(LocalInterpreter("/nonexistent/python"), {"any-llm-sdk": "1.12.1"}, tmp_path / "work")
+
+    assert inspection.surfaces == [] and inspection.error
+
+
+def test_the_image_runs_without_network_as_the_current_user_with_the_workdir_mounted(tmp_path):
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "no such image")
+
+    DockerImage("case_study_dspy", runner=runner).run(tmp_path, "inspect_targets.py", ["any-llm-sdk"], timeout=60)
+
+    [command] = calls
+    assert command[:3] == ["docker", "run", "--rm"]
+    assert "--network" in command and command[command.index("--network") + 1] == "none"
+    assert f"{tmp_path}:/inspect" in command
+    assert command[-4:] == ["case_study_dspy", "/inspect/inspect_targets.py", "/inspect", "any-llm-sdk"]

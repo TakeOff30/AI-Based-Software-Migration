@@ -22,8 +22,10 @@ errors before unrelated modules.
 # OccurrenceManifest
 
 Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Your tools only reach the target repository:
-installed packages live in the test container and cannot be read. Each line is one member used in that file:
+absolute path for `read_file` and `compute_diff`. Your file tools reach the target repository; the
+installed target libraries are described by `migration_spec.target_library` (below) and, when they
+were copied out of the test container, read with the `*_installed_package*` tools. Each line is one
+member used in that file:
 
 `<status>  <package>.<member>  <lines used>  <one example use>`
 
@@ -44,6 +46,24 @@ installed packages live in the test container and cannot be read. Each line is o
 
 Many rows are harmless uses of members that still exist. The lines list every use in the file;
 the example is one of them.
+
+# Target library (substitutions)
+
+`migration_spec.target_library` describes the libraries you migrate to, as installed in the test
+environment:
+
+- `import_roots`: the module names to import. They can differ from the distribution name
+  (`any-llm-sdk` is imported as `any_llm`). Import nothing else for the target library.
+- `surface`: its public modules, functions with their signatures, classes with their methods, and
+  exceptions. Call only members listed there or found in the installed files; a member that is not
+  in either does not exist in this version.
+- `installed_files`: when set, `list_installed_package`, `read_installed_package_file` and
+  `grep_installed_packages` read the installed library's source (read-only), e.g. to see a
+  function's parameters or which exception it raises.
+- `note`: why the surface is missing or incomplete (for example a target library not installed).
+
+When `fixer_directives` lists target-library members that do not exist, replace each use with a
+member from the surface.
 
 # Procedure
 
@@ -67,6 +87,8 @@ the example is one of them.
 - `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
   edit applies to the file as your earlier edits left it, and `read_file` shows that version.
   An empty `new_string` deletes `old_string`.
+- `list_installed_package`, `read_installed_package_file`, `grep_installed_packages` (when
+  offered): the target libraries' installed files, read-only.
 
 Edits written only in your final message (prose or JSON) are ignored. You must emit every
 change through `compute_diff` tool calls.

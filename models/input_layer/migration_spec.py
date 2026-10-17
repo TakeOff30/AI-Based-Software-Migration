@@ -27,6 +27,11 @@ class MigrationSpec(BaseModel):
     source_repo_path: Path
     target_repo_path: Path
 
+    # Docker image the tests run in (the case study's subject image). The target libraries of a
+    # substitution are read from it before the migration starts (graph/target_library_node.py);
+    # without it `python_executable` is used, and without both they are not read.
+    environment_image: str | None = None
+
     # Path to the Python interpreter inside the target project's venv.
     # Pre-built by pipeline_setup before the pipeline starts so graph nodes never
     # need to install packages themselves.
