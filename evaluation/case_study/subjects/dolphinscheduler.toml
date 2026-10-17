@@ -49,4 +49,4 @@ setup_patches = ["dolphinscheduler/setup.patch"]
 # check that fastjson is gone from the classpath; outside the agent's tree.
 oracle_dir = "dolphinscheduler/oracle"
 # Compile and runtime dependencies of the scope modules (security.write_maven_sbom reads the tree).
-sbom_command = 'mvn -q dependency:tree -DoutputType=text -DoutputFile=/tmp/sbom_tree.txt -DappendOutput=true -pl dolphinscheduler-common,dolphinscheduler-api,dolphinscheduler-alert,dolphinscheduler-dao,dolphinscheduler-remote,dolphinscheduler-service >/dev/null 2>&1; cat /tmp/sbom_tree.txt'
+sbom_command = 'mvn -q dependency:tree -DoutputType=text -DoutputFile=/tmp/sbom_tree.txt -DappendOutput=true -pl dolphinscheduler-common,dolphinscheduler-api,dolphinscheduler-alert,dolphinscheduler-dao,dolphinscheduler-remote,dolphinscheduler-service -am >/dev/null 2>&1; cat /tmp/sbom_tree.txt'

@@ -28,6 +28,7 @@ from typing import Callable, Protocol
 from candidate_retrieval.services.runtime_surface import DISTRIBUTION_WALK_SCRIPT
 from models.input_layer import MigrationSpec
 from models.research import TargetLibrarySurface
+from tools.java_surface import surface_from_javap
 from utils.code_retrieval import import_name_for
 
 _WALK_SCRIPT = DISTRIBUTION_WALK_SCRIPT + r'''
@@ -132,8 +133,76 @@ class DockerImage:
         return self.runner(command, capture_output=True, text=True, timeout=timeout)
 
 
-def environment_for(spec: MigrationSpec) -> PythonEnvironment | None:
+_MAVEN_SCRIPT = r'''
+# inspect_maven.sh MODULES COORD=VERSION...: in the subject image, the tree read-only at the working directory.
+out=/inspect modules=$1; shift
+mvn -q dependency:tree -DoutputType=text -DoutputFile=$out/tree.txt -DappendOutput=true ${modules:+-pl $modules -am} >$out/tree.log 2>&1
+for pair in "$@"; do
+  coord=${pair%%=*} version=${pair#*=} name=$(echo "${pair%%=*}" | tr : _)
+  [ -n "$version" ] || version=$(grep -E "[ -]$coord:jar:" $out/tree.txt 2>/dev/null | head -1 | sed 's/^[ |+\\-]*//' | cut -d: -f4)
+  if [ -z "$version" ]; then echo "$coord" >> $out/missing.txt; continue; fi
+  if ! mvn -q dependency:copy -Dartifact="$coord:$version" -DoutputDirectory=$out/jars/$name >>$out/copy.log 2>&1; then
+    echo "$coord" >> $out/missing.txt; continue
+  fi
+  mvn -q dependency:copy -Dartifact="$coord:$version:jar:sources" -DoutputDirectory=$out/sources/$name >>$out/copy.log 2>&1
+  jar=$(ls $out/jars/$name/*.jar | head -1)
+  mkdir -p $out/packages && (cd $out/packages && for s in $out/sources/$name/*.jar; do [ -f "$s" ] && jar xf "$s"; done; rm -rf META-INF)
+  jar tf "$jar" | grep '\.class$' | grep -v -e '\$' -e 'module-info' -e 'package-info' | sed 's/\.class$//' | tr / . > $out/classes_$name.txt
+  javap -public -cp "$jar" $(cat $out/classes_$name.txt) > $out/javap_$name.txt 2>>$out/javap.log
+  echo "$coord=$version" >> $out/found.txt
+done
+'''
+MAVEN_SCRIPT = "inspect_maven.sh"
+
+
+@dataclass(frozen=True)
+class MavenImage:
+    """A Maven subject's test image: the tree read-only as its project, network on for the sources jars."""
+
+    image: str
+    tree: Path
+    modules: tuple[str, ...] = ()
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run
+    MOUNT = "/inspect"
+
+    def inspect(self, versions: dict[str, str | None], workdir: Path) -> TargetInspection:
+        (workdir / MAVEN_SCRIPT).write_text(_MAVEN_SCRIPT, encoding="utf-8")
+        command = [
+            "docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+            "-v", f"{workdir.resolve()}:{self.MOUNT}", "-v", f"{self.tree.resolve()}:/tree:ro", "-w", "/tree",
+            self.image, "sh", f"{self.MOUNT}/{MAVEN_SCRIPT}", ",".join(self.modules),
+            *(f"{name}={version or ''}" for name, version in versions.items()),
+        ]
+        try:
+            proc = self.runner(command, capture_output=True, text=True, timeout=INSPECTION_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return TargetInspection(error=f"inspection did not run: {exc}")
+        found = _lines(workdir / "found.txt")
+        if proc.returncode != 0 and not found:
+            return TargetInspection(error=f"inspection failed: {(proc.stderr or proc.stdout or '').strip()[-500:]}")
+        surfaces = []
+        for entry in found:
+            name, version = entry.split("=", 1)
+            javap = workdir / f"javap_{name.replace(':', '_')}.txt"
+            surface = surface_from_javap(name, version, javap.read_text(encoding="utf-8") if javap.exists() else "")
+            surfaces.append(surface.model_copy(update={"requested_version": versions.get(name)}))
+        packages = workdir / "packages"
+        return TargetInspection(
+            surfaces=surfaces,
+            packages_dir=packages if packages.is_dir() and any(packages.iterdir()) else None,
+            missing=_lines(workdir / "missing.txt"),
+            error="" if all(s.kinds for s in surfaces) else "javap listed no classes for some libraries",
+        )
+
+
+def _lines(path: Path) -> list[str]:
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
+
+
+def environment_for(spec: MigrationSpec) -> PythonEnvironment | MavenImage | None:
     """The subject image when the spec names one, else the project's interpreter, else None."""
+    if spec.environment_image and spec.ecosystem == "maven":
+        return MavenImage(spec.environment_image, Path(spec.target_repo_path), tuple(spec.scan_paths or ()))
     if spec.environment_image:
         return DockerImage(spec.environment_image)
     if spec.python_executable:
@@ -155,7 +224,7 @@ class TargetInspection:
 
 
 def inspect_target_libraries(
-    environment: PythonEnvironment, versions: dict[str, str | None], workdir: Path
+    environment: PythonEnvironment | MavenImage, versions: dict[str, str | None], workdir: Path
 ) -> TargetInspection:
     """Surface and files of each distribution in `versions`, read inside `environment`.
 
@@ -164,6 +233,8 @@ def inspect_target_libraries(
     """
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
+    if isinstance(environment, MavenImage):
+        return environment.inspect(versions, workdir)
     (workdir / SURFACE_SCRIPT).write_text(_WALK_SCRIPT, encoding="utf-8")
     (workdir / INSPECT_SCRIPT).write_text(_INSPECT_SCRIPT, encoding="utf-8")
     pairs = [f"{name}={import_name_for(name)}" for name in versions]

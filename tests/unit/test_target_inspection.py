@@ -99,3 +99,30 @@ def test_the_image_runs_without_network_as_the_current_user_with_the_workdir_mou
     assert "--network" in command and command[command.index("--network") + 1] == "none"
     assert f"{tmp_path}:/inspect" in command
     assert command[-4:] == ["case_study_dspy", "/inspect/inspect_targets.py", "/inspect", "any-llm-sdk"]
+
+
+def test_a_maven_subject_is_inspected_in_its_image_with_its_tree_read_only(tmp_path):
+    from tools.target_inspection import MavenImage, environment_for, inspect_target_libraries
+
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    workdir = tmp_path / "inspect"
+    commands = []
+
+    def fake_docker(command, **kwargs):
+        commands.append(command)
+        (workdir / "found.txt").write_text("com.fasterxml.jackson.core:jackson-databind=2.9.8\n")
+        (workdir / "javap_com.fasterxml.jackson.core_jackson-databind.txt").write_text(
+            "public class com.fasterxml.jackson.databind.ObjectMapper {\n  public com.fasterxml.jackson.databind.ObjectMapper();\n}\n")
+        (workdir / "packages" / "com").mkdir(parents=True)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    environment = MavenImage("case_study_s", tree, ("core",), runner=fake_docker)
+    inspection = inspect_target_libraries(environment, {"com.fasterxml.jackson.core:jackson-databind": None}, workdir)
+
+    [surface] = inspection.surfaces
+    assert (surface.installed_version, surface.import_roots) == ("2.9.8", ["com.fasterxml.jackson.databind"])
+    assert inspection.packages_dir == workdir / "packages" and not inspection.error
+    command = commands[0]
+    assert f"{tree.resolve()}:/tree:ro" in command and "none" not in command
+    assert command[-2:] == ["core", "com.fasterxml.jackson.core:jackson-databind="]

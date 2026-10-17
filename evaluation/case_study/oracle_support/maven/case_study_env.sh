@@ -11,7 +11,7 @@ add_problem() { problems="${problems:+$problems,}\"$1\""; }
 [ -f pom.xml ] || { echo "{\"target_roots\": {}, \"problems\": [\"no pom.xml in $PWD\"]}"; exit 0; }
 tree=/tmp/case_study_tree.txt
 rm -f "$tree"
-if ! mvn -q dependency:tree -DoutputType=text -DoutputFile="$tree" -DappendOutput=true -pl "$modules" >/tmp/case_study_tree.log 2>&1; then
+if ! mvn -q dependency:tree -DoutputType=text -DoutputFile="$tree" -DappendOutput=true -pl "$modules" -am >/tmp/case_study_tree.log 2>&1; then
   add_problem "mvn dependency:tree failed on $modules: $(tail -c 600 /tmp/case_study_tree.log | tr '\n"\\' '   ')"
 fi
 for coord in $sources; do

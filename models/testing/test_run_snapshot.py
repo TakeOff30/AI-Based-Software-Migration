@@ -32,3 +32,5 @@ class TestRunSnapshot(BaseModel):
     oracle: OracleRun | None = None
     #: Why pytest ended before running every test (`--maxfail`, collection errors); None when it ran them all.
     stopped_early: str | None = None
+    #: "maven" when the round's output is Maven's: collection errors are then compiler errors.
+    build_tool: Literal["pytest", "maven"] = "pytest"

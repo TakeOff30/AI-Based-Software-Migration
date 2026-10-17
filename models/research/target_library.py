@@ -22,6 +22,8 @@ class TargetLibrarySurface(BaseModel):
     kinds: dict[str, str] = Field(default_factory=dict)
     signatures: dict[str, str] = Field(default_factory=dict)
     origins: dict[str, str] = Field(default_factory=dict)
+    #: Optional weight per class: higher is listed first within its module (Java: its public method count).
+    rank: dict[str, int] = Field(default_factory=dict)
 
     #: A method name found on more classes than this is inherited boilerplate and is not listed.
     COMMON_METHOD_CLASSES: ClassVar[int] = 4
@@ -94,7 +96,8 @@ class TargetLibrarySurface(BaseModel):
         block: list[str] = []
         # An alias (`openai.Client`) must not take the place of the name the class has (`OpenAI`).
         own_name_first = sorted(
-            self._children(module), key=lambda p: p.rsplit(".", 1)[1] != self.origins.get(p, p).rsplit(".", 1)[1]
+            self._children(module),
+            key=lambda p: (p.rsplit(".", 1)[1] != self.origins.get(p, p).rsplit(".", 1)[1], -self.rank.get(p, 0)),
         )
         for path in own_name_first:
             kind = self.kinds[path]

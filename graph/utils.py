@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from graph import surefire_output
 from graph.test_edit_gate import TestEditGate
 from graph.test_feedback import (
     failure_tail,
@@ -196,6 +197,9 @@ def _infer_collection_errors(raw_output: str) -> int:
     return sections or int("ImportError while loading conftest" in raw_output)
 
 
+#: Where the case-study images mount the tree; javac reports paths under it.
+_MAVEN_WORKDIR = "/app"
+
 _RE_PYTEST_COUNT = re.compile(r"(\d+)\s+(passed|failed)\b", re.IGNORECASE)
 
 
@@ -286,6 +290,8 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
         )
     raw = test_result.get("raw_output") or ""
     oracle_output, suite = split_test_output(raw)
+    if surefire_output.is_maven_output(suite):
+        return _maven_snapshot(test_result, raw, oracle_output, suite)
     total, passed_n, failed_n = _infer_test_counts(suite)
     collection_errors = _infer_collection_errors(suite)
     passed = _tests_green(test_result)
@@ -328,8 +334,46 @@ _RE_REPORT_HEADER = re.compile(r"(?:^|\n)=+ (?:ERRORS|FAILURES) =+\n")
 _RE_ERROR_TITLE = re.compile(r"^ERROR (?:at (?:setup|teardown) of|collecting) ")
 
 
+def _maven_counts(output: str) -> tuple[int, int, int]:
+    """(total, passed, failed) of a Surefire summary; skipped tests are left out, as pytest leaves them out."""
+    run, failures, errors, skipped = surefire_output.summary_counts(output) or (0, 0, 0, 0)
+    total = run - skipped
+    return total, total - failures - errors, failures + errors
+
+
+def _maven_snapshot(test_result: dict[str, Any], raw: str, oracle_output: str | None, suite: str) -> TestRunSnapshot:
+    """A Maven round: Surefire counts, javac errors as build (collection) failures, failing tests with project frames."""
+    total, passed_n, failed_n = _maven_counts(suite)
+    passed = _tests_green(test_result)
+    failures = [] if passed else surefire_output.test_failures(suite, workdir=_MAVEN_WORKDIR)
+    build_errors = sum(1 for failure in failures if failure.error_type == "CompilationError")
+    failure_kind = _infer_failure_kind(
+        snapshot_status="success" if passed else "failure", passed=passed, timed_out=False,
+        total_tests=total, failed_tests=failed_n, collection_errors=build_errors,
+    )
+    return TestRunSnapshot(
+        status="success" if passed else "failure",  # type: ignore[arg-type]
+        passed=passed,
+        failures=failures,
+        raw_output_tail=_report_raw_tail(raw),
+        feedback_tail=surefire_output.feedback_tail(suite),
+        total_tests=total,
+        passed_tests=passed_n,
+        failed_tests=failed_n,
+        collection_errors=build_errors,
+        failure_kind=failure_kind,  # type: ignore[arg-type]
+        oracle=_oracle_run(oracle_output) if oracle_output is not None else None,
+        build_tool="maven",
+    )
+
+
 def _oracle_run(output: str) -> OracleRun:
-    """The oracle's pytest run: counts, failing node ids in summary order, and each failure parsed."""
+    """The oracle's run: counts, failing test ids in output order, and each failure parsed."""
+    if surefire_output.is_maven_output(output):
+        _, passed_n, failed_n = _maven_counts(output)
+        failures = surefire_output.test_failures(output, workdir=_MAVEN_WORKDIR)
+        return OracleRun(passed=passed_n, failed=failed_n, failures=failures,
+                         failing_ids=[failure.test_id for failure in failures if failure.test_id])
     _, passed_n, failed_n = _infer_test_counts(output)
     summary = next((line for line in reversed(output.splitlines()) if _RE_PYTEST_COUNT.search(line) or " error" in line), "")
     errors = sum(int(n) for n in _RE_PYTEST_ERRORS.findall(summary))
@@ -355,6 +399,8 @@ def _suite_summary(snapshot: TestRunSnapshot) -> str:
         if snapshot.total_tests:
             return f"All {snapshot.total_tests} test(s) passed."
         return "Tests passed."
+    if snapshot.failure_kind == "collection" and snapshot.build_tool == "maven":
+        return f"The build failed: {snapshot.collection_errors} compiler error(s); 0 tests executed."
     if snapshot.failure_kind == "collection":
         return (
             f"pytest failed during collection ({snapshot.collection_errors} error(s)); "
@@ -392,7 +438,8 @@ def _distinct_failures(
             "line_number": failure.line_number,
             "tests": 1,
         }
-        if len(distinct) < tracebacks and (traceback := short_traceback(failure.traceback)):
+        java_frames = failure.traceback if failure.traceback.startswith("at ") else ""
+        if len(distinct) < tracebacks and (traceback := short_traceback(failure.traceback) or java_frames):
             entry["traceback"] = traceback
         distinct[key] = entry
     return list(distinct.values())

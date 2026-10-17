@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from models.testing import TestFailure
+
 _SUMMARY = re.compile(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$", re.MULTILINE)
 _TEST_HEADER = re.compile(r"^\[ERROR\] (\S+)\(([\w.$]+)\)\s+Time elapsed: .*<<< (FAILURE|ERROR)!\s*$")
 _FRAME = re.compile(r"^\s+at (\S+\(.*\))\s*$")
@@ -93,3 +95,46 @@ def compile_errors(text: str, *, workdir: str) -> list[str]:
         if entry not in errors and not any(e.startswith(entry) for e in errors):
             errors.append(entry)
     return errors
+
+
+_JAVAC_ENTRY = re.compile(r"^(?P<path>.+\.java):(?P<line>\d+):\d+: (?P<message>.+?)(?: \((?P<detail>.*)\))?$")
+_FRAME_LOCATION = re.compile(r"^(?P<method>[\w.$<>]+)\((?P<file>\w+\.java):(?P<line>\d+)\)$")
+_RESULTS = re.compile(r"^\[INFO\] Results:\s*$", re.MULTILINE)
+_COMPILATION = re.compile(r"^\[ERROR\] COMPILATION ERROR", re.MULTILINE)
+
+
+def _source_path(frame: str) -> tuple[str | None, int | None]:
+    """`org.x.Foo.bar(Foo.java:61)` -> (`org/x/Foo.java`, 61): the package path; the module is unknown."""
+    match = _FRAME_LOCATION.match(frame)
+    if match is None:
+        return None, None
+    package = match["method"].rsplit(".", 2)[0] if match["method"].count(".") >= 2 else ""
+    return (f"{package.replace('.', '/')}/{match['file']}" if package else match["file"]), int(match["line"])
+
+
+def test_failures(text: str, *, workdir: str) -> list[TestFailure]:
+    """javac errors first (nothing ran past them), then each failing test at its first project frame."""
+    found: list[TestFailure] = []
+    for entry in compile_errors(text, workdir=workdir):
+        match = _JAVAC_ENTRY.match(entry)
+        if match is None:
+            continue
+        message = match["message"] + (f" ({match['detail']})" if match["detail"] else "")
+        found.append(TestFailure(error_type="CompilationError", error_message=message, traceback=entry,
+                                 file_path=match["path"], line_number=int(match["line"])))
+    for failure in failures(text):
+        error_type, _, message = failure.message.partition(": ")
+        path, line = _source_path(failure.frames[0]) if failure.frames else (None, None)
+        found.append(TestFailure(
+            test_id=failure.test_id, error_type=error_type or "Error", error_message=message or failure.message,
+            traceback="\n".join(f"at {frame}" for frame in failure.frames), file_path=path, line_number=line,
+        ))
+    return found
+
+
+def feedback_tail(text: str, max_chars: int = 4000) -> str:
+    """The compiler's errors, else Surefire's last Results section through the end of the output."""
+    if _COMPILATION.search(text):
+        return "\n".join(compile_errors(text, workdir="/app"))[-max_chars:] or text[-max_chars:]
+    results = list(_RESULTS.finditer(text))
+    return (text[results[-1].end():] if results else text).strip("\n")[-max_chars:]

@@ -99,6 +99,9 @@ timeout {timeout_s} {test_command} "$@"
 """
 
 
+_LANGUAGE = {"pypi": "Python", "maven": "Java"}
+
+
 def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str) -> str:
     """The migration as the orchestrator is told it, with nothing the pipeline's agents compute."""
     facts = _substitution_task(spec) or {
@@ -112,7 +115,7 @@ def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str)
     test_rule = HARNESS_RULE if spec.test_edit_policy == "harness_only" else FORBIDDEN_MESSAGE
     baseline_tail = "\n".join(baseline_output.strip().splitlines()[-40:])
     return "\n\n".join([
-        "You are migrating the Python repository in the current directory. You work unattended: never "
+        f"You are migrating the {_LANGUAGE.get(spec.ecosystem, spec.ecosystem)} repository in the current directory. You work unattended: never "
         "ask a question; stop when the migration is done or you cannot make further progress.",
         f"{statement} The project's dependencies have already been changed:\n{json.dumps(facts, indent=2)}",
         f"Change production code under: {scope}.",

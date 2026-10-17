@@ -73,3 +73,55 @@ def test_javac_errors_are_listed_once_with_paths_in_the_tree_and_their_detail_li
 def test_maven_output_is_told_apart_from_pytest():
     assert is_maven_output(ROUND) and is_maven_output(COMPILE)
     assert not is_maven_output("FAILED tests/test_a.py::test_x - assert 1 == 2\n1 failed, 3 passed in 0.2s\n")
+
+
+def test_a_compile_failure_becomes_build_failures_located_in_the_tree():
+    from graph.surefire_output import test_failures
+
+    found = test_failures(COMPILE, workdir="/app")
+
+    assert [(f.error_type, f.file_path, f.line_number) for f in found] == [
+        ("CompilationError", "dolphinscheduler-common/src/main/java/org/apache/ds/common/utils/JSONUtils.java", 19),
+        ("CompilationError", "dolphinscheduler-common/src/main/java/org/apache/ds/common/utils/JSONUtils.java", 47),
+    ]
+    assert found[0].error_message == "package com.alibaba.fastjson does not exist"
+
+
+def test_a_failing_test_is_located_at_its_first_project_frame():
+    from graph.surefire_output import test_failures
+
+    found = test_failures(ROUND, workdir="/app")
+
+    assert found[1].test_id == "org.apache.ds.oracle.ProcessTest.exportKeepsTheRest"
+    assert (found[1].error_type, found[1].file_path, found[1].line_number) == (
+        "java.lang.NullPointerException", "org/apache/ds/api/utils/DependentParam.java", 61)
+    assert found[1].traceback.splitlines()[0] == "at org.apache.ds.api.utils.DependentParam.addExportSpecialParam(DependentParam.java:61)"
+
+
+def test_the_round_snapshot_reads_maven_counts_failures_and_build_failures():
+    from graph.utils import build_test_run_snapshot
+
+    oracle = ROUND.replace("Tests run: 337, Failures: 1, Errors: 1, Skipped: 1", "Tests run: 44, Failures: 1, Errors: 1, Skipped: 0")
+    raw = "=== oracle: /opt/case_study/oracle ===\n" + oracle + "=== project test suite ===\n" + ROUND
+    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": raw})
+
+    assert (snapshot.total_tests, snapshot.passed_tests, snapshot.failed_tests) == (336, 334, 2)
+    assert snapshot.failure_kind == "test_failure" and len(snapshot.failures) == 2
+    assert (snapshot.oracle.passed, snapshot.oracle.failed) == (42, 2)
+    assert snapshot.oracle.failing_ids == ["org.apache.ds.oracle.ProcessTest.importResolvesIds",
+                                           "org.apache.ds.oracle.ProcessTest.exportKeepsTheRest"]
+    assert "importResolvesIds:387" in snapshot.feedback_tail
+
+    broken = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": COMPILE})
+    assert broken.failure_kind == "collection" and broken.collection_errors == 2 and broken.total_tests == 0
+    assert [f.error_type for f in broken.failures] == ["CompilationError", "CompilationError"]
+    assert "The build failed" in __import__("graph.utils", fromlist=["x"]).build_test_run_summary(broken)
+
+
+def test_subagents_get_the_java_frames_of_the_top_failures():
+    from graph.utils import build_test_run_snapshot, summarize_test_snapshot
+
+    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": ROUND})
+    summary = summarize_test_snapshot(snapshot)
+
+    assert any("DependentParam.java:61" in str(entry.get("traceback", "")) for entry in summary["failures"])
