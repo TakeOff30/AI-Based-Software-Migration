@@ -116,6 +116,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
         "knowledge": payload.get("knowledge") or [],
         "prior_proposed": payload.get("prior_proposed"),
         "carry_over": payload.get("carry_over") or [],
+        "edited_windows": payload.get("edited_windows") or [],
         "fixer_directives": payload.get("fixer_directives"),
         "last_test": payload.get("last_test"),
         "baseline": payload.get("baseline"),
@@ -391,6 +392,15 @@ def propose_patches_node(
         )
     workspace = StagedWorkspace(state["migration_spec"]["target_repo_path"])
     carried = stage_carry_over(workspace, state.get("carry_over"))
+    windows = state.get("edited_windows") or []
+    if windows:
+        for window in windows:
+            workspace.mark_read(window["file_path"], window["start_line"], window["end_line"])
+        user_message += (
+            "\n\nThe lines your previous round edited, as the files are now (they count as read; read_file "
+            "answers a repeat with a note):\n"
+            + "\n\n".join(f"## {w['file_path']} lines {w['start_line']}-{w['end_line']}\n{w['content']}" for w in windows)
+        )
     if carried:
         user_message += (
             "\n\nYour previous round's edits to these files were not applied (the reviewer asked "

@@ -197,3 +197,68 @@ def test_an_empty_new_string_deletes_the_old_one(tmp_path):
 
     assert ws.compute_diff(str(path), "import requests\n", "")["status"] == "success"
     assert ws.read_file(str(path))["content"].startswith("\n\ndef get(url):")
+
+
+def _long_file(tmp_path: Path, lines: int = 100) -> Path:
+    path = tmp_path / "lm.py"
+    path.write_text("".join(f"line_{n} = {n}\n" for n in range(1, lines + 1)), encoding="utf-8")
+    return path
+
+
+def test_a_range_inside_lines_already_read_is_not_resent(tmp_path):
+    path = _long_file(tmp_path)
+    ws = StagedWorkspace(tmp_path)
+    ws.read_file(str(path), 1, 40)
+    ws.read_file(str(path), 30, 60)
+
+    inside = ws.read_file(str(path), 20, 55)
+    overlapping = ws.read_file(str(path), 50, 70)
+
+    assert "content" not in inside and "1-60" in inside["note"]
+    assert overlapping["content"].startswith("line_50 = 50")
+
+
+def test_a_window_carried_from_the_last_round_counts_as_read(tmp_path):
+    path = _long_file(tmp_path)
+    ws = StagedWorkspace(tmp_path)
+    ws.mark_read(str(path), 10, 30)
+
+    assert "content" not in ws.read_file(str(path), 12, 20)
+
+
+def test_grep_searches_the_working_copy_with_staged_edits(tmp_path):
+    path = _file(tmp_path)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "other.py").write_text("import requests\nrequests.post(u)\n", encoding="utf-8")
+    ws = StagedWorkspace(tmp_path)
+    ws.compute_diff(str(path), "import requests", "import httpx")
+
+    found = ws.grep_files(r"requests\.\w+")
+
+    assert [(m["file_path"], m["line"]) for m in found["matches"]] == [("api.py", 5), ("pkg/other.py", 2)]
+    assert ws.grep_files("import httpx")["matches"][0]["file_path"] == "api.py"
+
+
+def test_the_fixer_task_carries_the_lines_its_last_round_edited(tmp_path):
+    import json
+
+    from graph.subagents.fixer import build_fixer_task
+    from models import Blackboard, ProposedPatch, ProposedPatchBatch
+    from tests.conftest import minimal_migration_spec
+
+    path = _long_file(tmp_path)
+    content = path.read_text().replace("line_50 = 50", "line_50 = any_llm.completion()")
+    path.write_text(content)
+    diff = "--- a/lm.py\n+++ b/lm.py\n@@ -50 +50 @@\n-line_50 = 50\n+line_50 = any_llm.completion()\n"
+    board = Blackboard(
+        spec=minimal_migration_spec(target_repo_path=tmp_path),
+        proposed=ProposedPatchBatch(wave_id=1, patches=[ProposedPatch(file_path=str(path), unified_diff=diff,
+                                                                        occurrence_ids=[], rationale="")]),
+    )
+    from models.migration_executor import ExecutionReport, PatchResult
+    board.last_apply = ExecutionReport(results=[PatchResult(file_path=str(path), status="applied")], iteration=1)
+
+    [window] = json.loads(build_fixer_task(board))["edited_windows"]
+
+    assert window["file_path"] == "lm.py" and (window["start_line"], window["end_line"]) == (40, 60)
+    assert "50: line_50 = any_llm.completion()" in window["content"]

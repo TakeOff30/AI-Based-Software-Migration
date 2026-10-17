@@ -84,6 +84,9 @@ member from the surface.
 - `list_files(directory)`: one directory level of the target repository.
 - `read_file(file_path, start_line, end_line)`: at most a fixed number of reads per pass (the tool
   description names it). When it answers `budget_exhausted`, stop reading and propose your edits.
+- `grep_files(pattern, directory)`: a regular expression over the working copy, your staged edits
+  included. Use it to find every remaining use of a name (`litellm\.`) instead of reading files
+  to look for it.
 - `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
   edit applies to the file as your earlier edits left it, and `read_file` shows that version.
   An empty `new_string` deletes `old_string`.
@@ -95,8 +98,14 @@ change through `compute_diff` tool calls.
 
 # Efficiency
 
+Each of your turns is one model call, and the round has a call budget (the first line of the task
+names it). When the budget is spent the round stops and you are asked for your edits.
+
+- Send independent tool calls together in one turn: read the five files the failures name in one
+  turn, then make the edits they need in the next, several `compute_diff` calls at once.
+- The task shows the lines your previous round edited, as the files are now; they count as read.
 - `read_file` each range at most once unless `compute_diff` failed with `old_string_not_found`;
-  a repeated read of unchanged lines returns only a note.
+  a read inside lines you already read (and did not edit since) returns only a note.
 - After a successful `compute_diff`, move on — do not re-read that file to verify.
 - Propose all edits with `compute_diff` in sequence; avoid read–think–re-read loops before patching.
 - Finish and return once manifest/directive/test-targeted changes are covered — do not re-scan the repo.

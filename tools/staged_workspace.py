@@ -8,9 +8,13 @@ No `from __future__ import annotations`: `tool_guard` coerces arguments from rea
 """
 
 import ast
+import inspect
 import os
+import re
 import threading
 from pathlib import Path
+
+from langchain_core.tools import StructuredTool
 
 from pyflakes import checker, messages
 
@@ -18,6 +22,7 @@ from tools import diff_tools, filesystem
 from tools.installed_packages import installed_package_tools
 from tools.repo_scope import SCOPE_NOTE, RepoScopedFileTools
 from utils.agent_utils import tool_guard
+from utils.source_paths import excluded_dir_names, is_git_path
 
 
 def fixer_max_reads() -> int:
@@ -62,7 +67,9 @@ class StagedWorkspace(RepoScopedFileTools):
         content = staged[file] if file was edited this round else disk content
         check old occurs exactly once in content        # diff_tools.replace_once
         staged[file] = content with old replaced by new
-    read_file(file)  -> a window of staged[file] or of the disk content, within the read budget
+    read_file(file)  -> a window of staged[file] or of the disk content, within the read budget;
+                        lines already returned since the file last changed get a note instead
+    grep_files(re)   -> matching lines of the working copy (staged content where edited)
     changed_files()  -> {file: staged content} for files that now differ from disk
     ```
 
@@ -76,6 +83,9 @@ class StagedWorkspace(RepoScopedFileTools):
     #: Lines one `read_file` call returns. A whole 4,000-line module is ~34k tokens, and every
     #: read stays in the agent's context for the rest of the round.
     MAX_READ_LINES = 400
+    #: Matching lines one `grep_files` call returns; files above GREP_MAX_FILE_BYTES are skipped.
+    GREP_MAX_MATCHES = 100
+    GREP_MAX_FILE_BYTES = 1_000_000
 
     def __init__(self, root: Path | str, *, max_reads: int | None = None) -> None:
         super().__init__(root)
@@ -84,8 +94,8 @@ class StagedWorkspace(RepoScopedFileTools):
         self.max_reads = fixer_max_reads() if max_reads is None else max_reads
         self.reads = 0
         self._staged: dict[Path, str] = {}
-        #: (path, first line, last line) -> the text last returned for that window.
-        self._last_reads: dict[tuple[Path, int, int], str] = {}
+        #: Line ranges returned per file since the file last changed (an edit shifts the lines).
+        self._seen: dict[Path, list[tuple[int, int]]] = {}
         # One AI turn may issue parallel tool calls, which the tool node runs on threads.
         self._lock = threading.Lock()
 
@@ -96,6 +106,10 @@ class StagedWorkspace(RepoScopedFileTools):
                 " large file in ranges around the lines the manifest lists. At most"
                 f" {self.max_reads} reads per round: read what the failing tests and the manifest point"
                 " to, then propose edits."
+            ),
+            "grep_files": (
+                " Searches the working copy, your staged edits included, so it also finds what an edit left"
+                " behind. Does not count against the read budget."
             ),
             "compute_diff": (
                 " Edits accumulate in a working copy: old_string must match the file as your earlier"
@@ -140,15 +154,18 @@ class StagedWorkspace(RepoScopedFileTools):
         else:
             result = {**filesystem.read_text_lines(content, first, last), "file_path": str(resolved)}
         with self._lock:
-            window = (resolved, first, last)
-            if self._last_reads.get(window) == result["content"]:
+            returned = _returned_range(result.get("returned_lines"), first, last)
+            if _covered(self._seen.get(resolved, []), first, returned[1]):
                 return {
                     "status": "success",
                     "file_path": str(resolved),
-                    "returned_lines": result["returned_lines"],
-                    "note": "unchanged since your last read of these lines; use that read.",
+                    "returned_lines": f"{first}-{last}",
+                    "note": (
+                        f"lines {first}-{last} are unchanged since your earlier reads of this file (lines "
+                        f"{_ranges_text(self._seen[resolved])}); use those."
+                    ),
                 }
-            self._last_reads[window] = result["content"]
+            self._seen.setdefault(resolved, []).append(returned)
         if last < min(end_line or total, total):
             result["note"] = (
                 f"File has {total} lines; returned {first}-{last}. Read other parts with "
@@ -196,6 +213,7 @@ class StagedWorkspace(RepoScopedFileTools):
                 result = {"status": "error", "reason": "syntax_error", "message": error}
             elif merged is not None:
                 self._staged[resolved] = merged
+                self._seen.pop(resolved, None)
         if result.get("reason") == "old_string_not_found":
             if full_form:
                 result = {
@@ -220,7 +238,58 @@ class StagedWorkspace(RepoScopedFileTools):
             return False
         with self._lock:
             self._staged[resolved] = content
+            self._seen.pop(resolved, None)
         return True
+
+    def mark_read(self, file_path: str, first: int, last: int) -> None:
+        """Count lines the task already shows (the last round's edited windows) as read."""
+        resolved = self.resolve(file_path)
+        if resolved is not None:
+            with self._lock:
+                self._seen.setdefault(resolved, []).append((first, last))
+
+    @tool_guard
+    def grep_files(self, pattern: str, directory: str = ".", max_matches: int = 100) -> dict:
+        """Search the repository's files for a Python regular expression; return file, line number and line."""
+        resolved = self.resolve(directory)
+        if resolved is None:
+            return self._outside(directory)
+        try:
+            regex = re.compile(pattern)
+        except re.error as exc:
+            return {"status": "error", "reason": "bad_pattern", "message": str(exc)}
+        limit = max(1, min(max_matches, self.GREP_MAX_MATCHES))
+        matches: list[dict] = []
+        for path in sorted(self._searchable_files(resolved)):
+            content = self._searchable_content(path)
+            for number, line in enumerate((content or "").splitlines(), start=1):
+                if regex.search(line):
+                    matches.append({"file_path": path.relative_to(self.root).as_posix(), "line": number, "text": line[:300]})
+                    if len(matches) >= limit:
+                        return {"status": "success", "matches": matches, "truncated": True}
+        return {"status": "success", "matches": matches, "truncated": False}
+
+    def _searchable_files(self, directory: Path) -> set[Path]:
+        excluded = excluded_dir_names("pypi") | excluded_dir_names("maven")
+        on_disk = {
+            path for path in (directory.rglob("*") if directory.is_dir() else [directory])
+            if path.is_file()
+            and not set(path.relative_to(self.root).parts[:-1]) & excluded
+            and not is_git_path(path.relative_to(self.root))
+            and path.stat().st_size <= self.GREP_MAX_FILE_BYTES
+        }
+        with self._lock:
+            staged = {path for path in self._staged if path == directory or path.is_relative_to(directory)}
+        return on_disk | staged
+
+    def _searchable_content(self, path: Path) -> str | None:
+        with self._lock:
+            if path in self._staged:
+                return self._staged[path]
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
 
     def added_undefined_names(self, original_root: Path | str | None = None) -> dict[str, dict[str, int]]:
         """Per edited Python file, the names its edits use that nothing defines (name -> line).
@@ -255,4 +324,38 @@ class StagedWorkspace(RepoScopedFileTools):
         access to the installed target libraries when the run copied them out."""
         if names:
             return super().tools(*names)
-        return [*super().tools("list_files", "read_file", "compute_diff"), *installed_package_tools(self.root)]
+        grep = StructuredTool.from_function(
+            self.grep_files, description=f"{inspect.getdoc(self.grep_files)}\n\n{self._notes('grep_files')}"
+        )
+        return [
+            *super().tools("list_files", "read_file", "compute_diff"),
+            grep,
+            *installed_package_tools(self.root),
+        ]
+
+
+def _returned_range(returned_lines: str | None, first: int, last: int) -> tuple[int, int]:
+    """The lines a read actually returned: a character cap can end it before `last`."""
+    try:
+        start, end = (int(part) for part in str(returned_lines).split("-"))
+        return start, end
+    except ValueError:
+        return first, last
+
+
+def _merged(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _covered(ranges: list[tuple[int, int]], first: int, last: int) -> bool:
+    return any(start <= first and last <= end for start, end in _merged(ranges))
+
+
+def _ranges_text(ranges: list[tuple[int, int]]) -> str:
+    return ", ".join(f"{start}-{end}" for start, end in _merged(ranges))

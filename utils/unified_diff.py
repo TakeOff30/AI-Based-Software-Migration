@@ -8,6 +8,19 @@ from itertools import groupby
 _RE_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
+_RE_NEW_RANGE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def new_line_ranges(diff: str) -> list[tuple[int, int]]:
+    """(first, last) line of each hunk in the changed file; a hunk that only deletes gives its position."""
+    ranges = []
+    for line in diff.splitlines():
+        if match := _RE_NEW_RANGE.match(line):
+            start, count = int(match.group(1)), int(match.group(2) or 1)
+            ranges.append((max(start, 1), max(start + count - 1, start)))
+    return ranges
+
+
 def changed_source_lines(diff: str) -> set[int]:
     """Source (pre-change) line numbers removed by ``diff``, plus insertion points.
 
