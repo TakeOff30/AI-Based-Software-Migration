@@ -295,6 +295,27 @@ chromadb 1.5.5 (8) in PraisonAI, 1–4 each for about ten more packages. The mig
 in dspy (litellm plus 34 packages only it needed, among them aiohttp: about 87 OSV entries) than in
 PraisonAI (litellm plus 5 packages; aiohttp, urllib3 and chromadb are direct dependencies and stay).
 
+## 7. Candidate retrieval (2026-10-17)
+
+Run on the host with `recon-pipeline` at `426dd47`, CodeQL 2.27.0, DeepSeek v4 flash through
+OpenRouter; details in `candidates_dspy.md` and `candidates_praisonai.md`.
+
+- **dspy:** 10 passed the gate. Substitutes: `portkey-ai` (coverage 0.66, +3 dependencies), `openai`
+  (0.59, +0 dependencies, the lowest security score 0.25), `freellmpool` (0.59, little known). The rest
+  are litellm upgrades 1.88.6–1.94.3 (coverage 0.46; all 17 advisories of 1.82.6 are fixed by 1.88.6).
+  78 dropped, mostly below 0.20 coverage, 6 because they depend on litellm.
+- **PraisonAI:** only litellm upgrades passed (1.88.6–1.96.2, coverage 0.53). `openai` was dropped at
+  coverage 0.08: retrieval measures the whole repository (1,038 litellm rows: batches, files,
+  fine-tuning, assistants, vector stores), while the subject's scope is `llm.py`, whose litellm use is
+  completion, responses, embeddings, capability checks and callbacks.
+- **openai at the base dates** (2.29.0 for dspy, 2.30.0 for PraisonAI): no OSV advisories, so the
+  substitution introduces none. What it does not cover: litellm's model-capability tables
+  (`supports_function_calling`, `supports_response_schema`, `supports_reasoning`,
+  `get_supported_openai_params`), its exception types and its logging/callback hooks. The migration
+  must replace those with project code, as dspy upstream did in `d0b89320`.
+
+The subject files keep `target_libraries = ["openai"]`; T3's rule is that the user picks the target.
+
 ## Not verified
 
 - Coverage for mlflow, opik, headroom, hive, adk-python, crawl4ai, xTuring, PantheonOS and nanobot was

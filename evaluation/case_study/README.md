@@ -185,8 +185,9 @@ fails to import. dspy needs `libsndfile1` (soundfile); PraisonAI replaces its `p
 
 **The migration.** `<id>/setup.patch` removes litellm from the dependencies (dspy: the runtime
 dependency and the dev extra; PraisonAI: the `llm` and `memory` extras). `openai` is already a
-dependency of both, so the target bundle is `openai` alone. That choice is ours until candidate
-retrieval is recorded. SBOMs: dspy 66 → 31 packages (aiohttp and 33 others leave with litellm),
+dependency of both, so the target bundle is `openai` alone, pending the user's pick. Candidate
+retrieval (`notes/candidates_dspy.md`, `notes/candidates_praisonai.md`) ranks it second for dspy and
+drops it for PraisonAI, whose whole-repository litellm use is far wider than the scope. SBOMs: dspy 66 → 31 packages (aiohttp and 33 others leave with litellm),
 PraisonAI 95 → 89.
 
 **Smoke runs (2026-10-17, cs/T2 harness, gemini-3.8-flash).** S1 (pipeline, 30 calls) and S2 (Gemini

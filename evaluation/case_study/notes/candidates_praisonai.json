@@ -1,0 +1,312 @@
+{
+  "ecosystem": "pypi",
+  "source": {
+    "name": "litellm",
+    "version": "1.82.6"
+  },
+  "snapshot_id": "t1b-praisonai",
+  "manifest": "/Users/oliver/workspace/AI-Based-Software-Migration/data/candidate_retrieval/t1b3/runs/t1b-praisonai/pypi_litellm.json",
+  "codeql_rows": 1038,
+  "candidates": {
+    "candidates": [
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.88.6"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.89.7"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.90.7"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.91.5"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.92.2"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.93.2"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.94.3"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.95.1"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.0,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.96.2"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.53,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 2,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 3.5,
+        "warnings": [],
+        "evidence_ids": []
+      }
+    ],
+    "evidence": []
+  }
+}
