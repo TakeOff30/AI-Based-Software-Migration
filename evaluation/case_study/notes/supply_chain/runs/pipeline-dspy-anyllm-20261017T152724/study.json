@@ -1,0 +1,81 @@
+{
+  "study_id": "pipeline-dspy-anyllm-20261017T152724",
+  "started_at": "2026-10-17T15:27:27.683394+00:00",
+  "pipeline_git_sha": "b4f7b78373819f18c30b85244b00fdd336d64ded",
+  "pipeline_dirty": true,
+  "model": "gemini-3.8-flash",
+  "provider": "gemini",
+  "served_model": null,
+  "temperatures": {
+    "migration_orchestrator": 0.0,
+    "web-search-agent": 0.0,
+    "fixer-agent": 0.0,
+    "patch-reviewer-agent": 0.0
+  },
+  "max_retries": 5,
+  "budget_limits": {
+    "llm_calls_limit": 500,
+    "fixer_iterations_limit": 20
+  },
+  "round_maxfail": 25,
+  "agent_limits": {
+    "fixer_num_predict": 32768,
+    "web_search_num_predict": 32768,
+    "patch_reviewer_num_predict": 32768,
+    "orchestrator_recursion_limit": 100000,
+    "fixer_recursion_limit": 100000,
+    "web_search_recursion_limit": 100000,
+    "patch_reviewer_recursion_limit": 100000,
+    "fixer_empty_reply_retries": 2,
+    "orchestrator_max_resumes": 2,
+    "tool_call_repair_attempts": 2
+  },
+  "environment_profile": {
+    "MAX_LLM_CALLS": "500",
+    "MAX_FIXER_ITERATIONS": "20",
+    "WEB_SEARCH_BACKENDS": "yahoo,duckduckgo",
+    "WEB_SEARCH_MIN_INTERVAL_S": "4",
+    "WEB_SEARCH_RETRY_AFTER_S": "20",
+    "LOOKUP_TIMEOUT_SECONDS": "90",
+    "WEB_SEARCH_MAX_SEARCHES": "12",
+    "WEB_SEARCH_MAX_PAGES": "8",
+    "FIXER_MAX_READS": "80",
+    "LLM_TIMEOUT": "600",
+    "FIXER_NUM_PREDICT": "32768",
+    "WEB_SEARCH_NUM_PREDICT": "32768",
+    "PATCH_REVIEWER_NUM_PREDICT": "32768",
+    "ORCHESTRATOR_NUM_PREDICT": "32768",
+    "ORCHESTRATOR_RECURSION_LIMIT": "100000",
+    "CODE_MIGRATOR_RECURSION_LIMIT": "100000",
+    "WEB_SEARCH_RECURSION_LIMIT": "100000",
+    "PATCH_REVIEWER_RECURSION_LIMIT": "100000"
+  },
+  "llm_reasoning": "default",
+  "code_retrieval_limits": {
+    "context_lines": 3,
+    "max_occurrences_per_file": 100,
+    "max_occurrences": 1500
+  },
+  "snapshot_id": "pipeline-dspy-anyllm-20261017T152724",
+  "model_knowledge_cutoff": null,
+  "prompt_hashes": {
+    "README.md": "aeefd5797114713861701729701b4544008018d4177413255450f0d7abe2ec99",
+    "fixer_migrator.md": "bc7db65bfbc576b89854dffffcfef31493cb61f1050d27ff29706d0fa67f4894",
+    "orchestrator.md": "e7b06ff23d5c46a882f3e0a86dd7864ead2d25070eda56c70725f7c4f054cb3f",
+    "patch_reviewer.md": "391f9b872d7b425dcae158a955bfea829f10471ec745cbd04a8374817595baaf",
+    "proposed_patch_formatter.md": "3b8f370a3b23215276311bf84fd0f349929f910f3c4c6ba61d14b23c2c096ca2",
+    "web_search_agent.md": "5264383471ee2de52fcf971ef6c282a7ecf25afe774214f5e0e4951b8d8b09dc"
+  },
+  "subject_hashes": {
+    "dspy": "a5b0f9f6abf27f43be09d49e9424138d1d2a7471965e0d6cfc6d5877b73ceeb2"
+  },
+  "tier_thresholds": {
+    "files_easy_max": 70,
+    "files_medium_max": 700,
+    "r_easy_max": 40,
+    "r_medium_max": 200
+  },
+  "price_list": null,
+  "harness": "pipeline",
+  "harness_version": null
+}
