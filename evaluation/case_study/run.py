@@ -54,7 +54,8 @@ def _agent_temperatures() -> dict[str, float]:
     return {agent: AGENT_TEMPERATURE for agent in agents}
 
 
-#: What Gemini CLI 0.63.0 samples with when its settings set nothing (audit H12, checked on the smoke run).
+#: What Gemini CLI 0.63.0 samples with when its settings set nothing (audit H12, checked on the smoke run);
+#: its settings override the temperature and the output cap, top_p stays the model's default.
 GEMINI_CLI_DEFAULT_SAMPLING: dict[str, float | None] = {"temperature": 1.0, "top_p": 0.95}
 DEFAULT_CLI_TIMEOUT_S = 10_800
 
@@ -68,16 +69,25 @@ def _sampling_in(settings_value: object) -> dict[str, float | None]:
                 found["temperature"] = value
             elif key in ("topP", "top_p"):
                 found["top_p"] = value
+            elif key == "maxOutputTokens":
+                found["max_output_tokens"] = value
             else:
                 found.update(_sampling_in(value))
+    elif isinstance(settings_value, list):
+        for value in settings_value:
+            found.update(_sampling_in(value))
     return found
 
 
 def sampling_settings(harness: str, model: str, max_turns: int) -> dict[str, dict[str, float | None]]:
     """The sampling each agent actually runs with, as recorded in study.json."""
     if harness == "gemini-cli":
-        return {"gemini-cli": {**GEMINI_CLI_DEFAULT_SAMPLING, **_sampling_in(gemini_cli_settings(model, max_turns))}}
-    return {agent: {"temperature": value, "top_p": None} for agent, value in _agent_temperatures().items()}
+        cli = gemini_cli_settings(model, max_turns, max_output_tokens=RUNAWAY_OUTPUT_TOKENS)
+        return {"gemini-cli": {**GEMINI_CLI_DEFAULT_SAMPLING, **_sampling_in(cli)}}
+    return {
+        agent: {"temperature": value, "top_p": None, "max_output_tokens": RUNAWAY_OUTPUT_TOKENS}
+        for agent, value in _agent_temperatures().items()
+    }
 
 
 #: The case study measures what the agents can do in a realistic setting, so their
@@ -95,6 +105,14 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     # The benchmark's 5 fixer rounds fit one-file tasks; on certbot (194 uses in 8 files) a
     # round covered about one file. The call budget above stays the bound on cost.
     "MAX_FIXER_ITERATIONS": "20",
+    # The first dspy run spent ~120 calls per fixer round and started its fifth round with 47 calls left,
+    # which ended with nothing to review. A round now stops at this many calls and is made to edit; no round
+    # starts unless one patch review (the dearest so far, else the estimate) plus the margin stays available.
+    "FIXER_ROUND_MAX_CALLS": "60",
+    "REVIEWER_ESTIMATE_CALLS": "15",
+    "LLM_RESERVE_MARGIN_CALLS": "10",
+    # Test rounds in a row without a new oracle pass after which the run stops as `no_progress`.
+    "NO_PROGRESS_ROUNDS": "3",
     # ddgs 9.16 has no bing or yandex engine any more; naming them made it search "auto"
     # (Wikipedia first). From this host Yahoo answered 5 of 5 queries, DuckDuckGo 1 of 5,
     # Brave, Google, Mojeek and Startpage none. Engines also block a burst of queries.
@@ -328,7 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         model=frozen.model,
         provider=frozen.provider,
         harness=frozen.harness,
-        pipeline=GeminiCliHarness(subject, model=frozen.model, max_turns=args.max_turns, timeout_s=args.cli_timeout_s)
+        pipeline=GeminiCliHarness(subject, model=frozen.model, max_turns=args.max_turns, timeout_s=args.cli_timeout_s,
+                                  max_output_tokens=RUNAWAY_OUTPUT_TOKENS)
         if args.harness == "gemini-cli" else None,
     )
     runner = CaseStudyRunner(settings, journal)

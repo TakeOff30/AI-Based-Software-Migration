@@ -19,7 +19,7 @@ Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS_ffffff.log` (mirrored to st
 - Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
 - Optional chain handoff lines
 
-`build_pipeline_callbacks(budget_tracker=…, board=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied and `TokenUsageHandler` when a blackboard is supplied. `emit_test_run(snapshot)` sends the output of a test run on the migrated tree as the custom event `TEST_RUN_EVENT` to the callbacks of the current run (and does nothing outside a run); `graph.utils.apply_approved_batch_and_run_tests` calls it after each round, so an evaluation can keep the whole output while the agents get a short tail. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
+`build_pipeline_callbacks(budget_tracker=…, board=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied and `TokenUsageHandler` when a blackboard is supplied. `emit_test_run(snapshot, raw_output)` sends the whole output of a test run on the migrated tree as the custom event `TEST_RUN_EVENT` to the callbacks of the current run (and does nothing outside a run); `graph.utils.apply_approved_batch_and_run_tests` calls it after each round, so an evaluation can keep the whole output while the agents get a short tail. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
 
 ## Code retrieval (`code_retrieval.py`)
 
@@ -45,12 +45,13 @@ Enforces hard caps on LLM invocations and fixer-agent iterations.
 |--------|------|
 | [`pipeline.toml`](../pipeline.toml) `[budget]` | `max_llm_calls`, `max_fixer_iterations`, `llm_timeout_seconds` |
 | [`pipeline.toml`](../pipeline.toml) `[llm]` | `provider`, `model`, optional `base_url` |
-| Environment | `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS` (override TOML budget); `LLM_PROVIDER`, `MODEL`, keys (override TOML llm) |
+| Environment | `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS` (override TOML budget); `FIXER_ROUND_MAX_CALLS`, `REVIEWER_ESTIMATE_CALLS`, `LLM_RESERVE_MARGIN_CALLS`, `NO_PROGRESS_ROUNDS` (environment only); `LLM_PROVIDER`, `MODEL`, keys (override TOML llm) |
 
 - `load_llm_timeout_seconds()` — default httpx timeout from `[budget].llm_timeout_seconds` (used by `llm_config` / `agent_utils`; override with `LLM_TIMEOUT` or `OLLAMA_LLM_TIMEOUT`)
 
 - `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`; check-then-increment under one lock, so concurrent subagents never exceed a cap
-- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval; `test_summary` keeps `TEST_SUMMARY_MAX_CHARS` (8000) of the last test output, enough for the failing traceback
+- `reserve()`, `next_fixer_round_cap()`, `rounds_without_oracle_gain()`, `check_progress()`, `status()` — the round control the orchestrator's tools apply and show: the reserve is the dearest patch review so far (else `reviewer_estimate_calls`, 15) plus `reserve_margin_calls` (10); a round's cap is `fixer_round_max_calls` within what the reserve leaves, 0 below 5 calls; `check_progress()` raises `NoProgress` after `no_progress_rounds` (3; 0 never) test rounds without a new oracle pass, the baseline counting as the start
+- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval; `test_summary` keeps the last `TEST_SUMMARY_MAX_CHARS` (8000) of the last test output, where the summary and the last failures are, and `running_subagent` names the subagent the stop interrupted
 - `format_budget_log_block()` — append to `logs/run_*.log`
 - `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly). It sets `raise_error = True`: LangChain otherwise logs a callback's exception and lets the model call go ahead, so the cap would only be checked between orchestrator tool calls and a subagent round could run past it. The orchestrator tools re-raise `BudgetExceeded` from a subagent instead of turning it into a tool error.
 
@@ -124,6 +125,14 @@ any other error, e.g. BudgetExceeded -> raise
 
 LangChain's `ModelRetryMiddleware` is not used: with `on_failure="continue"` it also turns
 errors it does not retry into a reply, which would swallow the budget stop.
+
+`ModelCallCap(limit, held_back=n)` ends an agent's loop before its model call number `limit - n` with a
+"Stopped: this round's ... model calls are used up" message and sets `hit`; with `repairing` set the
+last `n` calls are allowed too. The fixer graph gives each round one cap and uses the held-back calls
+for the step-cap repair turn, which asks for edits.
+
+`OwnSystemPrompt(prompt)` replaces the system message of every model call with `prompt`: the
+orchestrator's `create_deep_agent` adds a base prompt and sections for tools `OfferedTools` never offers.
 
 `OfferedTools(names)` passes only the named tools to the model on every call
 (`request.override(tools=...)`). The orchestrator uses it: `create_deep_agent` always adds its

@@ -234,6 +234,13 @@ class TestWriteFile:
         assert result["status"] == "error"
         assert not dest.exists()
 
+    def test_refuses_to_write_a_helper_inside_a_tests_directory(self, source_target_dirs):
+        source, target = source_target_dirs
+        dest = target / "tests" / "helpers.py"
+        result = write_file(str(dest), "x = 1", str(source))
+        assert result["status"] == "error"
+        assert not dest.exists()
+
     def test_refuses_to_write_underscore_test_suffix(self, source_target_dirs):
         source, target = source_target_dirs
         dest = target / "client_test.py"

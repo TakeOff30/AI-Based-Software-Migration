@@ -43,7 +43,9 @@ workdir, pairs = sys.argv[1], sys.argv[2:]
 SKIP_SUFFIXES = {".pyc", ".pyo", ".so", ".pyd", ".dylib", ".dll", ".exe"}
 MAX_FILE_BYTES = 2_000_000
 packages = os.path.join(workdir, "packages")
-result = {"surfaces": {}, "missing": [], "errors": {}}
+result = {"surfaces": {}, "missing": [], "errors": {}, "installed": sorted({
+    (dist.metadata["Name"] or "").lower() for dist in metadata.distributions() if dist.metadata["Name"]
+})}
 
 
 def copy_files(dist):
@@ -148,6 +150,8 @@ class TargetInspection:
     missing: list[str] = field(default_factory=list)
     #: Why the inspection, or a distribution's walk, failed; empty when it all worked.
     error: str = ""
+    #: Lower-cased names of every distribution installed in the environment; None when the inspection failed.
+    installed: list[str] | None = None
 
 
 def inspect_target_libraries(
@@ -190,4 +194,5 @@ def inspect_target_libraries(
         packages_dir=packages_dir if packages_dir.is_dir() else None,
         missing=list(report.get("missing", [])),
         error=errors,
+        installed=report.get("installed"),
     )

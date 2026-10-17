@@ -76,6 +76,7 @@ def test_a_target_that_is_not_installed_is_reported(environment, tmp_path):
 
     assert [s.distribution for s in inspection.surfaces] == ["any-llm-sdk"]
     assert inspection.missing == ["no-such-sdk"]
+    assert "any-llm-sdk" in inspection.installed and "no-such-sdk" not in inspection.installed
 
 
 def test_a_failing_environment_is_an_error_not_an_exception(tmp_path):

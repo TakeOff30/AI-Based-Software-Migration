@@ -28,6 +28,8 @@ class Blackboard(BaseModel):
     target_packages_dir: str | None = None
     #: Why the target libraries are unknown or incomplete (not installed, inspection failed); None when all is known.
     target_inspection_note: str | None = None
+    #: Lower-cased names of every distribution installed in the test environment; None when not inspected.
+    installed_distributions: list[str] | None = None
     #: Uses of target-library members the installed version does not have, after the last apply.
     nonexistent_target_members: list[str] = Field(default_factory=list)
 
@@ -39,6 +41,15 @@ class Blackboard(BaseModel):
     test_edit_log: list[TestEditRecord] = Field(default_factory=list)
 
     fixer_directives: str | None = None
+    #: Model calls of each fixer round and of each patch review, measured by the orchestrator's tools.
+    fixer_round_calls: list[int] = Field(default_factory=list)
+    reviewer_pass_calls: list[int] = Field(default_factory=list)
+    #: Oracle tests passed in each test round, in order (rounds whose output has an oracle section).
+    oracle_passes: list[int] = Field(default_factory=list)
+    #: The `run_*` subagent running right now; recorded on an abort.
+    running_subagent: str | None = None
+    #: Set when the pipeline refused more work: "llm_reserve" (only the review reserve was left).
+    stop_reason: str | None = None
     review_bypassed: bool = False
     wave: int = 0
     reviewer_rounds: int = 0

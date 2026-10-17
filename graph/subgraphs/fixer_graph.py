@@ -36,7 +36,7 @@ from utils.agent_utils import (
     sanitize_llm_error_for_repair,
     stream_agent_to_completion,
 )
-from utils.agent_middleware import RepeatedFailingCallGuard, TransientModelRetry
+from utils.agent_middleware import ModelCallCap, RepeatedFailingCallGuard, TransientModelRetry
 from utils.budget_tracker import BudgetTracker
 from utils.unified_diff import apply_unified_diff
 
@@ -116,6 +116,7 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
         "knowledge": payload.get("knowledge") or [],
         "prior_proposed": payload.get("prior_proposed"),
         "carry_over": payload.get("carry_over") or [],
+        "edited_windows": payload.get("edited_windows") or [],
         "fixer_directives": payload.get("fixer_directives"),
         "last_test": payload.get("last_test"),
         "baseline": payload.get("baseline"),
@@ -123,10 +124,13 @@ def parse_fixer_task_node(state: FixerGraphState, config: RunnableConfig) -> dic
         "wave_id": int(payload.get("wave_id", 1)),
         "subgraph_pass": 1,
         "max_subgraph_retries": max_retries,
+        "round_call_cap": payload.get("round_call_cap"),
+        "round_calls_used": 0,
+        "round_cap_hit": False,
     }
 
 
-def _build_fixer_migrator_agent(workspace: StagedWorkspace):
+def _build_fixer_migrator_agent(workspace: StagedWorkspace, cap: ModelCallCap | None = None):
     return create_agent(
         model=make_chat_model(
             temperature=AGENT_TEMPERATURE,
@@ -134,7 +138,7 @@ def _build_fixer_migrator_agent(workspace: StagedWorkspace):
         ),
         tools=fixer_migrator_tools(workspace),
         system_prompt=fixer_migrator_system_prompt,
-        middleware=[TransientModelRetry(), RepeatedFailingCallGuard()],
+        middleware=[TransientModelRetry(), RepeatedFailingCallGuard(), *([cap] if cap is not None else [])],
         name="fixer_migrator_agent",
     )
 
@@ -158,6 +162,8 @@ def _ends_with_empty_reply(messages: list[BaseMessage]) -> bool:
 
 #: `__start__` plus a few compute_diff rounds and the closing reply.
 _STEP_CAP_REPAIR_RECURSION_LIMIT = 12
+#: Model calls of a capped round kept for the repair turn (about what its recursion limit allows).
+ROUND_CAP_HELD_BACK = 6
 
 _STEP_CAP_REPAIR_MESSAGE = (
     "Your step budget for this pass is spent. Do not read or list more files: call compute_diff now "
@@ -188,12 +194,15 @@ def _invoke_migrator_collecting_messages(
     agent: Any,
     user_message: str,
     invoke_config: dict[str, Any],
+    *,
+    cap: ModelCallCap | None = None,
 ) -> list[BaseMessage]:
     """Full message state of the run, so every ``compute_diff`` tool result is kept.
 
-    A pass the step cap stops before any edit continues for one short turn on its own
-    conversation: a fresh retry pass started from the bare task and read the same files again
-    (Gemini 3.8 Flash: five passes of ~20 reads on one task, never an edit).
+    A pass the step cap or the round's call cap stops before any edit continues for one short turn
+    on its own conversation: a fresh retry pass started from the bare task and read the same files
+    again (Gemini 3.8 Flash: five passes of ~20 reads on one task, never an edit). A pass the call
+    cap stops after an edit ends there.
 
     An empty final reply is not a decision to stop: a reasoning model can spend a whole call
     thinking and be cut off at the output limit. The conversation then continues, without the
@@ -202,13 +211,18 @@ def _invoke_migrator_collecting_messages(
     inputs = {"messages": [{"role": "user", "content": user_message}]}
     run = stream_agent_to_completion(agent, inputs, invoke_config, agent_name="fixer_migrator_agent")
     messages = run.state.get("messages") or []
-    if run.recursion_limit_hit and not collect_migrator_findings(messages)["essential_tool_outputs"]:
+    capped = cap is not None and cap.hit
+    if (run.recursion_limit_hit or capped) and not collect_migrator_findings(messages)["essential_tool_outputs"]:
+        if cap is not None:
+            cap.repairing = True
         repair_inputs = {
             "messages": [*close_dangling_tool_calls(messages), HumanMessage(content=_STEP_CAP_REPAIR_MESSAGE)]
         }
         repair_config = {**invoke_config, "recursion_limit": _STEP_CAP_REPAIR_RECURSION_LIMIT}
         repair = stream_agent_to_completion(agent, repair_inputs, repair_config, agent_name="fixer_migrator_agent")
         return repair.state.get("messages") or repair_inputs["messages"]
+    if capped:
+        return messages
     for attempt in range(fixer_empty_reply_retries()):
         if not _ends_with_empty_reply(messages):
             break
@@ -238,11 +252,12 @@ def _render_manifest(state: FixerGraphState) -> str:
     spec = state.get("migration_spec") or {}
     root = Path(str(spec.get("target_repo_path") or "."))
     run = _failing_test_run(state) or {}
+    failures = [*((run.get("oracle") or {}).get("failures") or []), *(run.get("failures") or [])]
     error_text = "\n".join(
         part for part in (
             str(state.get("fixer_directives") or ""),
             str(run.get("output_tail") or ""),
-            *(str(failure.get("error_message") or "") for failure in run.get("failures") or []),
+            *(str(failure.get("error_message") or "") for failure in failures),
         ) if part
     )
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
@@ -288,6 +303,7 @@ def _invoke_migrator_with_tool_call_repair(
     agent: Any,
     user_message: str,
     invoke_config: dict[str, Any],
+    cap: ModelCallCap | None = None,
 ) -> list[BaseMessage]:
     """Run the migrator; when the provider cannot parse a tool call, run it again with the error.
 
@@ -299,7 +315,7 @@ def _invoke_migrator_with_tool_call_repair(
     while True:
         try:
             return invoke_with_provider_retry(
-                lambda: _invoke_migrator_collecting_messages(agent, message, invoke_config)
+                lambda: _invoke_migrator_collecting_messages(agent, message, invoke_config, cap=cap)
             )
         except Exception as exc:
             repairs += 1
@@ -367,20 +383,36 @@ def propose_patches_node(
         "compute_diff outputs."
     )
 
+    cap = _round_cap(state)
+    if cap is not None:
+        user_message = (
+            f"Call budget: this round may make at most {cap.limit} more model calls (each of your turns is one). "
+            "Read what the failures and the manifest point to, then make every edit with compute_diff; "
+            "send independent reads and edits together in one turn.\n\n" + user_message
+        )
     workspace = StagedWorkspace(state["migration_spec"]["target_repo_path"])
     carried = stage_carry_over(workspace, state.get("carry_over"))
+    windows = state.get("edited_windows") or []
+    if windows:
+        for window in windows:
+            workspace.mark_read(window["file_path"], window["start_line"], window["end_line"])
+        user_message += (
+            "\n\nThe lines your previous round edited, as the files are now (they count as read; read_file "
+            "answers a repeat with a note):\n"
+            + "\n\n".join(f"## {w['file_path']} lines {w['start_line']}-{w['end_line']}\n{w['content']}" for w in windows)
+        )
     if carried:
         user_message += (
             "\n\nYour previous round's edits to these files were not applied (the reviewer asked "
             "for changes). They are staged: read_file shows them. Fix what the reviewer asked "
             "(fixer_directives) on top of them:\n" + "\n".join(carried)
         )
-    agent = _build_fixer_migrator_agent(workspace)
+    agent = _build_fixer_migrator_agent(workspace, cap)
     invoke_config = _merge_invoke_config(
         config,
         recursion_limit=migrator_recursion_limit(),
     )
-    messages = _invoke_migrator_with_tool_call_repair(agent, user_message, invoke_config)
+    messages = _invoke_migrator_with_tool_call_repair(agent, user_message, invoke_config, cap)
     findings = augment_migrator_findings(collect_migrator_findings(messages), messages)
     findings["staged_files"] = stage_recovered_inline_edits(workspace, findings)
     findings["undefined_names"] = workspace.added_undefined_names(state["migration_spec"].get("source_repo_path"))
@@ -389,7 +421,20 @@ def propose_patches_node(
         logger.warning(
             "fixer_migrator_agent returned no compute_diff outputs while %s was set.", ignored
         )
-    return {"migrator_findings": findings}
+    update: dict[str, Any] = {"migrator_findings": findings}
+    if cap is not None:
+        update["round_calls_used"] = int(state.get("round_calls_used") or 0) + cap.calls
+        update["round_cap_hit"] = cap.hit
+    return update
+
+
+def _round_cap(state: FixerGraphState) -> ModelCallCap | None:
+    """This pass's share of the round's call cap: what earlier passes of the round left."""
+    limit = state.get("round_call_cap")
+    if not limit:
+        return None
+    remaining = max(int(limit) - int(state.get("round_calls_used") or 0), 1)
+    return ModelCallCap(remaining, held_back=ROUND_CAP_HELD_BACK)
 
 
 def format_batch_node(
@@ -419,7 +464,7 @@ def _ignored_failure_signal(state: FixerGraphState) -> str | None:
 
 def _route_after_propose(state: FixerGraphState) -> str:
     findings = state.get("migrator_findings") or {}
-    if findings.get("essential_tool_outputs"):
+    if findings.get("essential_tool_outputs") or state.get("round_cap_hit"):
         return "format_batch"
     pass_n = int(state.get("subgraph_pass", 1))
     max_r = int(state.get("max_subgraph_retries", 1))

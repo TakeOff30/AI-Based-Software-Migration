@@ -4,28 +4,44 @@ It gets the same migration, the same container and the same scoring as the pipel
 plugged in through `RunnerSettings.pipeline`:
 
 ```
-baseline tests in the subject image            -> on_update("baseline_tests", ...)
-image = subject image + pinned Gemini CLI        (gemini_cli/Dockerfile)
-gemini -p <task> --yolo -o stream-json           in that image, target mounted, settings below
-trace: one llm_call per telemetry api_response, one tool_call per tool_use/tool_result
-test edits: restore each changed test file, re-apply it through TestEditGate
-PipelineOutcome                                  exit 0 -> success, exit 53 -> turn cap (llm_budget)
+baseline tests in the subject image                -> on_update("baseline_tests", ...)
+image = the study's subject image + pinned CLI       (gemini_cli/Dockerfile), its version and image id recorded
+gemini -p <task> --yolo --sandbox=false -o stream-json   in a named container, settings and policy below
+    the task names a wrapper test command: it first asks the harness to check the changed test files
+    (the same TestEditGate, without applying anything) and prints the verdicts, then runs the suite
+    under `timeout 900`
+timeout -> docker kill the container; the run ends as `cli_timeout`
+finally: trace records, test rounds, test edits through TestEditGate (whatever the exit)
+llm_call records: main-agent calls from the session log (deduplicated by message id, thinking counted
+    as output), latency from telemetry; helper calls (loop detection, compression) from telemetry,
+    each with its role and served model
+the declared tool list (telemetry span `gen_ai.tool.definitions`) must not hold an excluded tool,
+    else the run is a harness error
+PipelineOutcome                                    exit 0 -> success, exit 53 -> turn cap (llm_budget)
 ```
+
+Shell refusals: 0.63.0's yolo policy already allows every shell command (the policy file below only
+freezes that). The refusals seen on the smoke run come from a check inside the shell tool that no
+setting turns off: a command is denied ("Tool execution denied by policy.") when one of its flags, a
+flag's value or a path-like token appeared in an earlier shell output (`| tail -n 50` after a "50").
 """
 
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 import subprocess
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
+from uuid import uuid4
 
 from graph.deep_orchestrator import _substitution_task
-from graph.test_edit_gate import FORBIDDEN_MESSAGE, HARNESS_RULE, TestEditGate
+from graph.test_edit_gate import FORBIDDEN_MESSAGE, HARNESS_RULE, TEST_DATA_MESSAGE, TestEditGate
 from models import MigrationOutcome, PatchResult, PipelineOutcome
 from models.input_layer import MigrationSpec
 from models.testing import TestEditRecord
@@ -45,8 +61,42 @@ DEFAULT_MAX_TURNS = 500
 EXIT_TURN_LIMIT = 53
 API_RESPONSE_EVENT = "gemini_cli.api_response"
 API_ERROR_EVENT = "gemini_cli.api_error"
+#: Emitted after each request with the sampling the request was sent with.
+INFERENCE_DETAILS_EVENT = "gen_ai.client.inference.operation.details"
+#: Attribute of the `llm_call` span holding the tools declared to the model.
+TOOL_DEFINITIONS_ATTRIBUTE = "gen_ai.tool.definitions"
 #: Inside the image HOME is /tmp, so this is ~/.gemini: settings in, telemetry and session logs out.
 GEMINI_HOME = "/tmp/.gemini"
+#: Tools 0.63.0 declares although subagents and skills are off: a subagent, a skill loader, plan mode.
+EXCLUDED_TOOLS = ("invoke_agent", "activate_skill", "enter_plan_mode")
+#: Read-only harness scripts inside the container, and the folder they exchange test-edit checks through.
+HARNESS_DIR = "/opt/case_study_cli"
+CHECKS_DIR = "/tmp/case_study_checks"
+TEST_WRAPPER = f"{HARNESS_DIR}/run_tests.sh"
+#: Seconds one test run of the CLI may take, as the pipeline's test rounds (`test_timeout_s` of dspy).
+TEST_RUN_TIMEOUT_S = 900
+POLICY_FILE = "case_study.toml"
+POLICY = """# Frozen for the case study: shell commands, redirection included, run without asking under yolo.
+[[rule]]
+toolName = "run_shell_command"
+decision = "allow"
+priority = 999
+modes = ["yolo"]
+allowRedirection = true
+"""
+
+
+def test_wrapper_script(test_command: str, timeout_s: int = TEST_RUN_TIMEOUT_S) -> str:
+    """The test command the CLI is given: the harness's test-edit verdicts first, then the suite, time-capped."""
+    return f"""# Case-study harness: checks your changed test files, then runs the tests.
+id=$(date +%s%N)
+mkdir -p {CHECKS_DIR}/requests {CHECKS_DIR}/responses
+touch {CHECKS_DIR}/requests/$id
+i=0
+while [ ! -f {CHECKS_DIR}/responses/$id ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
+cat {CHECKS_DIR}/responses/$id 2>/dev/null
+timeout {timeout_s} {test_command} "$@"
+"""
 
 
 def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str) -> str:
@@ -67,17 +117,32 @@ def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str)
         f"{statement} The project's dependencies have already been changed:\n{json.dumps(facts, indent=2)}",
         f"Change production code under: {scope}.",
         f"Run the test suite with: {test_command}\nIt currently fails; the end of its output:\n{baseline_tail}",
-        f"Test files: {test_rule} Test-file edits that break this rule are reverted after the run.",
+        f"Test files: {test_rule} Test-file edits that break this rule are reverted after the run; the test "
+        "command prints the harness's verdict on each changed test file before the tests run.",
         "The migration is done when no use of the replaced libraries remains in that code and the test suite passes.",
     ])
 
 
-def settings(model: str, max_turns: int) -> dict[str, Any]:
-    """~/.gemini/settings.json for one run."""
+def settings(model: str, max_turns: int, *, max_output_tokens: int | None = None) -> dict[str, Any]:
+    """~/.gemini/settings.json for one run: one agent, the pipeline's temperature and output cap.
+
+    `modelConfigs.customOverrides` on the model's own alias is applied after the built-in override
+    that sets temperature 1 on retries, so temperature 0 holds there too.
+    """
+    sampling: dict[str, Any] = {"temperature": 0}
+    if max_output_tokens is not None:
+        sampling["maxOutputTokens"] = max_output_tokens
     return {
         "model": {"name": model, "maxSessionTurns": max_turns},
-        # A single agent: no subagents.
+        "modelConfigs": {
+            "customOverrides": [{"match": {"model": model}, "modelConfig": {"generateContentConfig": sampling}}]
+        },
+        # `enableAgents: false` and `skills.enabled: false` leave invoke_agent and activate_skill declared.
+        "tools": {"exclude": list(EXCLUDED_TOOLS)},
         "experimental": {"enableAgents": False},
+        "skills": {"enabled": False},
+        # The shell's child processes do not see GEMINI_API_KEY.
+        "security": {"environmentVariableRedaction": {"enabled": True}},
         "general": {"enableAutoUpdate": False, "enableAutoUpdateNotification": False},
         "privacy": {"usageStatisticsEnabled": False},
         "telemetry": {"enabled": True, "target": "local", "outfile": f"{GEMINI_HOME}/telemetry.log", "logPrompts": False},
@@ -97,12 +162,17 @@ def auto_loaded_instruction_files(target: Path) -> list[str]:
     )
 
 
-def trace_records(stream_lines: Iterable[str], telemetry_text: str) -> list[dict[str, Any]]:
-    """Trace records from the CLI's stream-json output and its local telemetry file."""
-    events = [_json_or_none(line) for line in stream_lines]
-    events = [e for e in events if isinstance(e, dict)]
+def trace_records(stream_lines: Iterable[str], telemetry_text: str, session_text: str = "") -> list[dict[str, Any]]:
+    """Trace records: llm calls from the session log and the telemetry, tool calls from the stream."""
+    events = _stream_events(stream_lines)
     records = _tool_calls(events)
-    calls = [_llm_call(i, a) for i, a in enumerate(_telemetry_attributes(telemetry_text))]
+    telemetry = _telemetry_objects(telemetry_text)
+    api_events = [a for a in telemetry if a.get("event.name") in (API_RESPONSE_EVENT, API_ERROR_EVENT)]
+    calls = _session_calls(session_text, api_events) if session_text.strip() else []
+    if calls:
+        calls += [_llm_call(i, a) for i, a in enumerate(api_events) if not _is_main(a)]
+    else:
+        calls = [_llm_call(i, a) for i, a in enumerate(api_events)]
     result = next((e for e in reversed(events) if e.get("type") == "result"), None)
     if result is not None:
         if not calls:
@@ -112,44 +182,157 @@ def trace_records(stream_lines: Iterable[str], telemetry_text: str) -> list[dict
     return calls + records
 
 
-def keep_oracle_safe_test_edits(spec: MigrationSpec) -> list[TestEditRecord]:
+def test_rounds(events: list[dict[str, Any]]) -> list[tuple[str | None, str]]:
+    """(started_at, output) of every shell call that ran the test wrapper, in order."""
+    uses = {
+        e.get("tool_id"): e for e in events
+        if e.get("type") == "tool_use" and e.get("tool_name") == "run_shell_command"
+        and TEST_WRAPPER in str((e.get("parameters") or {}).get("command") or "")
+    }
+    return [
+        (uses[e.get("tool_id")].get("timestamp"), str(e.get("output") or ""))
+        for e in events
+        if e.get("type") == "tool_result" and e.get("tool_id") in uses
+    ]
+
+
+def declared_tools(telemetry_text: str) -> set[str]:
+    """Names of every tool declared to the model in any request of the run."""
+    names: set[str] = set()
+    for attributes in _telemetry_objects(telemetry_text, key=TOOL_DEFINITIONS_ATTRIBUTE):
+        try:
+            definitions = json.loads(attributes[TOOL_DEFINITIONS_ATTRIBUTE])
+        except (TypeError, ValueError):
+            continue
+        names.update(_declaration_names(definitions))
+    return names
+
+
+def check_declared_tools(declared: set[str]) -> None:
+    """The run is a harness error when the CLI was not a single agent or its tools cannot be seen."""
+    if not declared:
+        raise RuntimeError("Gemini CLI telemetry has no tool declarations; the excluded tools cannot be checked")
+    if offered := sorted(declared & set(EXCLUDED_TOOLS)):
+        raise RuntimeError(f"Gemini CLI declared excluded tools to the model: {', '.join(offered)}")
+
+
+def observed_sampling(telemetry_text: str) -> list[dict[str, Any]]:
+    """Each distinct (model, temperature, top_p, max output tokens) the requests were sent with, and how often."""
+    counts: dict[tuple, int] = {}
+    for attributes in _telemetry_objects(telemetry_text):
+        if attributes.get("event.name") != INFERENCE_DETAILS_EVENT:
+            continue
+        key = tuple(attributes.get(name) for name in (
+            "gen_ai.request.model", "gen_ai.request.temperature", "gen_ai.request.top_p", "gen_ai.request.max_tokens"))
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {"model": model, "temperature": temperature, "top_p": top_p, "max_output_tokens": max_tokens, "requests": n}
+        for (model, temperature, top_p, max_tokens), n in counts.items()
+    ]
+
+
+def keep_oracle_safe_test_edits(spec: MigrationSpec, baseline: str = "HEAD") -> list[TestEditRecord]:
     """Hold the CLI's test edits to the pipeline's rule: keep oracle-safe ones, restore the rest.
 
-    The target is a git checkout whose HEAD is the tree the run started from.
+    Compared with `baseline`, the commit the run started from, so an edit the CLI committed is still seen.
     """
     target = Path(spec.target_repo_path)
     gate = TestEditGate(spec, wave=1)
-    deleted: list[TestEditRecord] = []
-    for relative in _changed_paths(target):
+    other: list[TestEditRecord] = []
+    for relative in _changed_paths(target, baseline):
         if not is_test_path(Path(relative), spec.ecosystem):
             continue
         path = target / relative
-        original = _git_show(target, relative)
-        edited = path.read_text(encoding="utf-8") if path.is_file() else None
-        diff = "".join(difflib.unified_diff((original or "").splitlines(True), (edited or "").splitlines(True), relative, relative))
+        original = _git_show(target, baseline, relative)
+        edited = path.read_bytes() if path.is_file() else None
+        if not _is_text(original) or not _is_text(edited):
+            other.append(_restore_binary(path, relative, original, edited))
+            continue
+        before, after = _text(original), _text(edited)
+        diff = "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), relative, relative))
         if edited is None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(original or "", encoding="utf-8")
-            deleted.append(TestEditRecord(wave=1, file_path=relative, verdict="rejected", reasons=["test_file_deleted"],
-                                          details=[f"{relative} was deleted; restored"], diff=diff))
+            path.write_text(before, encoding="utf-8")
+            other.append(TestEditRecord(wave=1, file_path=relative, verdict="rejected", reasons=["test_file_deleted"],
+                                        details=[f"{relative} was deleted; restored"], diff=diff))
             continue
         if original is None:
             path.unlink()
         else:
-            path.write_text(original, encoding="utf-8")
-        gate.guard(path, diff, lambda path=path, edited=edited: _write(path, edited))
-    return gate.records + deleted
+            path.write_text(before, encoding="utf-8")
+        gate.guard(path, diff, lambda path=path, after=after: _write(path, after))
+    return gate.records + other
+
+
+def check_test_edits(spec: MigrationSpec, baseline: str) -> str:
+    """What the post-run pass would do with each changed test file, without touching any of them."""
+    target = Path(spec.target_repo_path)
+    gate = TestEditGate(spec, wave=1)
+    lines: list[str] = []
+    for relative in _changed_paths(target, baseline):
+        if not is_test_path(Path(relative), spec.ecosystem):
+            continue
+        path = target / relative
+        original, edited = _git_show(target, baseline, relative), path.read_bytes() if path.is_file() else None
+        if edited is None or not _is_text(original) or not _is_text(edited):
+            lines.append(f"{relative}: refused: {'deleted' if edited is None else TEST_DATA_MESSAGE}")
+            continue
+        diff = "".join(difflib.unified_diff(
+            _text(original).splitlines(True), _text(edited).splitlines(True), relative, relative))
+        result = gate.guard(path, diff, lambda path=path: PatchResult(file_path=str(path), status="applied"))
+        lines.append(f"{relative}: kept" if result.status == "applied" else f"{relative}: refused: {result.error}")
+    if not lines:
+        return ""
+    return (
+        "=== test-edit check: after the run, every refused test edit is reverted ===\n"
+        + "\n".join(lines) + "\n=== end of test-edit check ===\n"
+    )
+
+
+class TestEditCheckService:
+    """Answers the test wrapper's requests from inside the container with `check_test_edits`."""
+
+    __test__ = False
+
+    def __init__(self, spec: MigrationSpec, baseline: str, exchange: Path, *, interval_s: float = 0.2) -> None:
+        self._spec, self._baseline, self._interval = spec, baseline, interval_s
+        self._requests, self._responses = exchange / "requests", exchange / "responses"
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self.checks = 0
+
+    def __enter__(self) -> "TestEditCheckService":
+        self._requests.mkdir(parents=True, exist_ok=True)
+        self._responses.mkdir(parents=True, exist_ok=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._stop.set()
+        self._thread.join(timeout=10)
+
+    def _serve(self) -> None:
+        while not self._stop.wait(self._interval):
+            for request in sorted(self._requests.iterdir()):
+                try:
+                    report = check_test_edits(self._spec, self._baseline)
+                except Exception as exc:  # a failed check must not hang the CLI's test run
+                    report = f"=== test-edit check failed: {type(exc).__name__}: {exc} ===\n"
+                (self._responses / request.name).write_text(report, encoding="utf-8")
+                request.unlink(missing_ok=True)
+                self.checks += 1
 
 
 class GeminiCliHarness:
     """A `RunnerSettings.pipeline` that runs Gemini CLI instead of the orchestrator."""
 
     def __init__(self, subject: Subject, *, model: str, max_turns: int = DEFAULT_MAX_TURNS,
-                 timeout_s: int | None = None) -> None:
+                 timeout_s: int | None = None, max_output_tokens: int | None = None) -> None:
         self._subject = subject
         self._model = model
         self._max_turns = max_turns
         self._timeout_s = timeout_s or int(os.getenv("GEMINI_CLI_TIMEOUT_S", "10800"))
+        self._max_output_tokens = max_output_tokens
 
     def __call__(self, spec: MigrationSpec, *, callbacks: list[Any], on_update: Any) -> PipelineOutcome:
         started = time.monotonic()
@@ -163,79 +346,126 @@ class GeminiCliHarness:
 
         if found := auto_loaded_instruction_files(Path(spec.target_repo_path)):
             raise RuntimeError(f"Gemini CLI would load {found} as instructions; remove them in the subject's setup patch")
-        image = self._build_image()
+        if not spec.environment_image:
+            raise RuntimeError("Gemini CLI runs on the subject image; the spec names none (environment_image)")
+        target = Path(spec.target_repo_path)
+        baseline_sha = _git(target, "rev-parse", "HEAD").strip()
+        artifacts = recorder.run_dir / "gemini_cli"
+        image = self._build_image(spec.environment_image)
+        metadata = {"cli_version": self._cli_version(image), "image_id": _image_id(image), "baseline_sha": baseline_sha}
+        exit_code, stream, timed_out, test_edits = None, [], False, []
         try:
-            exit_code, stream = self._run_cli(spec, recorder, render_task(
-                spec, test_command=self._subject.build.test_command, baseline_output=baseline_output))
+            task = render_task(spec, test_command=f"sh {TEST_WRAPPER}", baseline_output=baseline_output)
+            with TestEditCheckService(spec, baseline_sha, artifacts / "checks") as checks:
+                exit_code, stream, timed_out = self._run_cli(spec, artifacts, image, task)
+            metadata["in_run_test_edit_checks"] = checks.checks
         finally:
             subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
-        artifacts = recorder.run_dir / "gemini_cli"
-        telemetry = artifacts / "telemetry.log"
-        records = trace_records(stream, telemetry.read_text(encoding="utf-8", errors="replace") if telemetry.is_file() else "")
-        for record in records:
-            recorder.record({"iteration": 0, "step": None, **record})
+            telemetry = _read(artifacts / "telemetry.log")
+            records = trace_records(stream, telemetry, _session_log(artifacts))
+            for record in records:
+                recorder.record({"iteration": 0, "step": None, **record})
+            self._record_test_rounds(recorder, _stream_events(stream))
+            test_edits = keep_oracle_safe_test_edits(spec, baseline_sha)
+            metadata.update(declared_tools=sorted(declared_tools(telemetry)), sampling=observed_sampling(telemetry),
+                            policy_sha256=_sha256(artifacts / "policies" / POLICY_FILE))
+            (artifacts / "harness_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        check_declared_tools(set(metadata["declared_tools"]))
         calls = [r for r in records if r["kind"] == "llm_call"]
-        test_edits = keep_oracle_safe_test_edits(spec)
         return PipelineOutcome(
-            outcome=self._outcome(exit_code, stream, calls),
+            outcome=self._outcome(exit_code, stream, calls, timed_out=timed_out),
             duration_seconds=time.monotonic() - started,
             test_edit_policy=spec.test_edit_policy,
             test_edits=test_edits,
+            harness_metadata=metadata,
         )
 
-    def _image(self) -> str:
-        return f"case_study_{self._subject.id}_gemini_cli".lower()
-
-    def _build_image(self) -> str:
-        """The subject's test image (built by the runner) plus the pinned CLI."""
-        base = f"case_study_{self._subject.id}".lower()
+    def _build_image(self, base: str) -> str:
+        """The study's subject image (built by the runner) plus the pinned CLI, under the study's own tag."""
+        image = f"{base}_gemini_cli"
         proc = subprocess.run(
             ["docker", "build", "--network=host", "-f", str(DOCKERFILE), "--build-arg", f"BASE={base}",
-             "--build-arg", f"GEMINI_CLI_VERSION={GEMINI_CLI_VERSION}", "-t", self._image(), str(DOCKERFILE.parent)],
+             "--build-arg", f"GEMINI_CLI_VERSION={GEMINI_CLI_VERSION}", "-t", image, str(DOCKERFILE.parent)],
             capture_output=True, text=True,
         )
         if proc.returncode != 0:
             raise RuntimeError(f"docker build failed for the Gemini CLI image:\n{proc.stdout}\n{proc.stderr}")
-        return self._image()
+        return image
 
-    def _run_cli(self, spec: MigrationSpec, recorder: TraceRecorder, task: str) -> tuple[int, list[str]]:
-        artifacts = recorder.run_dir / "gemini_cli"
+    @staticmethod
+    def _cli_version(image: str) -> str:
+        proc = subprocess.run(["docker", "run", "--rm", "--network", "none", image, "gemini", "--version"],
+                              capture_output=True, text=True)
+        return proc.stdout.strip() or proc.stderr.strip()
+
+    def _write_inputs(self, artifacts: Path, task: str) -> Path:
+        """Settings, policy and task under ~/.gemini; the test wrapper in a folder mounted read-only."""
         artifacts.mkdir(parents=True, exist_ok=True)
-        (artifacts / "settings.json").write_text(json.dumps(settings(self._model, self._max_turns), indent=2), encoding="utf-8")
+        (artifacts / "settings.json").write_text(json.dumps(
+            settings(self._model, self._max_turns, max_output_tokens=self._max_output_tokens), indent=2), encoding="utf-8")
+        (artifacts / "policies").mkdir(exist_ok=True)
+        (artifacts / "policies" / POLICY_FILE).write_text(POLICY, encoding="utf-8")
         (artifacts / "task.txt").write_text(task, encoding="utf-8")
+        harness = artifacts / "harness"
+        harness.mkdir(exist_ok=True)
+        (harness / "run_tests.sh").write_text(test_wrapper_script(self._subject.build.test_command), encoding="utf-8")
+        return harness
+
+    def _run_cli(self, spec: MigrationSpec, artifacts: Path, image: str, task: str) -> tuple[int | None, list[str], bool]:
+        harness = self._write_inputs(artifacts, task)
         build = self._subject.build
+        name = f"{image}-{uuid4().hex[:8]}"
         command = [
-            "docker", "run", "--rm", "--network", build.network, "--user", f"{os.getuid()}:{os.getgid()}",
+            "docker", "run", "--rm", "--name", name, "--network", build.network, "--user", f"{os.getuid()}:{os.getgid()}",
             "-e", "GEMINI_API_KEY", "-e", "GEMINI_CLI_TRUST_WORKSPACE=true",
             "-v", f"{Path(spec.target_repo_path).resolve()}:{build.workdir}", "-v", f"{artifacts.resolve()}:{GEMINI_HOME}",
-            "-w", build.workdir, self._image(),
-            "gemini", "-p", task, "-m", self._model, "--yolo", "--output-format", "stream-json",
+            "-v", f"{harness.resolve()}:{HARNESS_DIR}:ro", "-v", f"{(artifacts / 'checks').resolve()}:{CHECKS_DIR}",
+            "-w", build.workdir, image,
+            "gemini", "-p", task, "-m", self._model, "--yolo", "--sandbox=false", "--output-format", "stream-json",
         ]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        timed_out = False
         try:
-            proc = subprocess.run(command, capture_output=True, text=True, timeout=self._timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(f"Gemini CLI timed out after {self._timeout_s}s") from exc
-        (artifacts / "stream.jsonl").write_text(proc.stdout, encoding="utf-8")
-        (artifacts / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
-        return proc.returncode, proc.stdout.splitlines()
+            stdout, stderr = process.communicate(timeout=self._timeout_s)
+        except subprocess.TimeoutExpired:
+            # Killing the docker client leaves the container running and editing the tree.
+            timed_out = True
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            stdout, stderr = process.communicate()
+        (artifacts / "stream.jsonl").write_text(stdout, encoding="utf-8")
+        (artifacts / "stderr.txt").write_text(stderr, encoding="utf-8")
+        return (None if timed_out else process.returncode), stdout.splitlines(), timed_out
 
-    def _outcome(self, exit_code: int, stream: list[str], calls: list[dict[str, Any]]) -> MigrationOutcome:
+    @staticmethod
+    def _record_test_rounds(recorder: TraceRecorder, events: list[dict[str, Any]]) -> None:
+        for number, (started_at, output) in enumerate(test_rounds(events), start=1):
+            recorder.write_test_round(number, output)
+            recorder.record({"kind": "test_round", "iteration": 0, "started_at": started_at,
+                             "output_tail": output[-1500:]})
+
+    def _outcome(self, exit_code: int | None, stream: list[str], calls: list[dict[str, Any]], *,
+                 timed_out: bool) -> MigrationOutcome:
         result = next((e for e in map(_json_or_none, reversed(stream)) if isinstance(e, dict) and e.get("type") == "result"), {})
-        if exit_code not in (0, EXIT_TURN_LIMIT):
+        if not timed_out and exit_code not in (0, EXIT_TURN_LIMIT):
             # API failures and bad arguments are infrastructure: the runner labels them for a rerun.
             error = (result.get("error") or {}).get("message") or "no result event"
             raise RuntimeError(f"Gemini CLI exited {exit_code}: {error}")
         hit_cap = exit_code == EXIT_TURN_LIMIT
+        if timed_out:
+            reason = f"Gemini CLI ran past its {self._timeout_s}s limit and was stopped"
+        else:
+            reason = f"Gemini CLI turn limit ({self._max_turns}) reached" if hit_cap else None
         return MigrationOutcome(
-            status="abort" if hit_cap else "success",
+            status="abort" if hit_cap or timed_out else "success",
             # The CLI makes no test claim; the harness's oracle run decides "tests pass".
             tests_passed=False,
-            abort_reason=f"Gemini CLI turn limit ({self._max_turns}) reached" if hit_cap else None,
+            abort_reason=reason,
             wave=1, reviewer_rounds=0, fixer_iterations=0,
             llm_calls=len(calls),
             input_tokens=sum(c["tokens_in"] for c in calls),
             output_tokens=sum(c["tokens_out"] for c in calls),
             budget_exceeded="llm_calls" if hit_cap else None,
+            stop_reason="cli_timeout" if timed_out else None,
             llm_calls_limit=self._max_turns, fixer_iterations_limit=0,
         )
 
@@ -247,8 +477,12 @@ def _json_or_none(line: str) -> Any:
         return None
 
 
-def _telemetry_attributes(text: str) -> list[dict[str, Any]]:
-    """`attributes` of every api_response / api_error log record, in file order.
+def _stream_events(stream_lines: Iterable[str]) -> list[dict[str, Any]]:
+    return [e for e in map(_json_or_none, stream_lines) if isinstance(e, dict)]
+
+
+def _telemetry_objects(text: str, key: str = "event.name") -> list[dict[str, Any]]:
+    """Every object holding `key` (log record attributes, span attributes), in file order.
 
     The local exporter writes JSON objects back to back (pretty-printed, not one per line).
     """
@@ -262,17 +496,30 @@ def _telemetry_attributes(text: str) -> list[dict[str, Any]]:
         except ValueError:
             index = start + 1
             continue
-        found.extend(_api_events(obj))
+        found.extend(_objects_with(obj, key))
 
 
-def _api_events(obj: Any) -> list[dict[str, Any]]:
+def _objects_with(obj: Any, key: str) -> list[dict[str, Any]]:
     if isinstance(obj, dict):
-        if obj.get("event.name") in (API_RESPONSE_EVENT, API_ERROR_EVENT):
+        if key in obj:
             return [obj]
-        return [event for value in obj.values() for event in _api_events(value)]
+        return [found for value in obj.values() for found in _objects_with(value, key)]
     if isinstance(obj, list):
-        return [event for value in obj for event in _api_events(value)]
+        return [found for value in obj for found in _objects_with(value, key)]
     return []
+
+
+def _declaration_names(definitions: Any) -> set[str]:
+    if isinstance(definitions, dict):
+        names = {str(d.get("name")) for d in definitions.get("functionDeclarations") or [] if isinstance(d, dict)}
+        return names | {n for value in definitions.values() if isinstance(value, (dict, list)) for n in _declaration_names(value)}
+    if isinstance(definitions, list):
+        return {name for value in definitions for name in _declaration_names(value)}
+    return set()
+
+
+def _is_main(attributes: dict[str, Any]) -> bool:
+    return attributes.get("role") in (None, "main")
 
 
 def _llm_call(index: int, attributes: dict[str, Any]) -> dict[str, Any]:
@@ -284,6 +531,7 @@ def _llm_call(index: int, attributes: dict[str, Any]) -> dict[str, Any]:
         "kind": "llm_call",
         "call_id": f"{attributes.get('prompt_id') or 'call'}-{index}",
         "node": NODE,
+        "role": attributes.get("role") or "main",
         "started_at": attributes.get("event.timestamp"),
         "latency_ms": int(attributes.get("duration_ms") or 0),
         "ok": attributes.get("event.name") == API_RESPONSE_EVENT,
@@ -299,11 +547,56 @@ def _llm_call(index: int, attributes: dict[str, Any]) -> dict[str, Any]:
     return record
 
 
+def _session_calls(session_text: str, api_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One record per main-agent response in the session log; a message rewritten later (its tool calls
+    completed) appears again with the same id, and the last copy counts. Latency comes from the
+    telemetry's main responses, in order."""
+    messages: dict[str, dict[str, Any]] = {}
+    for line in session_text.splitlines():
+        message = _json_or_none(line)
+        if isinstance(message, dict) and message.get("type") == "gemini" and message.get("id") and message.get("tokens"):
+            messages[str(message["id"])] = message
+    latencies = [int(a.get("duration_ms") or 0) for a in api_events
+                 if _is_main(a) and a.get("event.name") == API_RESPONSE_EVENT]
+    calls = []
+    for index, message in enumerate(messages.values()):
+        tokens = message["tokens"]
+        thoughts = int(tokens.get("thoughts") or 0)
+        tokens_in, tokens_out = int(tokens.get("input") or 0), int(tokens.get("output") or 0) + thoughts
+        calls.append({
+            "kind": "llm_call", "call_id": str(message["id"]), "node": NODE, "role": "main",
+            "started_at": message.get("timestamp"),
+            "latency_ms": latencies[index] if index < len(latencies) else None,
+            "ok": True, "served_model": message.get("model"),
+            "tokens_in": tokens_in, "tokens_out": tokens_out, "tokens_cached": int(tokens.get("cached") or 0),
+            "tokens_reasoning": thoughts, "tokens_total": tokens_in + tokens_out,
+        })
+    return calls
+
+
+def _session_log(artifacts: Path) -> str:
+    """The session logs the CLI wrote under ~/.gemini/tmp/<project>/chats/, concatenated."""
+    return "\n".join(_read(path) for path in sorted(artifacts.glob("tmp/*/chats/session-*.jsonl")))
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _sha256(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def _image_id(image: str) -> str:
+    return subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", image], capture_output=True, text=True).stdout.strip()
+
+
 def _aggregate_call(result: dict[str, Any]) -> dict[str, Any]:
     stats = result.get("stats") or {}
     tokens_in, tokens_out = int(stats.get("input_tokens") or 0), int(stats.get("output_tokens") or 0)
     return {
-        "kind": "llm_call", "call_id": "gemini-cli-total", "node": NODE, "started_at": result.get("timestamp"),
+        "kind": "llm_call", "call_id": "gemini-cli-total", "node": NODE, "role": "main",
+        "started_at": result.get("timestamp"),
         "latency_ms": int(stats.get("duration_ms") or 0), "ok": result.get("status") == "success",
         "served_model": None, "tokens_in": tokens_in, "tokens_out": tokens_out,
         "tokens_cached": int(stats.get("cached") or 0), "tokens_reasoning": 0, "tokens_total": tokens_in + tokens_out,
@@ -323,7 +616,8 @@ def _unlogged_call(result: dict[str, Any], calls: list[dict[str, Any]]) -> dict[
         return None
     tokens_in, tokens_out = max(missing_in, 0), max(missing_out, 0)
     return {
-        "kind": "llm_call", "call_id": "gemini-cli-unlogged", "node": NODE, "started_at": result.get("timestamp"),
+        "kind": "llm_call", "call_id": "gemini-cli-unlogged", "node": NODE, "role": "main",
+        "started_at": result.get("timestamp"),
         "latency_ms": None, "ok": True, "served_model": None, "tokens_in": tokens_in, "tokens_out": tokens_out,
         "tokens_cached": max(missing_cached, 0), "tokens_reasoning": 0, "tokens_total": tokens_in + tokens_out,
         "unlogged": True,
@@ -351,15 +645,41 @@ def _millis_between(start: str | None, end: str | None) -> int | None:
     return int((parse(end) - parse(start)).total_seconds() * 1000)
 
 
-def _changed_paths(target: Path) -> list[str]:
-    tracked = _git(target, "diff", "--name-only", "--no-renames", "HEAD").splitlines()
+def _changed_paths(target: Path, baseline: str) -> list[str]:
+    """Files that differ from `baseline` (committed or not), plus untracked ones."""
+    tracked = _git(target, "diff", "--name-only", "--no-renames", baseline).splitlines()
     untracked = _git(target, "ls-files", "--others", "--exclude-standard").splitlines()
     return sorted({p for p in tracked + untracked if p})
 
 
-def _git_show(target: Path, relative: str) -> str | None:
-    proc = subprocess.run(["git", "show", f"HEAD:{relative}"], cwd=target, capture_output=True, text=True)
+def _git_show(target: Path, baseline: str, relative: str) -> bytes | None:
+    proc = subprocess.run(["git", "show", f"{baseline}:{relative}"], cwd=target, capture_output=True)
     return proc.stdout if proc.returncode == 0 else None
+
+
+def _is_text(content: bytes | None) -> bool:
+    if content is None:
+        return True
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _text(content: bytes | None) -> str:
+    return content.decode("utf-8") if content is not None else ""
+
+
+def _restore_binary(path: Path, relative: str, original: bytes | None, edited: bytes | None) -> TestEditRecord:
+    """A binary test file is test data: compared as bytes, and any change undone."""
+    if original is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(original)
+    return TestEditRecord(wave=1, file_path=relative, verdict="rejected", reasons=["test_data"],
+                          details=[f"{relative}: {TEST_DATA_MESSAGE}"], diff=f"Binary file {relative} changed")
 
 
 def _git(target: Path, *args: str) -> str:

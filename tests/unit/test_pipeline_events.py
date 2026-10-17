@@ -17,14 +17,14 @@ class _Events(BaseCallbackHandler):
         self.events.append((name, data))
 
 
-def test_a_test_run_inside_a_run_reaches_the_callbacks():
-    snapshot = TestRunSnapshot(status="failure", passed=False, raw_output_tail="E   TypeError\n25 failed")
+def test_a_test_run_inside_a_run_reaches_the_callbacks_with_its_whole_output():
+    snapshot = TestRunSnapshot(status="failure", passed=False, raw_output_tail="25 failed")
     listener = _Events()
 
-    RunnableLambda(lambda _: emit_test_run(snapshot)).invoke(None, {"callbacks": [listener]})
+    RunnableLambda(lambda _: emit_test_run(snapshot, "E   TypeError\n25 failed")).invoke(None, {"callbacks": [listener]})
 
     assert listener.events == [(TEST_RUN_EVENT, {"raw_output": "E   TypeError\n25 failed", "passed": False})]
 
 
 def test_a_test_run_outside_a_run_is_not_an_error():
-    emit_test_run(TestRunSnapshot(status="success", passed=True))
+    emit_test_run(TestRunSnapshot(status="success", passed=True), "")

@@ -21,8 +21,8 @@ errors before unrelated modules.
 
 # OccurrenceManifest
 
-Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Your file tools reach the target repository; the
+Rows are grouped per file under a `## relative/path` heading, relative to the repository root named
+in the first line; `read_file` and `compute_diff` take these paths as they are. Your file tools reach the target repository; the
 installed target libraries are described by `migration_spec.target_library` (below) and, when they
 were copied out of the test container, read with the `*_installed_package*` tools. Each line is one
 member used in that file:
@@ -84,6 +84,9 @@ member from the surface.
 - `list_files(directory)`: one directory level of the target repository.
 - `read_file(file_path, start_line, end_line)`: at most a fixed number of reads per pass (the tool
   description names it). When it answers `budget_exhausted`, stop reading and propose your edits.
+- `grep_files(pattern, directory)`: a regular expression over the working copy, your staged edits
+  included. Use it to find every remaining use of a name (`litellm\.`) instead of reading files
+  to look for it.
 - `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
   edit applies to the file as your earlier edits left it, and `read_file` shows that version.
   An empty `new_string` deletes `old_string`.
@@ -95,8 +98,14 @@ change through `compute_diff` tool calls.
 
 # Efficiency
 
+Each of your turns is one model call, and the round has a call budget (the first line of the task
+names it). When the budget is spent the round stops and you are asked for your edits.
+
+- Send independent tool calls together in one turn: read the five files the failures name in one
+  turn, then make the edits they need in the next, several `compute_diff` calls at once.
+- The task shows the lines your previous round edited, as the files are now; they count as read.
 - `read_file` each range at most once unless `compute_diff` failed with `old_string_not_found`;
-  a repeated read of unchanged lines returns only a note.
+  a read inside lines you already read (and did not edit since) returns only a note.
 - After a successful `compute_diff`, move on — do not re-read that file to verify.
 - Propose all edits with `compute_diff` in sequence; avoid read–think–re-read loops before patching.
 - Finish and return once manifest/directive/test-targeted changes are covered — do not re-scan the repo.
@@ -127,5 +136,20 @@ change through `compute_diff` tool calls.
     manifest lists these sites). Mocks may move to the new library, but the values they return
     stay. Never change a test name, an assert, an expected value, an expected exception type
     (except one from the changed package), or parametrized data, and never add a skip or xfail.
-    A test-file patch that does is reverted and reported back as `Oracle check reverted ...`.
     Test data files are never edited.
+
+# Library stand-ins are never a fix
+
+A stand-in is code that makes a missing or changed library look present. It hides the breakage
+instead of migrating it, in production code and in tests alike. Never:
+
+- write to `sys.modules`, or alias one module under another's name;
+- define fallback classes, functions or exceptions that take the place of library types,
+  exceptions or calls;
+- end a `try/except ImportError` import ladder in a stub (`except ImportError: class Choices: ...`);
+- `setattr` (or `monkeypatch.setattr`, `mock.patch`) on a library module at module level, in a
+  `conftest.py` or in an autouse fixture, or build fake modules with `types.ModuleType`.
+
+A single test may still mock a target-library call for itself (`monkeypatch.setattr(any_llm,
+"completion", fake)` inside that test), returning the values the test expected before.
+

@@ -98,3 +98,48 @@ def test_only_unconditional_requirements_count():
         "not a requirement !!",
     ]
     assert unconditional_requirements(requires_dist) == {"requests", "urllib3", "typing-extensions"}
+
+
+def _substitution(repo: Path, removed: dict[str, str], **kwargs):
+    return _spec(repo, migration_type="substitution", source_libraries=["litellm"], target_libraries=["any-llm-sdk"],
+                 sbom_diff=SBOMDiff(removed=removed, added={"any-llm-sdk": "1.12.1"}), **kwargs)
+
+
+def test_a_removed_dependency_the_test_environment_still_has_brings_no_companion(tmp_path):
+    """dspy: `packaging` left the runtime SBOM with litellm, but pytest needs it, so it stays installed."""
+    repo = _repo(tmp_path)
+    metadata = FakeMetadata({"numpy": {"packaging"}, "responses": {"requests"}})
+    spec = _substitution(repo, {"litellm": "1.82.6", "packaging": "24.0", "requests": "2.32.3"})
+
+    companions = TestCompanionFinder(metadata).find(spec, installed={"packaging", "numpy", "pytest"})
+
+    assert [(c.import_root, c.depends_on) for c in companions] == [("responses", ["requests"])]
+
+
+def test_without_the_environment_only_the_replaced_libraries_count(tmp_path):
+    repo = _repo(tmp_path)
+    metadata = FakeMetadata({"numpy": {"packaging"}, "responses": {"litellm"}})
+    spec = _substitution(repo, {"litellm": "1.82.6", "packaging": "24.0"})
+
+    companions = TestCompanionFinder(metadata).find(spec)
+
+    assert [c.import_root for c in companions] == ["responses"]
+
+
+def test_a_test_runner_is_never_a_companion(tmp_path):
+    repo = _repo(tmp_path)
+    metadata = FakeMetadata({"pytest": {"litellm"}})
+
+    assert TestCompanionFinder(metadata).find(_substitution(repo, {"litellm": "1.82.6"})) == []
+    assert "pytest" not in metadata.asked
+
+
+def test_files_under_protected_test_paths_are_not_read(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "tests" / "oracle").mkdir()
+    (repo / "tests" / "oracle" / "test_http.py").write_text("import respx\n")
+    metadata = FakeMetadata({"respx": {"litellm"}})
+
+    spec = _substitution(repo, {"litellm": "1.82.6"}, protected_test_paths=["tests/oracle"])
+
+    assert TestCompanionFinder(metadata).find(spec) == []

@@ -57,7 +57,7 @@ def test_the_fixer_gets_the_view_only_when_one_is_registered_for_its_repository(
     register_installed_packages(repo, view_root)
     after = {tool.name for tool in StagedWorkspace(repo).tools()}
 
-    assert before == {"list_files", "read_file", "compute_diff"}
+    assert before == {"list_files", "read_file", "grep_files", "compute_diff"}
     assert after == before | {"list_installed_package", "read_installed_package_file", "grep_installed_packages"}
 
 

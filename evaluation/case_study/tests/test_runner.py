@@ -33,6 +33,11 @@ def test_termination_reason_labels():
     assert termination_reason(_outcome("abort", "fixer_iterations"), None, test_timed_out=False) == "max_retries"
     assert termination_reason(_outcome("abort", "llm_calls"), None, test_timed_out=False) == "llm_budget"
     assert termination_reason(_outcome("abort"), None, test_timed_out=False) == "pipeline_abort"
+    stalled = _outcome("abort")
+    stalled.outcome.stop_reason = "no_progress"
+    assert termination_reason(stalled, None, test_timed_out=False) == "no_progress"
+    stalled.outcome.stop_reason = "cli_timeout"
+    assert termination_reason(stalled, None, test_timed_out=False) == "cli_timeout"
     recursed = _outcome("abort")
     recursed.outcome.abort_reason = "Orchestrator recursion limit reached: Recursion limit of 64 reached"
     assert termination_reason(recursed, None, test_timed_out=False) == "recursion_limit"
@@ -419,3 +424,11 @@ def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
 
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
     assert events.count("measurement_recomputed") == 2
+
+
+def test_the_spec_names_the_subject_image_as_the_environment_the_target_library_is_read_from(harness, tmp_path):
+    subject, _, settings, journal = harness
+
+    spec = CaseStudyRunner(settings, journal)._spec(subject, tmp_path / "src", tmp_path / "dst", "case_study_s_cs_local", ["httpx"])
+
+    assert spec.environment_image == "case_study_s_cs_local"

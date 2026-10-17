@@ -44,3 +44,25 @@ def test_orchestrator_model_is_bound_only_to_the_pipeline_tools(monkeypatch, pro
             "run_patch_reviewer",
         }
     ]
+
+
+def test_the_orchestrator_prompt_describes_no_deep_agents_tool(monkeypatch):
+    from system_prompts import orchestrator_system_prompt
+
+    seen: list = []
+
+    class _Recording(_ProviderFakeChatModel):
+        def _generate(self, messages, *args, **kwargs):
+            seen.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    model = _Recording(provider="google_genai", messages=iter([AIMessage(content="done")]), bound=[])
+    monkeypatch.setattr(deep_orchestrator, "make_chat_model", lambda **_kwargs: model)
+    board = Blackboard(spec=minimal_migration_spec())
+
+    deep_orchestrator.build_orchestrator_agent(board, BudgetTracker(board)).invoke(
+        {"messages": [HumanMessage(content="migrate")]}
+    )
+
+    [system, *_] = seen[0]
+    assert system.content == orchestrator_system_prompt

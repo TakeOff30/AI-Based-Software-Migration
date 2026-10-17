@@ -23,6 +23,8 @@ class FixerGraphState(TypedDict, total=False):
     prior_proposed: dict[str, Any] | None
     #: Patches of the previous batch that were not applied: staged before the round starts.
     carry_over: list[dict[str, Any]]
+    #: Lines around the hunks the previous round applied, as the files are now; they count as read.
+    edited_windows: list[dict[str, Any]]
     fixer_directives: str | None
     last_test: dict[str, Any] | None
     baseline: dict[str, Any] | None
@@ -30,3 +32,7 @@ class FixerGraphState(TypedDict, total=False):
     wave_id: int
     subgraph_pass: int
     max_subgraph_retries: int
+    #: Model calls the whole round may make (all passes); None leaves the round uncapped.
+    round_call_cap: int | None
+    round_calls_used: int
+    round_cap_hit: bool

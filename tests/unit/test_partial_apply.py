@@ -13,7 +13,7 @@ from graph import utils as gu
 from graph.subagents.fixer import build_fixer_task
 from models import Blackboard, ProposedPatch, ProposedPatchBatch
 from models.patching import PatchReview, PatchReviewItem
-from models.testing import TestRunSnapshot
+from models.testing import TestFailure, TestRunSnapshot
 from tests.conftest import minimal_migration_spec
 from tools.diff_tools import compute_diff
 
@@ -47,7 +47,9 @@ def _board(tmp_path: Path) -> tuple[Blackboard, Path, Path]:
 
 def _failing_tests(board):
     snapshot = TestRunSnapshot(status="failure", passed=False, total_tests=3, failed_tests=1,
-                               raw_output_tail="FAILED t::x - NameError")
+                               raw_output_tail="FAILED t::x - NameError",
+                               failures=[TestFailure(test_id="t::x", error_type="NameError", error_message="X509",
+                                                     traceback="")])
     board.last_test = snapshot
     return snapshot
 

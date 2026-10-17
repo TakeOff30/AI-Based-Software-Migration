@@ -22,7 +22,8 @@ import tarfile
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
-from graph.test_edit_gate import PYTEST_CONFIG_FILES, is_protected, is_root_conftest, pytest_section, restore_pytest_section
+from graph.test_edit_gate import PYTEST_CONFIG_FILES, is_root_conftest, pytest_section, restore_pytest_section
+from utils.source_paths import is_protected
 from models.testing import TestEditRecord
 
 from .subject import Subject
