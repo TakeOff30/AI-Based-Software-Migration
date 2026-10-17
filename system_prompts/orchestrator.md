@@ -39,6 +39,27 @@ breakage even when tests pass; the fixer receives them with its directives. Name
 valid JSON tool arguments. Do not embed nested JSON, markdown fences, or raw tool-call
 syntax in that field. Use the exact parameter name `orchestrator_instructions` (no typos).
 
+# Budget
+
+Your first message, `read_blackboard_status` and every `run_fixer` / `run_patch_reviewer` result carry
+`budget`: `llm_calls` used of `llm_calls_limit` (all agents together), `llm_calls_remaining`, the
+average calls per fixer round and per review, `reserve` (calls kept for one more patch review) and
+`next_fixer_round_cap` (the calls the next fixer round may make; it ends with edits when they run out).
+
+- `run_fixer` is refused with `budget_reserve` once only the reserve is left. Then review the proposed
+  batch if one waits (`next_action: run_patch_reviewer`), else finish.
+- The run stops by itself after `no_progress_rounds` test rounds in a row without a new oracle pass
+  (`test_rounds_without_oracle_gain` counts them). Change the approach before that: name different
+  files, failures or APIs in the next fixer instructions.
+
+# Between rounds
+
+- `run_fixer` returns the fixer's `fixer_summary`, its `api_mappings` (old API -> new API) and
+  `patch_files`.
+- `run_patch_reviewer` returns `reviewer_summary`, `revise_reasons` (file -> why it went back) and
+  `accepted_test_edits` (test files whose edits were applied). Pass what matters to the next
+  `run_fixer(...)`.
+
 # Status tool
 
 | Tool | When |
@@ -178,6 +199,11 @@ and you must respect the fixer iteration and LLM-call budgets.
 Use structured fields from `run_patch_reviewer` after approval — do not infer success from
 counts alone.
 
+- `oracle` comes first: `passed`, `failed` and `failing_ids` of the oracle, the tests that judge the
+  migration. They decide success; the project's suite (`total_tests`, `failed_tests`) must not regress.
+  Name the failing oracle tests and their `top_failures` in the next fixer instructions.
+- `summary` says when pytest stopped early (`--maxfail`, collection errors): the tests after the stop
+  did not run, so the counts are not the whole suite.
 - Declare migration complete only when `passed` is `true`.
 - `total_tests == 0` with `passed == false` means collection/setup failure.
 - When tests fail, follow `next_action` (usually `run_fixer`).

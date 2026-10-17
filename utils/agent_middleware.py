@@ -8,7 +8,7 @@ from typing import Any, Callable, Literal
 
 import httpx
 from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_config
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 
 
 def is_retryable_model_error(exc: Exception) -> bool:
@@ -196,6 +196,23 @@ def _tool_name(tool: Any) -> str | None:
     if isinstance(tool, dict):
         return tool.get("name") or (tool.get("function") or {}).get("name")
     return getattr(tool, "name", None)
+
+
+class OwnSystemPrompt(AgentMiddleware):
+    """Send the model exactly `prompt` as its system message.
+
+    `create_deep_agent` appends its base prompt ("You are a deep agent ...") and a section per
+    built-in tool (`write_todos`, the filesystem tools, `task` with a general-purpose subagent) to
+    every call, although `OfferedTools` never offers those tools: the orchestrator was told to use
+    tools it does not have.
+    """
+
+    def __init__(self, prompt: str) -> None:
+        super().__init__()
+        self.prompt = prompt
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return handler(request.override(system_message=SystemMessage(content=self.prompt)))
 
 
 class OfferedTools(AgentMiddleware):
