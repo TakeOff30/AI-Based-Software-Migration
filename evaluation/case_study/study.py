@@ -17,7 +17,7 @@ from typing import ClassVar
 
 from pydantic import BaseModel, Field
 
-from .subject import TierThresholds
+from .subject import Subject, TierThresholds
 
 STUDY_FILE = "study.json"
 JOURNAL_FILE = "journal.jsonl"
@@ -28,6 +28,8 @@ class StudyConfig(BaseModel):
     started_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     pipeline_git_sha: str
     pipeline_dirty: bool
+    #: sha256 of the uncommitted pipeline changes (saved next to study.json); None for a clean tree.
+    pipeline_dirty_diff_sha256: str | None = None
     model: str
     provider: str
     #: The model id the provider actually served, observed during the pilot.
@@ -48,7 +50,11 @@ class StudyConfig(BaseModel):
     llm_reasoning: str = "default"
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
+    #: live, record or replay: whether lookups hit the web, are recorded, or come only from the snapshot.
+    snapshot_mode: str = "record"
     model_knowledge_cutoff: str | None = None
+    #: Sampling each agent actually runs with (`temperature`, `top_p`; None = provider default).
+    sampling: dict[str, dict[str, float | None]] = Field(default_factory=dict)
     prompt_hashes: dict[str, str]
     subject_hashes: dict[str, str] = Field(default_factory=dict)
     tier_thresholds: TierThresholds = Field(default_factory=TierThresholds)
@@ -56,12 +62,16 @@ class StudyConfig(BaseModel):
     #: Which arm runs the migration: the multi-agent pipeline or the single-agent Gemini CLI.
     harness: str = "pipeline"
     harness_version: str | None = None
+    #: Gemini CLI only: session turn cap and wall-clock cap of one CLI run.
+    max_turns: int | None = None
+    cli_timeout_s: int | None = None
 
     #: Everything a later run must reproduce. `started_at` and `served_model` are
     #: observations, `subject_hashes` may grow but never change an existing entry.
     HELD_FIXED: ClassVar[frozenset[str]] = frozenset(
         {
             "pipeline_git_sha",
+            "pipeline_dirty_diff_sha256",
             "model",
             "provider",
             "temperatures",
@@ -73,12 +83,16 @@ class StudyConfig(BaseModel):
             "llm_reasoning",
             "code_retrieval_limits",
             "snapshot_id",
+            "snapshot_mode",
             "model_knowledge_cutoff",
+            "sampling",
             "prompt_hashes",
             "tier_thresholds",
             "price_list",
             "harness",
             "harness_version",
+            "max_turns",
+            "cli_timeout_s",
         }
     )
 
@@ -132,6 +146,16 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def subject_digest(subject: Subject, subject_path: Path) -> str:
+    """One digest over every file the subject references, names included, so any change shows."""
+    base = subject_path.resolve().parent
+    digest = hashlib.sha256()
+    for path in sorted(subject.referenced_files(subject_path)):
+        name = path.relative_to(base).as_posix() if path.is_relative_to(base) else path.as_posix()
+        digest.update(f"{name}\0{file_sha256(path)}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
 def prompt_hashes(prompt_dir: Path) -> dict[str, str]:
     """One digest per prompt file, so a reworded prompt is visible as a config change."""
     return {p.name: file_sha256(p) for p in sorted(prompt_dir.glob("*.md"))}
@@ -146,6 +170,25 @@ def git_state(repo_root: Path) -> tuple[str, bool]:
         ["git", "status", "--porcelain"], cwd=repo_root, check=True, capture_output=True, text=True
     ).stdout
     return sha, bool(status.strip())
+
+
+def dirty_diff(repo_root: Path) -> str:
+    """The uncommitted changes of the pipeline: tracked edits plus every untracked file, as one diff."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True).stdout
+
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    return git("diff", "HEAD", "--binary") + "".join(
+        git("diff", "--no-index", "--binary", "/dev/null", name) for name in sorted(untracked)
+    )
+
+
+def save_dirty_diff(study_dir: Path, diff_text: str) -> str:
+    """Write the diff as `pipeline_dirty-<sha12>.diff` in the study folder; returns its sha256."""
+    digest = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
+    study_dir.mkdir(parents=True, exist_ok=True)
+    (study_dir / f"pipeline_dirty-{digest[:12]}.diff").write_text(diff_text, encoding="utf-8")
+    return digest
 
 
 class Journal:

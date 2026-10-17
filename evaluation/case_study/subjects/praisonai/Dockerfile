@@ -706,17 +706,22 @@ tests/unit/workflows/test_yaml_parser_robustness.py::TestYAMLParserRobustnessFie
 tests/unit/workflows/test_yaml_parser_robustness.py::TestYAMLParserRobustnessIntegration::test_full_robustness_workflow
 DESELECT
 
-# The tests run offline: a dead proxy blocks every outbound request, loopback stays reachable for the
-# HTTP-level tests' local fake provider (tests/oracle). pytest.ini's addopts (-v, --timeout=60 with
-# timeout_method=thread) are replaced: a thread timeout aborts the whole run, a signal fails one test.
-# Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV); the baseline and the oracle run do not.
-RUN printf '%s\n' \
-  'set -e' \
-  'cd /app/src/praisonai-agents' \
-  'pip install -q --no-build-isolation -e ".[llm,memory]"' \
-  'export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9' \
-  'export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost PYTHONHASHSEED=0 PYTHONPATH=/opt/case_study' \
-  'python -m pytest -p no:cacheprovider -q -o addopts= --timeout=120 -o timeout_method=signal ${CASE_STUDY_MAXFAIL:+--maxfail=$CASE_STUDY_MAXFAIL} -p case_study_deselect tests' \
-  > /opt/case_study/run_tests.sh
+# Run scripts and the oracle, staged by the harness (oracle.stage_support): run_tests.sh, run_oracle.sh,
+# offline_env.sh and oracle/ (README §4). Only the install and the suite command are this subject's.
+COPY case_study_support/ /opt/case_study/
+
+COPY <<'INSTALL' /opt/case_study/install.sh
+cd /app/src/praisonai-agents && pip install -q --no-build-isolation -e ".[llm,memory]"
+INSTALL
+
+# pytest.ini's addopts (-v, --timeout=60 with timeout_method=thread) are replaced: a thread timeout aborts
+# the whole run, a signal fails one test. Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV);
+# the harness sets CASE_STUDY_JUNIT_DIR.
+COPY <<'SUITE' /opt/case_study/run_suite.sh
+cd /app/src/praisonai-agents || exit 3
+exec python -m pytest -p no:cacheprovider -p no:warnings -rfE --tb=short -q -o addopts= --timeout=120 \
+  -o timeout_method=signal ${CASE_STUDY_MAXFAIL:+--maxfail=$CASE_STUDY_MAXFAIL} \
+  ${CASE_STUDY_JUNIT_DIR:+--junitxml=$CASE_STUDY_JUNIT_DIR/suite.xml} -p case_study_deselect tests
+SUITE
 
 WORKDIR /app

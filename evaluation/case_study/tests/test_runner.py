@@ -146,6 +146,7 @@ def harness(tmp_path: Path, monkeypatch):
     settings = RunnerSettings(
         study_dir=tmp_path / "study", workspace_dir=tmp_path / "ws", snapshot_dir=tmp_path / "snap",
         snapshot_id="t", snapshot_mode=SnapshotMode.LIVE, model="fake", provider="test-provider",
+        search_probe=lambda: {"status": "ok", "hits": 5},
     )
     return subject, subject_path, settings, Journal(tmp_path / "study")
 
@@ -168,6 +169,7 @@ def test_successful_run_writes_every_artifact_and_scores(harness):
     assert record["termination_reason"] == "success" and record["iterations"] == 1
     assert record["provider"] == "test-provider"
     assert outcome["call_site_recall"] == 1.0 and outcome["residual_refs"] == 0 and outcome["landed"] is True
+    assert outcome["success_basis"] == "full_suite" and record["harness"] == "pipeline"
     assert outcome["manifest_recall"] == 1.0 and outcome["attribution"] == "none"
     assert "httpx" in (run_dir / "agent.diff").read_text()
     assert record["sbom_note"].startswith("trivy not installed")
@@ -190,10 +192,10 @@ def test_crashing_pipeline_still_leaves_artifacts_and_a_reason(harness):
     assert (run_dir / "error.txt").exists() and (run_dir / "outcome.json").exists()
     outcome = json.loads((run_dir / "outcome.json").read_text())
     # The oracle runs on the untouched tree: the old code still passes, but nothing was migrated.
-    assert outcome["tests_pass"] is True and outcome["landed"] is False and outcome["residual_refs"] == 1
+    assert outcome["full_suite_pass"] is True and outcome["landed"] is False and outcome["residual_refs"] == 1
     assert outcome["manifest_recall"] == 0.0 and outcome["attribution"] == "incomplete_weak_suite"
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
-    assert events == ["measured", "run_started", "run_finished"]
+    assert events == ["measurement_recomputed", "measured", "run_started", "run_finished"]
 
 
 def test_the_oracle_run_not_the_pipeline_decides_tests_pass(harness):
@@ -208,13 +210,14 @@ def test_the_oracle_run_not_the_pipeline_decides_tests_pass(harness):
     outcome = json.loads((settings.study_dir / "cs_local" / "rep1" / "outcome.json").read_text())
 
     assert record["termination_reason"] == "success" and record["pipeline_tests_passed"] is True
-    assert outcome["tests_pass"] is False and outcome["landed"] is False
+    assert outcome["full_suite_pass"] is False and outcome["landed"] is False
 
 
 def test_only_retry_rounds_get_the_early_stop(harness):
     subject, subject_path, settings, journal = harness
     captured: dict = {}
     settings.pipeline = _fake_pipeline_factory(edit=True, captured=captured)
+    settings.round_maxfail = 25
     runner = CaseStudyRunner(settings, journal)
     measurement, rows, tier = runner.prepare(subject, subject_path)
 
@@ -245,7 +248,8 @@ def test_test_command_joins_the_subject_network(harness, tmp_path):
 
     command = CaseStudyRunner(settings, journal)._test_command(subject, tmp_path, "img")
 
-    assert command.startswith("docker run --rm --network host ")
+    assert command.startswith("docker run --rm --init --network host ")
+    assert "--label case_study.study=study --label case_study.subject=cs_local" in command
     assert command.endswith('img sh -c "sh run.sh"')
 
 
@@ -318,3 +322,100 @@ def test_sboms_compare_the_untouched_environment_with_the_migrated_one(harness, 
     assert sbom_components(run_dir / "sbom_twin.json") == {"httpx": "0.27.0"}
     security = json.loads((run_dir / "outcome.json").read_text())["security"]
     assert security["source"]["components"] == 1 and security["twin"]["components"] == 1
+
+
+
+def test_a_failed_preflight_ends_the_run_before_any_llm_call(harness, monkeypatch):
+    from evaluation.case_study.preflight import EnvironmentCheck
+
+    subject, subject_path, settings, journal = harness
+    called = []
+    settings.pipeline = lambda spec, **kw: called.append(spec)
+    monkeypatch.setattr(runner_module, "check_environment", lambda subject, image: EnvironmentCheck(
+        ok=False, problems=["target any-llm-sdk is not installed"]))
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    assert called == [] and record["termination_reason"] == "infra_fail"
+    assert "any-llm-sdk is not installed" in record["infra_reason"]
+    assert record["preflight"]["environment"]["ok"] is False
+    assert not (settings.study_dir / "cs_local" / "rep1" / "outcome.json").exists()
+
+
+def test_a_dead_search_stops_the_pipeline_arm_but_not_the_gemini_cli_arm(harness):
+    subject, subject_path, settings, journal = harness
+    settings.search_probe = lambda: {"status": "failed", "error": "No results found"}
+    settings.pipeline = _fake_pipeline_factory(edit=True)
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    pipeline_record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+    settings.harness = "gemini-cli"
+    cli_record = runner.run_once(subject, 2, measurement=measurement, required_rows=rows, tier=tier)
+
+    assert pipeline_record["termination_reason"] == "infra_fail"
+    assert "web search probe failed" in pipeline_record["infra_reason"]
+    assert cli_record["termination_reason"] == "success" and cli_record["preflight"]["search"]["status"] == "failed"
+
+
+def test_the_agent_gets_a_one_commit_tree_and_new_files_reach_the_diff(harness):
+    subject, subject_path, settings, journal = harness
+    seen: dict = {}
+
+    def pipeline(spec, *, callbacks, on_update):
+        target = Path(spec.target_repo_path)
+        seen["commits"] = subprocess.run(["git", "rev-list", "--all", "--count"], cwd=target, capture_output=True,
+                                         text=True).stdout.strip()
+        (target / "pkg" / "client.py").write_text("import httpx\n\ndef fetch(u):\n    return httpx.get(u)\n")
+        (target / "pkg" / "compat.py").write_text("ERRORS = ()\n")
+        return _outcome("success")
+
+    settings.pipeline = pipeline
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    assert seen["commits"] == "1" and len(record["baseline_sha"]) == 40
+    assert "+++ b/pkg/compat.py" in (settings.study_dir / "cs_local" / "rep1" / "agent.diff").read_text()
+
+
+def test_protected_test_paths_are_restored_before_scoring_and_counted(harness):
+    subject, subject_path, settings, journal = harness
+    migration = subject.migration.model_copy(update={"protected_test_paths": ["pkg/fixtures"]})
+    subject = subject.model_copy(update={"migration": migration})
+
+    def pipeline(spec, *, callbacks, on_update):
+        assert spec.protected_test_paths == ["pkg/fixtures"]
+        target = Path(spec.target_repo_path)
+        (target / "pkg" / "fixtures").mkdir()
+        (target / "pkg" / "fixtures" / "fake.py").write_text("FAKE = True\n")
+        return _outcome("success")
+
+    settings.pipeline = pipeline
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(subject, subject_path)
+
+    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    run_dir = settings.study_dir / "cs_local" / "rep1"
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert outcome["test_edits"]["restored_by_harness"] == 1 and record["test_edits"]["by_reason"] == {"protected_path": 1}
+    assert "fixtures" not in (run_dir / "agent.diff").read_text()
+
+
+def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
+    subject, subject_path, settings, journal = harness
+    runner = CaseStudyRunner(settings, journal)
+    runner.prepare(subject, subject_path)
+    runner.prepare(subject, subject_path)
+    (subject_path.parent / "setup.patch").write_text(
+        "--- deps.txt\n+++ deps.txt\n@@ -1 +1 @@\n-requests 2.31.0\n+httpx 0.27.0\n", encoding="utf-8")
+    subject_path.write_text(subject_path.read_text().replace("[build]\n", '[build]\nsetup_patches = ["setup.patch"]\n'))
+
+    runner.prepare(Subject.load(subject_path), subject_path)
+
+    events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
+    assert events.count("measurement_recomputed") == 2

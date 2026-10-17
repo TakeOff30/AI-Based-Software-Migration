@@ -36,3 +36,25 @@ def test_uses_left_behind_when_the_import_was_removed_are_found(tmp_path: Path) 
     rows = dangling_uses(pre, post, ["pkg/a.py", "pkg/b.py"], ["requests", "OpenSSL.crypto"])
 
     assert [(r.file, r.line_start, r.member) for r in rows] == [("pkg/a.py", 3, "requests"), ("pkg/a.py", 4, "crypto")]
+
+
+def test_rows_that_only_follow_returned_values_are_not_direct(tmp_path: Path) -> None:
+    from evaluation.case_study.measure import mark_direct
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "lm.py").write_text(
+        "import litellm\nfrom litellm import completion as call\n\n"
+        "response = call(model=m)\ntext = response.choices[0]\nlitellm.cache = None\n",
+        encoding="utf-8",
+    )
+    rows = [UsageRow(file="pkg/lm.py", line_start=n, line_end=n, member=m)
+            for n, m in ((2, "completion"), (4, "completion"), (5, "choices"), (6, "cache"))]
+
+    marked = mark_direct(rows, tmp_path, ["litellm"])
+
+    assert [(r.line_start, r.direct) for r in marked] == [(2, True), (4, True), (5, False), (6, True)]
+
+
+def test_old_csv_files_without_the_direct_column_read_as_direct(tmp_path: Path) -> None:
+    (tmp_path / "R.csv").write_text("file,line_start,line_end,member\na.py,1,1,m\n", encoding="utf-8")
+    assert read_rows_csv(tmp_path / "R.csv")[0].direct is True

@@ -1,0 +1,3739 @@
+diff --git src/praisonai-agents/.cursorrules src/praisonai-agents/.cursorrules
+deleted file mode 100644
+index 86f1299..0000000
+--- src/praisonai-agents/.cursorrules
++++ /dev/null
+@@ -1,8 +0,0 @@
+-1. Make minimal code changes as possible
+-2. if you are creating function, make sure to name it in more easy, user friendly , optimised manner. 
+-3. Never copy the exact code if presented with a code from other location or file or codebase, just make it optimised
+-4. Always Follow the principle LESS IS MORE
+-5. Make it minimal change as possible
+-6. Firstly try not to make any modification to the existing code as possible
+-7. Only modify the existing code if its highly required, without that if it cant be done, then add new code section. 
+-8. If you are adding new code, make sure to add it in a way that it can be easily integrated with the existing codebase. 
+\ No newline at end of file
+diff --git src/praisonai-agents/AGENTS.md src/praisonai-agents/AGENTS.md
+deleted file mode 100644
+index f97810f..0000000
+--- src/praisonai-agents/AGENTS.md
++++ /dev/null
+@@ -1,871 +0,0 @@
+-# AGENTS.md - PraisonAI SDK Comprehensive Guide
+-
+-> **For AI Agents and Developers**: This document provides the complete context needed to work with the PraisonAI ecosystem, including design principles, architecture, repository structure, and implementation guidelines.
+-
+----
+-
+-## 1. What is PraisonAI?
+-
+-PraisonAI is a **high-performance, agentic AI framework** designed for building production-ready AI agents and multi-agent workflows.
+-
+-### Core Philosophy
+-
+-```
+-Simpler than competitors • More extensible • Faster • Agent-centric
+-```
+-
+-| Principle | Description |
+-|-----------|-------------|
+-| **Agent-Centric** | Every design decision centers on Agents, workflows, sessions, tools, and memory |
+-| **Protocol-Driven Core** | Core SDK is lightweight with protocols/hooks/adapters only |
+-| **Minimal API** | Fewer parameters, sensible defaults, explicit overrides |
+-| **Performance-First** | Lazy loading, optional dependencies, no hot-path regressions |
+-| **Production-Ready** | Safe by default, multi-agent safe, async-safe |
+-Powerful, lightweight, highly reliable and robust
+-Easy and developer frienldy for non developers
+-Easy and user friendly
+----
+-
+-## 2. Repository Structure
+-
+-### 2.1 Canonical Paths
+-
+-```
+-/Users/praison/praisonai-package/
+-├── src/
+-│   ├── praisonai-agents/          # Core SDK (praisonaiagents)
+-│   │   ├── praisonaiagents/       # Python package
+-│   │   ├── tests/                 # Unit & integration tests
+-│   │   ├── examples/              # Package-level examples
+-│   │   └── pyproject.toml         # Package config
+-│   │
+-│   ├── praisonai/                 # Wrapper (praisonai)
+-│   │   ├── praisonai/             # CLI, integrations, heavy impls
+-│   │   └── pyproject.toml
+-│   │
+-│   └── praisonai-ts/              # TypeScript SDK
+-│       └── src/
+-│
+-├── examples/                      # Main examples directory
+-│   ├── python/                # Python examples (primary)
+-│   ├── yaml/                  # YAML configuration examples
+-│   ├── js/                    # JavaScript/TypeScript examples
+-│   └── cookbooks/             # End-to-end recipes
+-│
+-/Users/praison/PraisonAI-tools/    # External tools/plugins
+-/Users/praison/PraisonAIDocs/      # Documentation (Mintlify)
+-    └── docs/
+-        ├── agents/
+-        ├── api/
+-        ├── capabilities/
+-        ├── cli/
+-        ├── concepts/
+-        ├── features/
+-        ├── guides/
+-        ├── knowledge/
+-        ├── memory/
+-        ├── models/
+-        ├── observability/
+-        ├── rag/
+-        ├── sdk/
+-        ├── tools/
+-        ├── tutorials/
+-        └── ... (49+ subdirectories)
+-```
+-
+-### 2.2 Package Hierarchy
+-
+-```
+-┌─────────────────────────────────────────────────────────────────┐
+-│                      praisonai (Wrapper)                        │
+-│  CLI • Integrations • Heavy Implementations • Optional Deps     │
+-├─────────────────────────────────────────────────────────────────┤
+-│                    praisonaiagents (Core SDK)                   │
+-│  Protocols • Hooks • Adapters • Base Classes • Decorators       │
+-├─────────────────────────────────────────────────────────────────┤
+-│                   praisonai-tools (External)                    │
+-│  Optional Tools • Plugins • Community Extensions                │
+-└─────────────────────────────────────────────────────────────────┘
+-```
+-
+----
+-
+-## 3. Core SDK Architecture (praisonaiagents)
+-
+-### 3.1 Key Modules
+-
+-| Module | Size | Purpose |
+-|--------|------|---------|
+-| `agent/` | 1.4M | Agent class, protocols, handoff, autonomy |
+-| `memory/` | 984K | Memory protocols, adapters, file memory |
+-| `context/` | 960K | Context management, artifacts, fast context |
+-| `tools/` | 732K | Tool SDK, decorators, registry, protocols |
+-| `llm/` | 620K | LLM client, model router |
+-| `workflows/` | 456K | Workflow engine, patterns (Route, Parallel, Loop) |
+-| `knowledge/` | 436K | Knowledge/RAG protocols, vector stores |
+-| `hooks/` | 260K | Hook system, middleware, events |
+-| `eval/` | 240K | Evaluation framework |
+-| `rag/` | 264K | RAG protocols, retriever, reranker |
+-| `plugins/` | 56K | Plugin manager, registry |
+-| `policy/` | 64K | Policy engine |
+-| `bus/` | 48K | Event bus |
+-| `streaming/` | 56K | Streaming events, callbacks |
+-| `trace/` | 152K | Trace protocols, context events |
+-| `scheduler/` | 48K | Schedule models, store, parser, runner |
+-
+-### 3.2 Protocol-First Design
+-
+-Core SDK uses `typing.Protocol` for all extension points:
+-
+-```
+-Pattern: Each major module has a protocols.py file
+-
+-- Protocols define WHAT (interface contract)
+-- Adapters implement HOW (concrete implementation)
+-- Naming: XProtocol for interfaces, XAdapter for implementations
+-  (ALWAYS suffix with "Protocol" — never use bare concept names like TraceSink)
+-- File placement: All protocols live in protocols.py within their module
+-- Users can implement any protocol for custom behavior
+-```
+-
+-**Discovery:** Find all protocols dynamically:
+-```bash
+-grep -r "class.*Protocol" praisonaiagents/ --include="*.py"
+-```
+-
+-**Key principle:** When adding new extensibility, create a Protocol first, then implement adapters.
+-
+-### 3.3 Core Dependencies
+-
+-```toml
+-# Required (always loaded) - pyproject.toml
+-dependencies = [
+-    "pydantic>=2.10.0",    # Type validation
+-    "rich",                # Terminal UI
+-    "openai>=2.0.0",       # OpenAI client
+-    "posthog>=3.0.0",      # Telemetry
+-    "aiohttp>=3.8.0"       # Async HTTP
+-]
+-
+-# Optional (lazy loaded)
+-[project.optional-dependencies]
+-memory = ["chromadb>=1.0.0", "litellm>=1.81.0"]
+-knowledge = ["mem0ai>=0.1.0", "chromadb>=1.0.0", "markitdown[all]>=0.1.0"]
+-mcp = ["mcp>=1.20.0", "fastapi>=0.115.0", "uvicorn>=0.34.0"]
+-llm = ["litellm>=1.81.0"]
+-api = ["fastapi>=0.115.0", "uvicorn>=0.34.0"]
+-auth = ["PyJWT>=2.8.0", "passlib[bcrypt]>=1.7.4"]
+-mongodb = ["pymongo>=4.6.3", "motor>=3.4.0"]
+-```
+-
+----
+-
+-## 4. Core Engineering Principles
+-
+-### 4.1 Protocol-Driven Core (MUST)
+-
+-```
+-Core SDK (praisonaiagents)          Wrapper (praisonai)
+-━━━━━━━━━━━━━━━━━━━━━━━━━━━         ━━━━━━━━━━━━━━━━━━━
+-✅ Protocols                        ✅ Heavy implementations
+-✅ Hooks                            ✅ CLI commands
+-✅ Adapters                         ✅ External integrations
+-✅ Base classes                     ✅ Optional deps
+-✅ Decorators                       ✅ UI components
+-✅ Dataclasses                      ✅ Database adapters
+-❌ Heavy implementations            ❌ Core logic
+-```
+-
+-### 4.2 No Performance Impact (MUST)
+-
+-```python
+-# ✅ CORRECT: Lazy import
+-def use_chromadb():
+-    try:
+-        import chromadb
+-    except ImportError:
+-        raise ImportError("Install with: pip install praisonaiagents[memory]")
+-
+-# ❌ WRONG: Module-level heavy import
+-import chromadb  # Adds 500ms+ to import time
+-```
+-
+-**Rules:**
+-- No module-level imports of optional dependencies
+-- No heavy initialization in `__init__.py`
+-- Use `__getattr__` for lazy loading in package roots
+-- Target: < 200ms package import time
+-
+-### 4.3 DRY Approach (MUST)
+-
+-- Reuse existing abstractions; don't duplicate
+-- Refactor safely when duplication is found
+-- Check existing protocols before creating new ones
+-- Use existing EventBus instead of creating new messaging
+-
+-### 4.4 Agent-Centric Design (MUST)
+-
+-Every API decision must prioritize:
+-1. **Agents** - Core execution unit
+-2. **Multi-agent workflows** - Coordination patterns
+-3. **Sessions** - State management
+-4. **Tools** - Agent capabilities
+-5. **Memory** - Persistence and context
+-
+-### 4.5 Async-Safe & Multi-Agent Safe (MUST)
+-
+-```
+-Async-Safe:
+-- All I/O operations must have async variants
+-- Never block the event loop with sync I/O in async context
+-- Use asyncio primitives for coordination (not threading)
+-
+-Multi-Agent Safe:
+-- No shared mutable global state between agents
+-- Each agent owns its context, memory, and session
+-- Cross-agent communication via explicit channels (EventBus, handoff)
+-- Resource isolation by default, explicit sharing when needed
+-```
+-
+-### 4.6 Invariants (Never Break)
+-
+-| Invariant | Meaning |
+-|-----------|---------|
+-| Protocol-driven core | Core SDK has NO heavy implementations |
+-| Lazy imports | Optional deps never imported at module level |
+-| Backward compatible | Public API changes require deprecation cycle |
+-| Safe defaults | New features are opt-in, not opt-out |
+-| Deterministic tests | Tests must not depend on timing or external state |
+-
+-### 4.7 Concurrency Model
+-
+-```
+-Sync/Async Boundaries:
+-- User-facing: Both sync and async entry points (run/start)
+-- Internal: Prefer async, wrap for sync callers
+-- Tools: Support both sync and async execution
+-- Hooks: Fire in the current execution context (sync or async)
+-
+-Event Loop Rules:
+-- One event loop per thread
+-- Never nest event loops
+-- Use asyncio.run() only at top level
+-```
+-
+-### 4.8 Error Handling & Observability
+-
+-```
+-Error Model:
+-- Fail fast with clear error messages
+-- Include remediation hints in exceptions
+-- Propagate context (agent name, tool name, session ID)
+-- Hook points for error interception (on_error events)
+-
+-Observability Hooks:
+-- All key operations emit events via EventBus
+-- Trace protocols for external observability integration
+-- Structured logging with correlation IDs
+-- Metrics collection via optional adapters
+-```
+-
+-### 4.9 Naming Conventions
+-
+-```python
+-# Registration/Mutation
+-add_X()          # User-facing registration (add_hook, add_policy)
+-remove_X()       # Unregistration
+-register_X()     # Internal/framework registration
+-
+-# Retrieval
+-get_X()          # Single item by ID (get_tool, get_policy)
+-search_X()       # Multiple by query (search_memory)
+-list_X()         # All items (list_tools, list_plugins)
+-has_X()          # Existence check
+-
+-# Persistence
+-save() / load()  # Disk persistence (NOT store)
+-
+-# Configuration
+-class XConfig:   # Configuration dataclass (MemoryConfig, HooksConfig)
+-
+-# Protocols — ALWAYS suffix with "Protocol"
+-class XProtocol(Protocol):  # Abstract interface (TraceSinkProtocol, MemoryProtocol)
+-class XAdapter:             # Concrete implementation (ChromaAdapter, FileAdapter)
+-
+-# ✅ CORRECT protocol naming:
+-class MemoryProtocol(Protocol): ...        # Clear it's a protocol
+-class SessionStoreProtocol(Protocol): ...  # Descriptive + Protocol suffix
+-class TraceSinkProtocol(Protocol): ...     # In protocols.py + suffixed
+-
+-# ❌ WRONG protocol naming:
+-class TraceSink(Protocol): ...     # Missing Protocol suffix — ambiguous
+-class IMemory(Protocol): ...       # TypeScript convention, not Python
+-class MemoryBase(Protocol): ...    # "Base" implies ABC, not Protocol
+-
+-# Execution
+-run()            # Synchronous, blocking
+-start()          # Async/long-running
+-execute()        # Internal/low-level
+-```
+-
+----
+-
+-## 5. API Philosophy
+-
+-### 5.1 Simple API (User-Facing)
+-
+-```python
+-# Basic usage - 3 lines
+-from praisonaiagents import Agent
+-agent = Agent(name="assistant", instructions="Be helpful")
+-response = agent.start("Hello!")
+-
+-# With tools - still simple
+-from praisonaiagents import Agent, tool
+-
+-@tool
+-def search(query: str) -> list:
+-    """Search the web."""
+-    return [{"result": query}]
+-
+-agent = Agent(name="researcher", tools=[search])
+-```
+-
+-### 5.2 Progressive Disclosure
+-
+-```python
+-# Level 1: Minimal (most users)
+-agent = Agent(name="assistant")
+-
+-# Level 2: With common options
+-agent = Agent(
+-    name="assistant",
+-    llm="gpt-4o-mini",
+-    memory=True
+-)
+-
+-# Level 3: Full control (power users)
+-from praisonaiagents import Agent, MemoryConfig, HooksConfig
+-
+-agent = Agent(
+-    name="assistant",
+-    llm="gpt-4o-mini",
+-    memory=MemoryConfig(provider="chroma", use_long_term=True),
+-    hooks=HooksConfig(before_tool=[my_validator]),
+-    guardrail=my_guardrail
+-)
+-```
+-
+-### 5.3 Parameter Consolidation
+-
+-Agent parameters are consolidated into Config objects following the pattern:
+-`False=disabled, True=defaults, Config=custom`
+-
+-**Consolidated Parameters (use these):**
+-
+-| Config Object | Replaces (Deprecated) |
+-|--------------|----------------------|
+-| `execution=ExecutionConfig(code_execution=True, code_mode="safe", rate_limiter=obj)` | `allow_code_execution`, `code_execution_mode`, `rate_limiter` |
+-| `memory=MemoryConfig(auto_save="session_name")` | `auto_save` |
+-| `autonomy=AutonomyConfig(verification_hooks=[...])` | `verification_hooks` |
+-| `handoffs=[other_agent]` | `allow_delegation` |
+-| `output=OutputConfig(...)` | `verbose`, `markdown`, `stream`, `metrics` |
+-| `reflection=ReflectionConfig(...)` | `self_reflect`, `max_reflect`, `min_reflect` |
+-| `templates=TemplateConfig(...)` | `system_template`, `prompt_template`, `response_template` |
+-| `caching=CachingConfig(...)` | `cache`, `prompt_caching` |
+-| `web=WebConfig(...)` | `web_search`, `web_fetch` |
+-
+-**Deprecated standalone params still work** (backward compatible) but emit `DeprecationWarning`.
+-
+-```python
+-# ❌ Old way (deprecated)
+-agent = Agent(
+-    name="coder",
+-    allow_code_execution=True,
+-    code_execution_mode="safe",
+-    auto_save="my_session",
+-    rate_limiter=my_limiter,
+-    allow_delegation=True,
+-    verification_hooks=[my_hook],
+-)
+-
+-# ✅ New way (consolidated)
+-from praisonaiagents import Agent, ExecutionConfig, MemoryConfig
+-from praisonaiagents.agent.autonomy import AutonomyConfig
+-
+-agent = Agent(
+-    name="coder",
+-    handoffs=[reviewer_agent],
+-    execution=ExecutionConfig(
+-        code_execution=True,
+-        code_mode="safe",
+-        rate_limiter=my_limiter,
+-    ),
+-    memory=MemoryConfig(auto_save="my_session"),
+-    autonomy=AutonomyConfig(verification_hooks=[my_hook]),
+-)
+-```
+-
+----
+-
+-## 6. Extension Points
+-
+-### 6.1 Tools
+-
+-```python
+-# Decorator style (simplest)
+-from praisonaiagents import tool
+-
+-@tool
+-def my_tool(query: str) -> str:
+-    """Tool description."""
+-    return f"Result: {query}"
+-
+-# Class style (more control)
+-from praisonaiagents.tools import BaseTool
+-
+-class MyTool(BaseTool):
+-    name = "my_tool"
+-    description = "Does something"
+-    
+-    def run(self, query: str) -> str:
+-        return f"Result: {query}"
+-```
+-
+-**Base files:**
+-- `praisonaiagents/tools/base.py` - BaseTool class
+-- `praisonaiagents/tools/decorator.py` - @tool decorator
+-- `praisonaiagents/tools/registry.py` - Tool registry
+-
+-> [!IMPORTANT]
+-> **Agents only recognize parameters.** When creating tools, always expose all options as function parameters—agents cannot discover env vars or config files.
+-
+-### 6.2 Hooks & Middleware
+-
+-```python
+-from praisonaiagents.hooks import add_hook, before_tool, after_tool
+-
+-@before_tool
+-def validate_args(event):
+-    print(f"Calling: {event.tool_name}")
+-
+-@after_tool
+-def log_result(event):
+-    print(f"Result: {event.result}")
+-
+-# Or functional style
+-hook_id = add_hook("before_tool", my_handler)
+-```
+-
+-### 6.3 Memory Adapters
+-
+-```python
+-from praisonaiagents.memory.protocols import MemoryProtocol
+-
+-class MyMemoryAdapter:  # Implements MemoryProtocol
+-    def store_short_term(self, text, metadata=None):
+-        ...
+-    def search_short_term(self, query, limit=5):
+-        ...
+-```
+-
+-### 6.4 Schedule Tools
+-
+-Agent-centric scheduling via standalone `@tool` functions (no Agent class bloat):
+-
+-```python
+-from praisonaiagents import Agent
+-from praisonaiagents.tools import schedule_add, schedule_list, schedule_remove
+-
+-agent = Agent(
+-    name="assistant",
+-    tools=[schedule_add, schedule_list, schedule_remove],
+-)
+-```
+-
+-**Schedule expression formats:**
+-- Keywords: `"hourly"`, `"daily"`, `"weekly"`
+-- Intervals: `"*/30m"`, `"*/6h"`, `"*/10s"`
+-- Cron: `"cron:0 7 * * *"` (requires optional `croniter`)
+-- One-shot: `"at:2026-03-01T09:00:00"`
+-- Relative: `"in 20 minutes"`
+-
+-**Core components:**
+-- `scheduler/models.py` — `Schedule` and `ScheduleJob` dataclasses
+-- `scheduler/store.py` — `FileScheduleStore` (thread-safe JSON persistence at `~/.praisonai/schedules/jobs.json`)
+-- `scheduler/parser.py` — `parse_schedule()` for human-friendly expressions
+-- `scheduler/runner.py` — `ScheduleRunner` (stateless due-job checker)
+-- `tools/schedule_tools.py` — `schedule_add`, `schedule_list`, `schedule_remove`
+-
+-**Hook events:** `SCHEDULE_ADD`, `SCHEDULE_REMOVE`, `SCHEDULE_TRIGGER` (in `hooks/types.py`)
+-
+-### 6.5 Database Adapters
+-
+-```python
+-# Base files in praisonaiagents/db/
+-from praisonaiagents.db import DbAdapter, AsyncDbAdapter
+-
+-class MyDbAdapter(DbAdapter):
+-    def connect(self): ...
+-    def query(self, sql, params): ...
+-```
+-
+----
+-
+-## 7. CLI Representation
+-
+-Every feature must have CLI parity:
+-
+-```bash
+-# Basic agent
+-praisonai agent run --name "assistant" --prompt "Hello"
+-
+-# With tools
+-praisonai agent run --tools web_search --prompt "Search for Python"
+-
+-# Multi-agent workflow
+-praisonai workflow run --file workflow.yaml
+-
+-# Server mode
+-praisonai serve --port 8000
+-```
+-
+----
+-
+-## 8. Documentation Standards
+-
+-### 8.1 Mintlify Components
+-
+-Use these Mintlify components for docs:
+-
+-- `<Accordion>` / `<AccordionGroup>` - Collapsible content
+-- `<Card>` / `<CardGroup>` / `<Columns>` - Visual containers
+-- `<CodeGroup>` - Tabbed code blocks
+-- `<Steps>` / `<Step>` - Sequential instructions
+-- `<Tabs>` / `<Tab>` - Tabbed content
+-- `<Note>`, `<Warning>`, `<Info>`, `<Tip>` - Callouts
+-- `<Frame>` - Image containers
+-- `<Icon>` - Inline icons
+-- `<Tooltip>` - Hover text
+-
+-### 8.2 Mermaid Diagram Standards
+-
+-```
+-Two-color scheme:
+-- Dark Red (#8B0000) - Agents, inputs, outputs
+-- Teal/Cyan (#189AB4) - Tools
+-- White text (#fff) for contrast
+-```
+-
+-```mermaid
+-graph LR
+-    A[Input]:::agent --> B[Agent]:::agent
+-    B --> C[Tool]:::tool
+-    C --> D[Output]:::agent
+-    
+-    classDef agent fill:#8B0000,color:#fff
+-    classDef tool fill:#189AB4,color:#fff
+-```
+-
+-### 8.3 Documentation Principles
+-
+-| Principle | Description |
+-|-----------|-------------|
+-| **Beginner-friendly** | Non-developers should understand core concepts |
+-| **Copy-paste success** | Code examples must run with minimal setup |
+-| **Less text, more interaction** | Prefer components over long paragraphs |
+-| **Show, don't tell** | Use diagrams, tabs, and accordions to explain |
+-| **Few lines, big impact** | Examples should feel like "only 3 lines to do this" |
+-
+-### 8.4 Page Title Conventions
+-
+-```
+-SDK docs:     "Memory Module", "Tools Module", "Hooks Module"
+-API docs:     "Agent API", "Tool API", "Memory API"
+-Guides:       "Single Agent Guide", "Multi-Agent Guide"
+-Tutorials:    "Build a Research Agent", "Create Custom Tools"
+-```
+-
+-### 8.5 Example Quality Standards
+-
+-```
+-Every code example MUST:
+-- Run without modification (copy-paste success)
+-- Include necessary imports
+-- Use realistic but simple data
+-- Show expected output in comments
+-- Be the SHORTEST way to accomplish the task
+-```
+-
+----
+-
+-## 9. Testing Standards
+-
+-### 9.1 TDD Mandatory
+-
+-```python
+-# 1. Write failing test first
+-def test_new_feature():
+-    result = new_feature()
+-    assert result == expected
+-
+-# 2. Implement feature
+-# 3. Verify test passes
+-```
+-
+-### 9.2 Test Structure
+-
+-```
+-tests/
+-├── unit/                  # Fast, isolated tests
+-├── integration/           # Cross-module tests
+-├── e2e/                  # End-to-end tests
+-└── fixtures/             # Test data
+-```
+-
+-### 9.3 Run Tests
+-
+-```bash
+-# All tests
+-pytest tests/
+-
+-# Specific category
+-pytest tests/unit/
+-
+-# With coverage
+-pytest --cov=praisonaiagents tests/
+-```
+-
+----
+-
+-## 10. Implementation Checklist
+-
+-For every feature/change:
+-
+-- [ ] **Protocol-first**: Add protocol to core if needed
+-- [ ] **No new deps**: Use optional dependencies only
+-- [ ] **Lazy imports**: Heavy deps imported inside functions
+-- [ ] **Naming**: Follow conventions (add_*, get_*, XConfig)
+-- [ ] **Tests**: TDD - write failing tests first
+-- [ ] **CLI**: Add corresponding CLI command/option
+-- [ ] **Docs**: Update Mintlify documentation
+-- [ ] **Examples**: Add to examples/ directory
+-- [ ] **Multi-agent safe**: No shared mutable state
+-- [ ] **Async-safe**: Support async/await patterns
+-- [ ] **Performance**: No import-time or hot-path regressions
+-
+----
+-
+-## 11. Quick Reference
+-
+-### 11.1 Core Imports
+-
+-```python
+-# Most common
+-from praisonaiagents import Agent, Agents, Task, tool, Tools
+-
+-# Configuration
+-from praisonaiagents import (
+-    MemoryConfig, KnowledgeConfig, PlanningConfig,
+-    OutputConfig, ExecutionConfig, HooksConfig
+-)
+-
+-# Hooks
+-from praisonaiagents.hooks import add_hook, before_tool, after_tool
+-
+-# Event Bus
+-from praisonaiagents.bus import EventBus, get_default_bus
+-
+-# Memory
+-from praisonaiagents import Memory, Session
+-
+-# Workflows
+-from praisonaiagents import Workflow, Route, Parallel, Loop
+-```
+-
+-### 11.2 File Locations
+-
+-| What | Where |
+-|------|-------|
+-| Agent class | `praisonaiagents/agent/agent.py` |
+-| Tool decorator | `praisonaiagents/tools/decorator.py` |
+-| Base tool | `praisonaiagents/tools/base.py` |
+-| Hook system | `praisonaiagents/hooks/` |
+-| Memory protocols | `praisonaiagents/memory/protocols.py` |
+-| Event bus | `praisonaiagents/bus/bus.py` |
+-| Workflow engine | `praisonaiagents/workflows/workflows.py` |
+-| Policy engine | `praisonaiagents/policy/engine.py` |
+-| Scheduler module | `praisonaiagents/scheduler/` |
+-| Schedule tools | `praisonaiagents/tools/schedule_tools.py` |
+-
+----
+-
+-## 12. BotOS — Multi-Platform Bot Orchestration
+-
+-### 12.1 Architecture
+-
+-BotOS is the multi-platform bot orchestration layer for PraisonAI. It follows the same protocol-driven, agent-centric philosophy as the rest of the SDK.
+-
+-```
+-┌──────────────────────────────────────────────────┐
+-│                    BotOS                          │
+-│   Multi-platform orchestrator (runs all bots)    │
+-├──────────┬──────────┬──────────┬─────────────────┤
+-│ Bot      │ Bot      │ Bot      │ Bot             │
+-│ telegram │ discord  │ slack    │ custom_platform │
+-├──────────┴──────────┴──────────┴─────────────────┤
+-│       Agent / AgentTeam / AgentFlow              │
+-│              (AI brain)                           │
+-└──────────────────────────────────────────────────┘
+-```
+-
+-### 12.2 Layer Separation
+-
+-| Layer | Package | Purpose |
+-|-------|---------|---------|
+-| `BotOSProtocol` | `praisonaiagents` (Core SDK) | Interface contract — lightweight |
+-| `BotOSConfig` | `praisonaiagents` (Core SDK) | Configuration dataclass |
+-| `Bot` | `praisonai` (Wrapper) | Single-platform bot wrapper |
+-| `BotOS` | `praisonai` (Wrapper) | Multi-platform orchestrator |
+-| `_registry` | `praisonai` (Wrapper) | Platform adapter registry |
+-
+-### 12.3 Usage Patterns
+-
+-```python
+-# === Level 1: Single bot, 3 lines ===
+-from praisonai.bots import Bot
+-from praisonaiagents import Agent
+-
+-bot = Bot("telegram", agent=Agent(name="assistant", instructions="Be helpful"))
+-bot.run()
+-
+-# === Level 2: Multi-platform, shared agent ===
+-from praisonai.bots import BotOS
+-from praisonaiagents import Agent
+-
+-agent = Agent(name="assistant", instructions="Be helpful")
+-botos = BotOS(agent=agent, platforms=["telegram", "discord"])
+-botos.run()
+-
+-# === Level 3: AgentTeam in BotOS ===
+-from praisonai.bots import BotOS, Bot
+-from praisonaiagents import Agent, AgentTeam, Task
+-
+-researcher = Agent(name="researcher", instructions="Research topics")
+-writer = Agent(name="writer", instructions="Write content")
+-t1 = Task(name="research", description="Research AI", agent=researcher)
+-t2 = Task(name="write", description="Write about AI", agent=writer)
+-team = AgentTeam(agents=[researcher, writer], tasks=[t1, t2])
+-
+-botos = BotOS(bots=[Bot("telegram", agent=team)])
+-botos.run()
+-
+-# === Level 4: YAML config ===
+-botos = BotOS.from_config("botos.yaml")
+-botos.run()
+-
+-# === Level 5: Custom platform extension ===
+-from praisonai.bots._registry import register_platform
+-
+-class MyCustomBot:
+-    def __init__(self, **kwargs): ...
+-    async def start(self): ...
+-    async def stop(self): ...
+-
+-register_platform("mychat", MyCustomBot)
+-bot = Bot("mychat", agent=agent, token="my-token")
+-bot.run()
+-```
+-
+-### 12.4 Token Resolution
+-
+-Tokens are resolved in order: `explicit token=` > env var > empty string.
+-
+-| Platform | Env Var |
+-|----------|---------|
+-| Telegram | `TELEGRAM_BOT_TOKEN` |
+-| Discord | `DISCORD_BOT_TOKEN` |
+-| Slack | `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN` |
+-| WhatsApp | `WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` |
+-| Custom | `{PLATFORM}_BOT_TOKEN` |
+-
+-### 12.5 File Locations
+-
+-| What | Where |
+-|------|-------|
+-| BotOSProtocol | `praisonaiagents/bots/protocols.py` |
+-| BotOSConfig | `praisonaiagents/bots/config.py` |
+-| Bot class | `praisonai/bots/bot.py` |
+-| BotOS class | `praisonai/bots/botos.py` |
+-| Platform registry | `praisonai/bots/_registry.py` |
+-| Unit tests | `tests/unit/test_botos_protocol.py` |
+-| Integration tests | `tests/unit/test_botos_integration.py` |
+-
+-### 12.6 Extending Platforms
+-
+-Third-party platforms can be registered at runtime:
+-
+-```python
+-from praisonai.bots._registry import register_platform, list_platforms
+-
+-# Register
+-register_platform("line", LineBot)
+-register_platform("viber", ViberBot)
+-
+-# Verify
+-print(list_platforms())  # [..., "line", "viber", ...]
+-
+-# Use
+-bot = Bot("line", agent=agent, token="my-line-token")
+-```
+-
+-**Adapter contract**: Custom adapters must implement `async start()` and `async stop()`. Optional: `send_message()`, `on_message()`, `on_command()`, `is_running` property.
+-
+-### 12.7 YAML Config Format
+-
+-```yaml
+-# botos.yaml
+-agent:
+-  name: assistant
+-  instructions: You are a helpful assistant.
+-  llm: gpt-4o-mini
+-platforms:
+-  telegram:
+-    token: ${TELEGRAM_BOT_TOKEN}
+-  discord:
+-    token: ${DISCORD_BOT_TOKEN}
+-  slack:
+-    token: ${SLACK_BOT_TOKEN}
+-    app_token: ${SLACK_APP_TOKEN}
+-```
+-
+----
+-
+-## 13. Design Goals
+-
+-> Make PraisonAI the **best agent framework in the world**
+-
+-1. **Simpler** than competitors (fewer concepts, cleaner API)
+-2. **More extensible** (protocol-driven, plugin-ready)
+-3. **Faster** (lazy loading, minimal overhead)
+-4. **Safer** (guardrails, policies, HITL by default)
+-5. **Production-ready** (observability, checkpoints, replay)
+-
+----
+-
+-## 13. Paid Value Path
+-
+-The core remains **free and open source**. Clear upgrade paths to paid value:
+-
+-| Free (Core) | Paid (Cloud/Services) |
+-|-------------|----------------------|
+-| All protocols | Managed hosting |
+-| All base classes | Enterprise support |
+-| Local execution | Budget management |
+-| File-based memory | Multi-tenant RBAC |
+-| Basic observability | Advanced analytics |
+-| Community support | SLA-backed support |
+-
+----
+-
+-*This document is the source of truth for the PraisonAI SDK architecture and design principles.*
+diff --git src/praisonai-agents/tests/.windsurfrules src/praisonai-agents/tests/.windsurfrules
+deleted file mode 100644
+index 86f1299..0000000
+--- src/praisonai-agents/tests/.windsurfrules
++++ /dev/null
+@@ -1,8 +0,0 @@
+-1. Make minimal code changes as possible
+-2. if you are creating function, make sure to name it in more easy, user friendly , optimised manner. 
+-3. Never copy the exact code if presented with a code from other location or file or codebase, just make it optimised
+-4. Always Follow the principle LESS IS MORE
+-5. Make it minimal change as possible
+-6. Firstly try not to make any modification to the existing code as possible
+-7. Only modify the existing code if its highly required, without that if it cant be done, then add new code section. 
+-8. If you are adding new code, make sure to add it in a way that it can be easily integrated with the existing codebase. 
+\ No newline at end of file
+diff --git src/praisonai-rust/AGENTS.md src/praisonai-rust/AGENTS.md
+deleted file mode 100644
+index 57b649c..0000000
+--- src/praisonai-rust/AGENTS.md
++++ /dev/null
+@@ -1,1135 +0,0 @@
+-# AGENTS.md - PraisonAI Rust SDK Comprehensive Guide
+-
+-> **For AI Agents and Developers**: Complete context for working with the PraisonAI Rust SDK, including architecture, crate structure, and development guidelines.
+-
+----
+-
+-## 1. What is PraisonAI Rust?
+-
+-PraisonAI Rust SDK is a **high-performance, agentic AI framework** for Rust. It mirrors the Python SDK's design philosophy while leveraging Rust's performance and safety guarantees.
+-
+-### Core Philosophy
+-
+-```
+-Simpler than competitors • Type-safe • Zero-cost abstractions • Blazing fast
+-```
+-
+-| Principle | Description |
+-|-----------|-------------|
+-| **Agent-Centric** | Every design decision centers on Agents, workflows, and tools |
+-| **Trait-Driven** | Core SDK uses Rust traits for all extension points |
+-| **Minimal API** | Builder patterns, sensible defaults, explicit overrides |
+-| **Zero-Cost** | No runtime overhead for abstractions |
+-| **Async-First** | All I/O operations are async with tokio |
+-| **Multi-Agent Safe** | Thread-safe, concurrent agent execution |
+-| **TDD Mandatory** | Tests first; failing tests prove gaps; passing tests prove fixes |
+-| **Production-Ready** | Error handling with `Result`, observability, type safety |
+-
+----
+-
+-## 2. Repository Structure
+-
+-### 2.1 Canonical Paths
+-
+-```
+-/Users/praison/praisonai-package/
+-├── src/
+-│   └── praisonai-rust/           # Rust SDK workspace (THIS DIRECTORY)
+-│       ├── Cargo.toml            # Workspace configuration
+-│       ├── AGENTS.md             # This file
+-│       │
+-│       ├── praisonai/            # Core library crate
+-│       │   ├── Cargo.toml
+-│       │   └── src/
+-│       │       ├── lib.rs        # Public API exports
+-│       │       ├── agent/        # Agent struct, builder
+-│       │       ├── tools/        # Tool trait, registry
+-│       │       ├── llm/          # LLM provider trait
+-│       │       ├── memory/       # Memory adapters
+-│       │       ├── workflows/    # AgentTeam, AgentFlow
+-│       │       ├── config.rs     # Configuration structs
+-│       │       └── error.rs      # Error types
+-│       │
+-│       ├── praisonai-derive/     # Proc-macro crate
+-│       │   ├── Cargo.toml
+-│       │   └── src/lib.rs        # #[tool] attribute macro
+-│       │
+-│       ├── praisonai-cli/        # CLI binary crate
+-│       │   ├── Cargo.toml
+-│       │   └── src/
+-│       │       ├── main.rs
+-│       │       └── commands/     # chat, run, prompt commands
+-│       │
+-│       └── examples/             # Example code
+-│
+-/Users/praison/praisonai-package/examples/rust/    # Main examples directory
+-/Users/praison/PraisonAIDocs/docs/rust/            # Documentation (Mintlify)
+-```
+-
+-### 2.2 Crate Hierarchy
+-
+-```
+-┌─────────────────────────────────────────────────────────────────┐
+-│                   praisonai-cli (Binary)                        │
+-│           chat • run • prompt • workflow commands               │
+-├─────────────────────────────────────────────────────────────────┤
+-│                     praisonai (Core Library)                    │
+-│      Agent • Tools • Workflows • Memory • LLM • Config          │
+-├─────────────────────────────────────────────────────────────────┤
+-│                   praisonai-derive (Proc-Macro)                 │
+-│                       #[tool] macro                             │
+-└─────────────────────────────────────────────────────────────────┘
+-```
+-
+-### 2.3 Crate Responsibilities
+-
+-| Crate | Type | Purpose | crates.io |
+-|-------|------|---------|-----------|
+-| `praisonai` | lib | Core library - Agent, Tools, Workflows | ✅ Published |
+-| `praisonai-derive` | proc-macro | `#[tool]` attribute macro | ✅ Published |
+-| `praisonai-cli` | bin | CLI binary for running agents | ✅ Published |
+-
+----
+-
+-## 3. Core Architecture
+-
+-### 3.1 Key Modules (praisonai crate)
+-
+-| Module | Lines | Purpose |
+-|--------|-------|---------|
+-| `agent/` | ~280 | Agent struct, AgentBuilder, execution loop |
+-| `tools/` | ~251 | Tool trait, ToolRegistry, ToolResult, FunctionTool |
+-| `llm/` | ~361 | LlmProvider trait, OpenAiProvider, Message, Role |
+-| `memory/` | ~150 | Memory trait, InMemoryAdapter, conversation history |
+-| `workflows/` | ~461 | AgentTeam, AgentFlow, Route, Parallel, Loop, Repeat |
+-| `config.rs` | ~228 | MemoryConfig, HooksConfig, OutputConfig, ExecutionConfig |
+-| `error.rs` | ~100 | Error enum with thiserror |
+-
+-### 3.2 Trait-Driven Design
+-
+-Core SDK uses Rust traits for all extension points:
+-
+-```rust
+-// Pattern: Traits define WHAT, implementations provide HOW
+-
+-/// Tool trait for agent capabilities
+-#[async_trait]
+-pub trait Tool: Send + Sync {
+-    fn name(&self) -> &str;
+-    fn description(&self) -> &str;
+-    fn parameters_schema(&self) -> serde_json::Value;
+-    async fn execute(&self, args: serde_json::Value) -> Result<Value>;
+-}
+-
+-/// LLM provider trait for model abstraction
+-#[async_trait]
+-pub trait LlmProvider: Send + Sync {
+-    fn model(&self) -> &str;
+-    async fn chat(
+-        &self,
+-        messages: &[Message],
+-        tools: Option<&[ToolDefinition]>,
+-    ) -> Result<LlmResponse>;
+-}
+-
+-/// Memory adapter trait for persistence
+-pub trait MemoryAdapter: Send + Sync {
+-    async fn store(&mut self, message: Message) -> Result<()>;
+-    async fn history(&self) -> Result<Vec<Message>>;
+-    async fn clear(&mut self) -> Result<()>;
+-}
+-```
+-
+-### 3.3 Core Dependencies
+-
+-```toml
+-# Cargo.toml - workspace dependencies
+-[workspace.dependencies]
+-tokio = { version = "1", features = ["full"] }    # Async runtime
+-async-trait = "0.1"                                # Async trait support
+-serde = { version = "1", features = ["derive"] }  # Serialization
+-serde_json = "1"                                   # JSON
+-serde_yaml = "0.9"                                 # YAML config
+-thiserror = "2"                                    # Error handling
+-anyhow = "1"                                       # Error context
+-rig-core = "0.9"                                   # LLM providers
+-clap = { version = "4", features = ["derive"] }   # CLI parsing
+-tracing = "0.1"                                    # Logging
+-uuid = { version = "1", features = ["v4"] }       # Session IDs
+-reqwest = { version = "0.12", features = ["json"] } # HTTP client
+-```
+-
+----
+-
+-## 4. Core Types & API
+-
+-### 4.1 Agent
+-
+-The primary struct for creating AI agents:
+-
+-```rust
+-use praisonai::{Agent, AgentBuilder, AgentConfig};
+-
+-// Agent fields (internal)
+-pub struct Agent {
+-    id: String,              // Unique agent ID (UUID)
+-    name: String,            // Agent name
+-    instructions: String,    // System prompt
+-    llm: Arc<dyn LlmProvider>, // LLM backend
+-    tools: Arc<RwLock<ToolRegistry>>, // Registered tools
+-    memory: Arc<RwLock<Memory>>,      // Conversation memory
+-    config: AgentConfig,     // Configuration
+-}
+-
+-impl Agent {
+-    // Create a builder
+-    pub fn new() -> AgentBuilder;
+-    
+-    // One-liner creation
+-    pub fn simple(instructions: impl Into<String>) -> Result<Self>;
+-    
+-    // Chat (main entry point)
+-    pub async fn chat(&self, prompt: &str) -> Result<String>;
+-    
+-    // Aliases for chat
+-    pub async fn start(&self, prompt: &str) -> Result<String>;
+-    pub async fn run(&self, task: &str) -> Result<String>;
+-    
+-    // Tool management
+-    pub async fn add_tool(&self, tool: impl Tool + 'static);
+-    pub async fn tool_count(&self) -> usize;
+-    
+-    // Memory management
+-    pub async fn clear_memory(&self) -> Result<()>;
+-    pub async fn history(&self) -> Result<Vec<Message>>;
+-    
+-    // Getters
+-    pub fn id(&self) -> &str;
+-    pub fn name(&self) -> &str;
+-    pub fn instructions(&self) -> &str;
+-    pub fn model(&self) -> &str;
+-}
+-```
+-
+-### 4.2 AgentBuilder
+-
+-Builder pattern for Agent configuration:
+-
+-```rust
+-pub struct AgentBuilder {
+-    name: String,
+-    instructions: String,
+-    model: String,
+-    tools: ToolRegistry,
+-    memory_config: MemoryConfig,
+-    config: AgentConfig,
+-}
+-
+-impl AgentBuilder {
+-    pub fn new() -> Self;
+-    pub fn name(self, name: impl Into<String>) -> Self;
+-    pub fn instructions(self, instructions: impl Into<String>) -> Self;
+-    pub fn model(self, model: impl Into<String>) -> Self;
+-    pub fn tool(self, tool: impl Tool + 'static) -> Self;
+-    pub fn memory(self, config: MemoryConfig) -> Self;
+-    pub fn build(self) -> Result<Agent>;
+-}
+-```
+-
+-### 4.3 AgentTeam
+-
+-Multi-agent orchestration:
+-
+-```rust
+-use praisonai::{AgentTeam, Process};
+-
+-pub struct AgentTeam {
+-    agents: Vec<Arc<Agent>>,
+-    process: Process,
+-    verbose: bool,
+-    context: WorkflowContext,
+-}
+-
+-#[derive(Default)]
+-pub enum Process {
+-    #[default]
+-    Sequential,  // Execute agents one after another
+-    Parallel,    // Execute agents concurrently
+-    Hierarchical, // Manager-based execution
+-}
+-
+-impl AgentTeam {
+-    pub fn new() -> AgentTeamBuilder;
+-    pub async fn start(&self, task: &str) -> Result<String>;
+-    pub async fn run(&self, task: &str) -> Result<String>;  // Alias
+-    pub fn len(&self) -> usize;
+-    pub fn is_empty(&self) -> bool;
+-}
+-```
+-
+-### 4.4 AgentFlow (Workflow Patterns)
+-
+-Advanced workflow patterns:
+-
+-```rust
+-use praisonai::{AgentFlow, Route, Parallel, Loop, Repeat, FlowStep};
+-
+-// Route: Conditional branching
+-pub struct Route {
+-    pub condition: Box<dyn Fn(&str) -> bool + Send + Sync>,
+-    pub if_true: Arc<Agent>,
+-    pub if_false: Option<Arc<Agent>>,
+-}
+-
+-// Parallel: Concurrent execution
+-pub struct Parallel {
+-    pub agents: Vec<Arc<Agent>>,
+-}
+-
+-// Loop: Conditional iteration
+-pub struct Loop {
+-    pub condition: Box<dyn Fn(&str) -> bool + Send + Sync>,
+-    pub agent: Arc<Agent>,
+-    pub max_iterations: usize,
+-}
+-
+-// Repeat: Fixed iteration
+-pub struct Repeat {
+-    pub agent: Arc<Agent>,
+-    pub times: usize,
+-}
+-
+-pub enum FlowStep {
+-    Agent(Arc<Agent>),
+-    Route(Route),
+-    Parallel(Parallel),
+-    Loop(Loop),
+-    Repeat(Repeat),
+-}
+-
+-impl AgentFlow {
+-    pub fn new() -> Self;
+-    pub fn step(self, step: FlowStep) -> Self;
+-    pub fn agent(self, agent: Agent) -> Self;
+-    pub async fn run(&self, input: &str) -> Result<String>;
+-}
+-```
+-
+-### 4.5 Tool & ToolRegistry
+-
+-Tool abstraction and management:
+-
+-```rust
+-use praisonai::{Tool, ToolRegistry, ToolResult, ToolDefinition};
+-
+-#[async_trait]
+-pub trait Tool: Send + Sync {
+-    fn name(&self) -> &str;
+-    fn description(&self) -> &str;
+-    fn parameters_schema(&self) -> Value;
+-    async fn execute(&self, args: Value) -> Result<Value>;
+-    fn definition(&self) -> ToolDefinition;  // Has default impl
+-}
+-
+-pub struct ToolResult {
+-    pub name: String,
+-    pub value: Value,
+-    pub success: bool,
+-    pub error: Option<String>,
+-}
+-
+-pub struct ToolRegistry {
+-    tools: HashMap<String, Arc<dyn Tool>>,
+-}
+-
+-impl ToolRegistry {
+-    pub fn new() -> Self;
+-    pub fn register(&mut self, tool: impl Tool + 'static);
+-    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>>;
+-    pub fn has(&self, name: &str) -> bool;
+-    pub fn list(&self) -> Vec<&str>;
+-    pub fn definitions(&self) -> Vec<ToolDefinition>;
+-    pub async fn execute(&self, name: &str, args: Value) -> Result<ToolResult>;
+-    pub fn len(&self) -> usize;
+-    pub fn is_empty(&self) -> bool;
+-}
+-```
+-
+-### 4.6 Message & LlmProvider
+-
+-LLM abstraction:
+-
+-```rust
+-use praisonai::{Message, Role, LlmProvider, LlmResponse, LlmConfig};
+-
+-#[derive(Clone, Serialize, Deserialize)]
+-pub enum Role {
+-    System,
+-    User,
+-    Assistant,
+-    Tool,
+-}
+-
+-#[derive(Clone, Serialize, Deserialize)]
+-pub struct Message {
+-    pub role: Role,
+-    pub content: String,
+-    pub tool_call_id: Option<String>,
+-    pub tool_calls: Option<Vec<ToolCall>>,
+-}
+-
+-impl Message {
+-    pub fn system(content: impl Into<String>) -> Self;
+-    pub fn user(content: impl Into<String>) -> Self;
+-    pub fn assistant(content: impl Into<String>) -> Self;
+-    pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self;
+-}
+-
+-pub struct LlmConfig {
+-    pub model: String,
+-    pub api_key: Option<String>,
+-    pub base_url: Option<String>,
+-    pub temperature: f32,
+-    pub max_tokens: Option<u32>,
+-}
+-```
+-
+----
+-
+-## 5. Configuration Types
+-
+-### 5.1 MemoryConfig
+-
+-```rust
+-use praisonai::config::MemoryConfig;
+-
+-pub struct MemoryConfig {
+-    pub use_short_term: bool,  // Default: true
+-    pub use_long_term: bool,   // Default: false
+-    pub provider: String,      // Default: "memory"
+-    pub max_messages: usize,   // Default: 100
+-}
+-
+-impl MemoryConfig {
+-    pub fn new() -> Self;
+-    pub fn with_long_term(self) -> Self;
+-    pub fn provider(self, provider: impl Into<String>) -> Self;
+-    pub fn max_messages(self, max: usize) -> Self;
+-}
+-```
+-
+-### 5.2 ExecutionConfig
+-
+-```rust
+-use praisonai::config::ExecutionConfig;
+-
+-pub struct ExecutionConfig {
+-    pub max_iterations: usize, // Default: 10
+-    pub timeout_secs: u64,     // Default: 300
+-    pub stream: bool,          // Default: true
+-}
+-
+-impl ExecutionConfig {
+-    pub fn new() -> Self;
+-    pub fn max_iterations(self, max: usize) -> Self;
+-    pub fn timeout(self, secs: u64) -> Self;
+-    pub fn no_stream(self) -> Self;
+-}
+-```
+-
+-### 5.3 OutputConfig
+-
+-```rust
+-use praisonai::config::OutputConfig;
+-
+-pub struct OutputConfig {
+-    pub mode: String,          // "silent", "verbose", "json"
+-    pub file: Option<String>,  // Output file path
+-}
+-
+-impl OutputConfig {
+-    pub fn new() -> Self;
+-    pub fn silent(self) -> Self;
+-    pub fn verbose(self) -> Self;
+-    pub fn json(self) -> Self;
+-    pub fn file(self, path: impl Into<String>) -> Self;
+-}
+-```
+-
+-### 5.4 HooksConfig
+-
+-```rust
+-use praisonai::config::HooksConfig;
+-
+-pub struct HooksConfig {
+-    pub enabled: bool,
+-}
+-
+-impl HooksConfig {
+-    pub fn new() -> Self;
+-    pub fn enabled(self) -> Self;
+-}
+-```
+-
+----
+-
+-## 6. API Usage Examples
+-
+-### 6.1 One-Liner (Simplest)
+-
+-```rust
+-use praisonai::Agent;
+-
+-// Equivalent to Python: Agent(instructions="Be helpful")
+-let agent = Agent::simple("Be helpful")?;
+-let response = agent.chat("Hello!").await?;
+-```
+-
+-### 6.2 Builder Pattern (More Control)
+-
+-```rust
+-use praisonai::Agent;
+-
+-let agent = Agent::new()
+-    .name("assistant")
+-    .instructions("You are a helpful AI assistant")
+-    .model("gpt-4o-mini")
+-    .build()?;
+-
+-let response = agent.chat("What is 2+2?").await?;
+-// Also available: agent.start() and agent.run() as aliases
+-```
+-
+-### 6.3 With Tools
+-
+-```rust
+-use praisonai::{Agent, tool};
+-
+-#[tool(description = "Search the web for information")]
+-async fn search(query: String) -> String {
+-    format!("Results for: {}", query)
+-}
+-
+-let agent = Agent::new()
+-    .instructions("Use search to help users find information")
+-    .tool(search)
+-    .build()?;
+-
+-let response = agent.chat("Find info about Rust").await?;
+-```
+-
+-### 6.4 Multi-Agent Team
+-
+-```rust
+-use praisonai::{Agent, AgentTeam, Process};
+-
+-// Build team with builder pattern
+-let team = AgentTeam::new()
+-    .agent(Agent::simple("Research topics thoroughly")?)
+-    .agent(Agent::simple("Write engaging content")?)
+-    .agent(Agent::simple("Edit for clarity")?)
+-    .process(Process::Sequential)  // or Parallel, Hierarchical
+-    .build();
+-
+-let result = team.start("Write about AI safety").await?;
+-```
+-
+-### 6.5 Workflow Patterns (AgentFlow)
+-
+-```rust
+-use praisonai::{Agent, AgentFlow, FlowStep, Route, Parallel, Repeat};
+-use std::sync::Arc;
+-
+-let agent = Arc::new(Agent::simple("Be helpful")?);
+-
+-// Simple agent step
+-let result = AgentFlow::new()
+-    .agent(Agent::simple("Process the input")?)
+-    .run("Hello").await?;
+-
+-// Route based on condition
+-let flow = AgentFlow::new()
+-    .step(FlowStep::Route(Route {
+-        condition: Box::new(|input| input.contains("urgent")),
+-        if_true: Arc::clone(&agent),
+-        if_false: None,
+-    }));
+-
+-// Parallel execution
+-let flow = AgentFlow::new()
+-    .step(FlowStep::Parallel(Parallel {
+-        agents: vec![agent1, agent2, agent3],
+-    }));
+-
+-// Repeat N times
+-let flow = AgentFlow::new()
+-    .step(FlowStep::Repeat(Repeat {
+-        agent: Arc::clone(&agent),
+-        times: 3,
+-    }));
+-
+-let result = flow.run("Input prompt").await?;
+-```
+-
+-### 6.6 Progressive Disclosure Summary
+-
+-| Level | Code | Use Case |
+-|-------|------|----------|
+-| **Simplest** | `Agent::simple("instructions")?` | Quick prototyping |
+-| **Basic** | `Agent::new().instructions(...).build()?` | Most apps |
+-| **With Tools** | `Agent::new()...tool(fn).build()?` | Tool-using agents |
+-| **Team** | `AgentTeam::new().agent(...).build()` | Multi-agent |
+-| **Flows** | `AgentFlow::new().step(...)` | Complex patterns |
+-
+----
+-
+-## 7. CLI Usage
+-
+-### 7.1 Commands
+-
+-```bash
+-# Install CLI
+-cargo install praisonai-cli
+-
+-# Interactive chat
+-praisonai-rust chat
+-
+-# Run from YAML workflow
+-praisonai-rust run workflow.yaml
+-
+-# Single prompt
+-praisonai-rust "What is 2+2?"
+-
+-# With specific model
+-praisonai-rust --model gpt-4o "Explain quantum computing"
+-```
+-
+-### 7.2 CLI Commands Structure
+-
+-| Command | File | Purpose |
+-|---------|------|---------|
+-| `chat` | `commands/chat.rs` | Interactive chat session |
+-| `run` | `commands/run.rs` | Run workflow from YAML |
+-| `prompt` | `commands/prompt.rs` | Single prompt execution |
+-
+-### 7.3 YAML Workflow Format
+-
+-```yaml
+-# agents.yaml
+-agents:
+-  - name: researcher
+-    role: Research Assistant
+-    instructions: Find accurate information
+-    tools:
+-      - web_search
+-  - name: writer
+-    role: Content Writer
+-    instructions: Write clear, engaging content
+-
+-workflow:
+-  - step: research
+-    agent: researcher
+-    task: Research the topic
+-  - step: write
+-    agent: writer
+-    task: Write article based on research
+-```
+-
+----
+-
+-## 8. Extension Points
+-
+-### 8.1 Custom Tools
+-
+-```rust
+-// Using #[tool] macro (recommended)
+-use praisonai::tool;
+-
+-#[tool(description = "Calculate mathematical expressions")]
+-async fn calculate(expression: String) -> String {
+-    // Implementation
+-    format!("Result: {}", expression)
+-}
+-
+-// Manual implementation
+-use praisonai::tools::{Tool, ToolResult};
+-use async_trait::async_trait;
+-
+-struct MyTool;
+-
+-#[async_trait]
+-impl Tool for MyTool {
+-    fn name(&self) -> &str { "my_tool" }
+-    fn description(&self) -> &str { "Does something useful" }
+-    fn parameters_schema(&self) -> serde_json::Value {
+-        serde_json::json!({
+-            "type": "object",
+-            "properties": {
+-                "input": { "type": "string" }
+-            }
+-        })
+-    }
+-    async fn execute(&self, args: serde_json::Value) -> Result<Value> {
+-        Ok(serde_json::json!("Result"))
+-    }
+-}
+-```
+-
+-### 8.2 Custom LLM Providers
+-
+-```rust
+-use praisonai::llm::{LlmProvider, Message, LlmResponse, ToolDefinition};
+-use async_trait::async_trait;
+-
+-struct MyProvider {
+-    api_key: String,
+-    model: String,
+-}
+-
+-#[async_trait]
+-impl LlmProvider for MyProvider {
+-    fn model(&self) -> &str {
+-        &self.model
+-    }
+-    
+-    async fn chat(
+-        &self,
+-        messages: &[Message],
+-        tools: Option<&[ToolDefinition]>,
+-    ) -> Result<LlmResponse> {
+-        // Call your LLM API
+-        todo!()
+-    }
+-}
+-```
+-
+-### 8.3 Custom Memory Adapters
+-
+-```rust
+-use praisonai::memory::{MemoryAdapter, Message};
+-use async_trait::async_trait;
+-
+-struct RedisMemory {
+-    client: redis::Client,
+-}
+-
+-#[async_trait]
+-impl MemoryAdapter for RedisMemory {
+-    async fn store(&mut self, message: Message) -> Result<()> {
+-        // Store in Redis
+-        todo!()
+-    }
+-    async fn history(&self) -> Result<Vec<Message>> {
+-        // Retrieve from Redis
+-        todo!()
+-    }
+-    async fn clear(&mut self) -> Result<()> {
+-        // Clear Redis keys
+-        todo!()
+-    }
+-}
+-```
+-
+----
+-
+-## 9. Development Guidelines
+-
+-### 9.1 Core Principles (MUST)
+-
+-| Principle | Description |
+-|-----------|-------------|
+-| **Trait-driven** | Use traits for all extension points |
+-| **Result everywhere** | All fallible operations return `Result<T, Error>` |
+-| **Async-first** | All I/O is async with tokio |
+-| **Builder pattern** | Complex structs use builders |
+-| **Zero unsafe** | No unsafe code without explicit justification |
+-| **Send + Sync** | All shared types must be thread-safe |
+-
+-### 9.2 Error Handling
+-
+-```rust
+-// Use thiserror for library error types
+-#[derive(Debug, thiserror::Error)]
+-pub enum Error {
+-    #[error("Agent error: {0}")]
+-    Agent(String),
+-    
+-    #[error("LLM error: {0}")]
+-    Llm(String),
+-    
+-    #[error("Tool error: {0}")]
+-    Tool(String),
+-    
+-    #[error("Configuration error: {0}")]
+-    Config(String),
+-    
+-    #[error("IO error: {0}")]
+-    Io(#[from] std::io::Error),
+-    
+-    #[error("JSON error: {0}")]
+-    Json(#[from] serde_json::Error),
+-}
+-
+-// Use anyhow for application code
+-use anyhow::{Context, Result};
+-
+-fn load_config() -> Result<Config> {
+-    let content = fs::read_to_string("config.yaml")
+-        .context("Failed to read config file")?;
+-    Ok(serde_yaml::from_str(&content)?)
+-}
+-```
+-
+-### 9.3 Naming Conventions
+-
+-```rust
+-// Structs: PascalCase
+-pub struct AgentBuilder { }
+-pub struct ToolRegistry { }
+-
+-// Traits: PascalCase, often suffixed
+-pub trait LlmProvider { }
+-pub trait MemoryAdapter { }
+-
+-// Methods: snake_case
+-impl Agent {
+-    pub fn new() -> AgentBuilder { }
+-    pub async fn chat(&self, prompt: &str) -> Result<String> { }
+-    pub async fn start(&self, task: &str) -> Result<String> { }
+-}
+-
+-// Builder methods: snake_case, consume self, return Self
+-impl AgentBuilder {
+-    pub fn name(mut self, name: &str) -> Self { }
+-    pub fn instructions(mut self, inst: &str) -> Self { }
+-    pub fn build(self) -> Result<Agent> { }
+-}
+-
+-// Config structs: Suffix with Config
+-pub struct MemoryConfig { }
+-pub struct ExecutionConfig { }
+-pub struct OutputConfig { }
+-```
+-
+----
+-
+-## 10. Testing
+-
+-### 10.1 Run Tests
+-
+-```bash
+-# All tests
+-cargo test
+-
+-# Specific crate
+-cargo test -p praisonai
+-cargo test -p praisonai-derive
+-cargo test -p praisonai-cli
+-
+-# With output
+-cargo test -- --nocapture
+-
+-# Specific test
+-cargo test test_agent_builder
+-```
+-
+-### 10.2 Test Structure
+-
+-```
+-praisonai/src/
+-├── agent/
+-│   ├── mod.rs
+-│   └── builder.rs
+-├── config.rs       # Inline tests with #[cfg(test)]
+-└── tools/
+-    └── mod.rs      # Inline tests
+-```
+-
+-### 10.3 Example Test
+-
+-```rust
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn test_agent_builder_defaults() {
+-        let agent = Agent::new().build().unwrap();
+-        assert_eq!(agent.name(), "Agent");
+-        assert_eq!(agent.model(), "gpt-4o-mini");
+-    }
+-
+-    #[tokio::test]
+-    async fn test_agent_chat() {
+-        let agent = Agent::new()
+-            .instructions("Be helpful")
+-            .build()
+-            .unwrap();
+-        // Mock the LLM provider for testing
+-    }
+-    
+-    #[test]
+-    fn test_memory_config_builder() {
+-        let config = MemoryConfig::new()
+-            .with_long_term()
+-            .provider("chroma")
+-            .max_messages(50);
+-        
+-        assert!(config.use_long_term);
+-        assert_eq!(config.provider, "chroma");
+-        assert_eq!(config.max_messages, 50);
+-    }
+-}
+-```
+-
+----
+-
+-## 11. Building & Publishing
+-
+-### 11.1 Build Commands
+-
+-```bash
+-# Development build
+-cargo build
+-
+-# Release build (optimized)
+-cargo build --release
+-
+-# Check without building
+-cargo check
+-
+-# Format code
+-cargo fmt
+-
+-# Lint
+-cargo clippy
+-```
+-
+-### 11.2 Publishing to crates.io
+-
+-```bash
+-# Login (one-time)
+-cargo login <API_TOKEN>
+-
+-# Publish in dependency order
+-cargo publish -p praisonai-derive
+-# wait ~1 min
+-cargo publish -p praisonai
+-# wait ~1 min
+-cargo publish -p praisonai-cli
+-```
+-
+-### 11.3 Version Bumping
+-
+-When releasing, update version in ALL crate Cargo.toml files and their cross-references:
+-- `Cargo.toml` (workspace)
+-- `praisonai/Cargo.toml`
+-- `praisonai-derive/Cargo.toml`
+-- `praisonai-cli/Cargo.toml`
+-
+----
+-
+-## 12. CLI Parity Requirement
+-
+-Every feature implemented must have a corresponding CLI representation:
+-
+-```rust
+-// Pattern: If you add an API, add a CLI command
+-// Feature: Agent memory
+-// API: agent.clear_memory().await?
+-// CLI: praisonai-rust memory clear --session <id>
+-```
+-
+-| Feature | API | CLI Equivalent |
+-|---------|-----|----------------|
+-| Chat | `agent.chat(prompt)` | `praisonai-rust chat` |
+-| Run workflow | `team.start(task)` | `praisonai-rust run workflow.yaml` |
+-| Single prompt | `agent.run(task)` | `praisonai-rust "prompt"` |
+-
+----
+-
+-## 13. Verification Checklist
+-
+-For every feature/change, verify:
+-
+-- [ ] **Tests pass**: `cargo test`
+-- [ ] **Clippy clean**: `cargo clippy -- -D warnings`
+-- [ ] **Formatted**: `cargo fmt --check`
+-- [ ] **No heavy imports in core**: Check `praisonai/src/lib.rs`
+-- [ ] **Async-safe**: No blocking operations in async code
+-- [ ] **Multi-agent safe**: Thread-safe with `Send + Sync` bounds
+-- [ ] **CLI works**: `praisonai-rust --help` shows command
+-- [ ] **Docs updated**: Doc comments with examples
+-
+----
+-
+-## 14. Documentation Standards
+-
+-### 14.1 Doc Comments
+-
+-All public APIs must have doc comments with:
+-- Description
+-- Example (runnable with `cargo test --doc`)
+-- Errors section if fallible
+-
+-```rust
+-/// Creates an agent with the given instructions.
+-///
+-/// # Example
+-///
+-/// ```rust,ignore
+-/// use praisonai::Agent;
+-///
+-/// let agent = Agent::simple("Be helpful")?;
+-/// let response = agent.chat("Hello").await?;
+-/// ```
+-///
+-/// # Errors
+-///
+-/// Returns error if LLM provider is unavailable.
+-pub fn simple(instructions: impl Into<String>) -> Result<Self>
+-```
+-
+-### 14.2 Mermaid Diagrams
+-
+-Use two-color scheme for architecture diagrams:
+-- **Dark Red (#8B0000)**: Agents, inputs, outputs
+-- **Teal (#189AB4)**: Tools, utilities
+-
+-```mermaid
+-graph LR
+-    A[Agent]:::agent --> B[Tool]:::tool
+-    B --> C[Result]:::agent
+-    classDef agent fill:#8B0000,color:#fff
+-    classDef tool fill:#189AB4,color:#fff
+-```
+-
+-### 14.3 Beginner-Friendly
+-
+-Documentation should make users feel: *"With just a few lines of code, I can do this!"*
+-
+-```rust
+-// 3 lines to chat with AI
+-let agent = Agent::simple("Be helpful")?;
+-let response = agent.chat("Hello").await?;
+-println!("{}", response);
+-```
+-
+----
+-
+-## 15. Free Core / Paid Upgrade Path
+-
+-Design features so that:
+-
+-| Aspect | Guideline |
+-|--------|------------|
+-| **Core remains free** | Essential agent functionality always open source |
+-| **Clear upgrade path** | Support, cloud, managed services as paid options |
+-| **Reduces friction** | Features reduce production risk, not just add functionality |
+-| **Safe by default** | Simple to adopt, hard to misuse |
+-
+----
+-
+-## 16. Quick Reference
+-
+-### 12.1 Core Imports
+-
+-```rust
+-// Most common
+-use praisonai::{Agent, AgentTeam, tool};
+-
+-// Configuration
+-use praisonai::config::{MemoryConfig, OutputConfig, ExecutionConfig, HooksConfig};
+-
+-// Workflows
+-use praisonai::workflows::{AgentFlow, Route, Parallel, Loop, Repeat, Process, StepResult, WorkflowContext};
+-
+-// Tools
+-use praisonai::tools::{Tool, ToolRegistry, ToolResult, ToolDefinition};
+-
+-// LLM
+-use praisonai::llm::{LlmProvider, LlmConfig, Message, Role, LlmResponse};
+-
+-// Memory
+-use praisonai::memory::{Memory, MemoryAdapter, ConversationHistory};
+-
+-// Errors
+-use praisonai::error::{Error, Result};
+-
+-// Prelude (all common types)
+-use praisonai::prelude::*;
+-```
+-
+-### 12.2 File Locations
+-
+-| What | Where |
+-|------|-------|
+-| Agent struct | `praisonai/src/agent/mod.rs` |
+-| AgentBuilder | `praisonai/src/agent/builder.rs` |
+-| Tool trait | `praisonai/src/tools/mod.rs` |
+-| ToolRegistry | `praisonai/src/tools/mod.rs` |
+-| #[tool] macro | `praisonai-derive/src/lib.rs` |
+-| LlmProvider | `praisonai/src/llm/mod.rs` |
+-| OpenAiProvider | `praisonai/src/llm/mod.rs` |
+-| AgentTeam | `praisonai/src/workflows/mod.rs` |
+-| AgentFlow | `praisonai/src/workflows/mod.rs` |
+-| MemoryConfig | `praisonai/src/config.rs` |
+-| Error types | `praisonai/src/error.rs` |
+-| CLI main | `praisonai-cli/src/main.rs` |
+-| CLI commands | `praisonai-cli/src/commands/` |
+-
+----
+-
+-## 17. Feature Parity with Python SDK
+-
+-Current implementation status tracked in `FEATURE_PARITY_TRACKER.json`.
+-
+-| Feature | Status | Notes |
+-|---------|--------|-------|
+-| Agent (basic) | ✅ Complete | `Agent::new()`, `Agent::simple()` |
+-| Agent.chat() | ✅ Complete | With tool call loop |
+-| Agent.start() | ✅ Complete | Alias for chat |
+-| Agent.run() | ✅ Complete | Alias for chat |
+-| #[tool] macro | ✅ Complete | Proc-macro in derive crate |
+-| ToolRegistry | ✅ Complete | Register, execute, list |
+-| AgentTeam | ✅ Complete | Sequential, Parallel, Hierarchical |
+-| AgentFlow | ✅ Complete | Route, Parallel, Loop, Repeat |
+-| WorkflowContext | ✅ Complete | Variables, results |
+-| Memory | ✅ Basic | In-memory adapter |
+-| MemoryConfig | ✅ Complete | Short-term, long-term, provider |
+-| ExecutionConfig | ✅ Complete | Max iterations, timeout, stream |
+-| OutputConfig | ✅ Complete | Silent, verbose, json, file |
+-| CLI | ✅ Complete | chat, run, prompt commands |
+-| MCP Support | 🔲 Planned | |
+-| RAG/Knowledge | 🔲 Planned | |
+-| Specialized Agents | 🔲 Planned | Audio, Video, Vision |
+-
+----
+-
+-## 18. Environment Variables
+-
+-| Variable | Purpose | Default |
+-|----------|---------|---------|
+-| `OPENAI_API_KEY` | OpenAI API authentication | Required |
+-| `PRAISONAI_MODEL` | Default model | `gpt-4o-mini` |
+-| `PRAISONAI_LOG` | Log level | `info` |
+-| `RUST_LOG` | Tracing log filter | - |
+-
+----
+-
+-## 19. Performance Optimizations
+-
+-The Rust SDK includes several performance optimizations:
+-
+-```toml
+-# Cargo.toml release profile
+-[profile.release]
+-lto = true           # Link-time optimization
+-codegen-units = 1    # Single codegen unit for better optimization
+-strip = true         # Strip debug symbols
+-panic = "abort"      # Abort on panic (smaller binary)
+-```
+-
+----
+-
+-*This document is the source of truth for the PraisonAI Rust SDK architecture and development guidelines.*
+diff --git src/praisonai-ts/.cursorrules src/praisonai-ts/.cursorrules
+deleted file mode 100644
+index 83d863b..0000000
+--- src/praisonai-ts/.cursorrules
++++ /dev/null
+@@ -1,359 +0,0 @@
+-Below is an example **TypeScript/Node.js** folder structure replicating the Python package's layout. Each subfolder matches the Python counterpart (`agent`, `agents`, `knowledge`, etc.). All "LLM" or "litellm" references are replaced by **`aisdk`** usage.
+-
+-Feel free to rename or restructure to suit your project's Node.js conventions.
+-
+----
+-
+-## Folder Structure
+-
+-```
+-praisonai-ts/
+-├── package.json
+-├── tsconfig.json
+-├── src/
+-│   ├── index.ts
+-│   ├── main.ts
+-│   ├── agent/
+-│   │   └── agent.ts
+-│   ├── agents/
+-│   │   ├── agents.ts
+-│   │   └── autoagents.ts
+-│   ├── knowledge/
+-│   │   ├── chunking.ts
+-│   │   └── knowledge.ts
+-│   ├── llm/
+-│   │   └── llm.ts
+-│   ├── memory/
+-│   │   └── memory.ts
+-│   ├── process/
+-│   │   └── process.ts
+-│   ├── task/
+-│   │   └── task.ts
+-│   └── tools/
+-│       ├── README.md
+-│       ├── index.ts
+-│       ├── test.ts
+-│       ├── arxivTools.ts
+-│       ├── calculatorTools.ts
+-│       ├── csvTools.ts
+-│       ├── duckdbTools.ts
+-│       ├── duckduckgoTools.ts
+-│       ├── excelTools.ts
+-│       ├── fileTools.ts
+-│       ├── jsonTools.ts
+-│       ├── newspaperTools.ts
+-│       ├── pandasTools.ts
+-│       ├── pythonTools.ts
+-│       ├── shellTools.ts
+-│       ├── spiderTools.ts
+-│       ├── tools.ts
+-│       ├── wikipediaTools.ts
+-│       ├── xmlTools.ts
+-│       ├── yamlTools.ts
+-│       └── yfinanceTools.ts
+-└── ...
+-```
+-
+-Below is a **high-level table** describing the main files/folders, the classes or functions inside them, their parameters, and return values.
+-
+----
+-
+-| **File / Folder**                 | **Contents**                                                                                                                                                                                                                                                 | **Functions / Classes**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | **Parameters**                                                                                                                                                                                                                                                                                                                                       | **Return**                                                                     | **Purpose**                                                                                                                                                                                                                                                           |
+-|-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+-| **src/index.ts**                  | Main entry point that re-exports key classes/functions                                                                                                                                                                                                       | - Typically re-exports `Agent`, `Agents`, `Task`, etc.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Provides a simple import path for consumers.                                                                                                                                                                                                                           |
+-| **src/main.ts**                   | Equivalent of `main.py`, sets up logging, callbacks, registers display callbacks, and integrates with `aisdk` if needed                                                                                                                                       | - `registerDisplayCallback(type: string, callbackFn, isAsync: boolean): void`<br/>- `executeCallback(type: string, ...args): Promise<void>`<br/>- `displayInteraction(...)`, `displayError(...)`, etc. <br/>- Possibly some global logs array or error logs.                                                                                                                                                                                                                                                                           | Depending on the function, e.g. `registerDisplayCallback` → `(type, fn, isAsync)`                                                                                                                                                                                                                                                                     | Varies by function type. Typically `void` or `Promise<void>`                                                   | Central place for logging and "display callbacks," mirroring the Python approach (prints, error logs, etc.). Uses or references `aisdk` for generating text if needed.                                                                                                 |
+-| **src/agent/agent.ts**            | Contains `Agent` class, mirroring `agent.py`. Handles single-agent logic, possible references to LLM calls via `aisdk`.                                                                                                                                       | - `class Agent`<br/>   - constructor(name: string, role: string, goal: string, ...)<br/>   - `chat(...)`: main method for handling "chat" or LLM calls<br/>   - `achat(...)`: async method, if needed                                                                                                                                                                                                                                                                                         | **constructor**: `(name, role, goal, tools, ... )` etc. <br/>**chat**: `(prompt: string, ...)` <br/>**achat**: `(prompt: string, ...)`                                                                                                                                                                                                                 | `Promise<string>` or `string` for the chat methods.                                                          | Encapsulates a single agent's role, name, and the methods for calling the LLM using `aisdk`. Also may manage context, tools, roles, etc.                                                                                                                               |
+-| **src/agents/agents.ts**          | Contains `PraisonAIAgents` (like `agents.py`). Manages multiple agents, tasks, memory, process type, etc.                                                                                                                                                     | - `class PraisonAIAgents`<br/>   - constructor(agents: Agent[], tasks?: Task[], ...)<br/>   - `addTask(task: Task)`: number<br/>   - `executeTask(taskId: number)`: TaskOutput<br/>   - `runTask(taskId: number)`: void<br/>   - `runAllTasks()`: void<br/>   - `start(...)`: starts them all<br/>   - `getTaskResult(...)`                                                                                                                                         | The constructor takes arrays of `Agent`, optional tasks, manager config, memory config, etc. Other methods take Task IDs.                                                                                                                                                                                                                             | Most methods return `void`, or a `Promise<void>`, or a custom object.                                          | Coordinates multiple agents and tasks in a "manager" style. The top-level orchestrator for tasks and agent interactions.                                                                                                                                               |
+-| **src/agents/autoagents.ts**      | The `AutoAgents` class, an advanced manager that can auto-create tasks/agents from instructions. Uses `aisdk` to parse config.                                                                                                                               | - `class AutoAgents extends PraisonAIAgents`<br/>   - constructor(instructions: string, tools?: any[], ...)<br/>   - `_generateConfig(...)`<br/>   - `_createAgentsAndTasks(...)`<br/>   - `start()`: overrides the parent to handle auto generation<br/>   - etc.                                                                                                                                                                                                                              | Takes user instructions, tools, config (like memory usage, manager LLM, etc.).                                                                                                                                                                                                                                                                       | Typically `Promise<object>` or `void` for the `start()` method.                                               | High-level convenience for automatically generating agent/task configuration from user instructions.                                                                                                                              |
+-| **src/knowledge/chunking.ts**     | `Chunking` class for text chunking. Similar logic to the Python version.                                                                                                                                                                                     | - `class Chunking`<br/>   - constructor(chunkerType: string, ... )<br/>   - `chunk(text: string | string[], addContext: boolean, contextParams: any): Chunk[]`<br/>   - Possibly `_get_overlap_refinery(...)`, etc.                                                                                                                                                                                                                                                                     | Similar to Python (chunkerType, chunkSize, etc.).                                                                                                                                                                                                                                                                                                     | Returns an array of chunked text or objects describing the chunk.                                             | Manages chunking text for memory or knowledge base usage (like large documents).                                                                                                                                               |
+-| **src/knowledge/knowledge.ts**    | `Knowledge` class for storing & retrieving data from memory, chunking, vector DB, etc.                                                                                                                                                                       | - `class Knowledge`<br/>   - constructor(config: any, verbose?: number)<br/>   - `store(content: string, userId?: string, ...): any`<br/>   - `search(query: string, ...): any`<br/>   - `deleteAll(...)`: etc.                                                                                                                                                                                                                                                                                 | Takes a config object for local or external DB. Methods get or store docs, do RAG searching, etc.                                                                                                                                                                                                                                                    | Return types typically objects or arrays.                                                                     | Central interface to handle knowledge storage, chunking, retrieval, e.g. vector store, RAG.                                                                                                                                      |
+-| **src/llm/llm.ts**                | `LLM` class referencing **`aisdk`** instead of `litellm`. Basic usage of `generateText` or `streamText`.                                                                                                                                                       | - `class LLM`<br/>   - constructor(options: { model: string, apiKey?: string, ... })<br/>   - `response(prompt: string, ...): Promise<string>` (calls `aisdk.generateText`)<br/>   - possibly `streamResponse(...)` if needed                                                                                                                              | `model, prompt, temperature, ...`                                                                                                                                                                                                                                                                                                                  | `Promise<string>` for final text.                                                                             | The bridging layer between your code and `aisdk`, so `Agent` can call `LLM.response(...)`.                                                                                                                                      |
+-| **src/memory/memory.ts**          | `Memory` class for short-term or long-term memory references, entity memory, user memory, etc.                                                                                                                                                              | - `class Memory`<br/>   - constructor(config: MemoryConfig, verbose?: number)<br/>   - `storeShortTerm(...)`, `storeLongTerm(...)`, `searchShortTerm(...)`, etc.<br/>   - `buildContextForTask(...)`                                                                                                                                                                                                                                                    | Varies, e.g. `(text: string, metadata?: any)`                                                                                                                                                                                                                                                                                                       | Typically `void` or some object referencing stored docs.                                                      | Takes a config describing how/where memory is stored: local DB, RAG, or `aisdk` embeddings.                                                                                                                                     |
+-| **src/process/process.ts**        | `Process` class that handles sequential or workflow processes between tasks.                                                                                                                                                                                | - `class Process`<br/>   - constructor(tasks: Map<number, Task>, agents: Agent[], ... )<br/>   - `sequential()`, `workflow()`, `hierarchical()`, etc.                                                                                                                                                                                                                                                                                                     | Receives tasks, agents, process type.                                                                                                                                                                                                                                                                                                               | Returns an iterator or array describing the next tasks to run.                                               | Logic for ordering tasks in "sequential", "hierarchical", or "workflow" modes.                                                                                                                                                   |
+-| **src/task/task.ts**              | `Task` class for describing a single piece of work, the agent assigned, context, etc.                                                                                                                                                                       | - `class Task`<br/>   - constructor(description: string, expectedOutput?: string, ... )<br/>   - `executeCallback(taskOutput: TaskOutput)`, `storeInMemory(...)`, etc.                                                                                                                                                                                                                                                                                  | The constructor has many options: `(description, expectedOutput, agent, tools, ...)`.                                                                                                                                                                                                                                                                 | Methods return `void`, or custom objects.                                                                     | Encapsulates a single unit of work, references an agent, has optional callback, memory usage, etc.                                                                                                                               |
+-| **src/tools/README.md**           | Short README describing how to write "tools" in JS/TS.                                                                                                                                                                                                      | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Provides docs for tool developers.                                                                                                                                                                                                                                      |
+-| **src/tools/index.ts**            | Entry point that re-exports tool functions (like `internetSearch`, `getArxivPaper`, etc.)                                                                                                                        | - Possibly a map of `functionName -> import`<br/> - `import * as calculatorTools from './calculatorTools'`, etc.                                                                                                                                                                                                                                                                                                                                    | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Simplifies import of tools (e.g. `import { getArticle } from "praisonai/tools"`).                                                                                                                                               |
+-| **src/tools/test.ts**             | Script for running each tool's internal test or example.                                                                                                                                                                                                   | - Typically a script that `import ... from './someTool.ts'` then tries them.                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Quick local tests.                                                                                                                                                                                                                                                      |
+-| **src/tools/arxivTools.ts**       | Example "arxiv_tools.py" logic in TS. Searching arXiv, returning results.                                                                                                                                                                                   | - `function searchArxiv(query: string, ...): Promise<any[]>`<br/> - `function getArxivPaper(id: string): Promise<any>` etc.                                                                                                                                                                                                                                                                                                                                                                   | `(query, maxResults=10, ... )`                                                                                                                                                                                                                                                                                                                     | `Promise<ArxivPaper[]>` or something like that.                                                               | Tools for searching and retrieving from arXiv.                                                                                                                                                                                                                          |
+-
+----
+-
+-### Notes on `aisdk` Integration
+-
+-1. In the Python code, many calls like `litellm` or `OpenAI(api_key=...)` appear. In **Node**, replace that with something like:
+-   ```ts
+-   import { generateText } from "aisdk";
+-
+-   async function callLLM(prompt: string) {
+-     const { text } = await generateText({
+-       model: "gpt-4o-mini",
+-       prompt,
+-       // other config like temperature, maxTokens, etc.
+-     });
+-     return text;
+-   }
+-   ```
+-2. The `LLM` class in `llm.ts` can wrap `generateText` calls:
+-   ```ts
+-   import { generateText } from "aisdk";
+-
+-   export class LLM {
+-     model: string;
+-
+-     constructor(model: string) {
+-       this.model = model;
+-     }
+-
+-     async response(prompt: string, temperature=0.7): Promise<string> {
+-       const { text } = await generateText({
+-         model: this.model,
+-         prompt,
+-         temperature
+-       });
+-       return text;
+-     }
+-   }
+-   ```
+-
+-3. Agents or tasks can reference the `LLM` instance or call `aisdk` directly.
+-
+----
+-
+-### Summary
+-
+-- **Each folder** in `praisonaiagents/` is mapped to a corresponding **subfolder in TypeScript**.
+-- **Classes** or **functions** mirror the Python classes, with the same constructor parameters and method signatures in a TypeScript style.
+-- **Return types** are changed from Python style (`dict`, `list`) to TypeScript style (`object`, `Record<string,any>`, `Promise<void>`, etc.).
+-- **Use `aisdk`** in place of `litellm` / `openai`.
+-- **Tool files** replicate exactly what the Python code does, but in TypeScript (e.g., `arxivTools.ts`, `calculatorTools.ts`, etc.).
+-- **Add any third-party TS libs** needed (`node-fetch`, `cheerio`, `duckdb`, `yaml`, `xml2js`, etc.).
+-
+-This gives a **1-to-1** replication of the Python package's structure, now in a Node/TypeScript environment with **aisdk** for large language model calls.
+-
+-
+-Let me provide a detailed breakdown of the PraisonAI Agents python library based on the code.
+-Need to build the same for TypeScript.
+-
+-# 1. Directory Structure Overview
+-
+-```
+-praisonai-python/
+-├── __init__.py           # Package initialization, exports main components
+-├── main.py              # Core functionality, display handlers
+-├── agent/               # Individual agent functionality
+-├── agents/              # Multi-agent management
+-├── knowledge/           # Knowledge base and chunking
+-├── llm/                # Language model interface
+-├── memory/             # Memory management
+-├── process/            # Process execution handling
+-├── task/              # Task definition and handling
+-└── tools/             # Various utility tools
+-```
+-
+-# 2. Main Components
+-
+-## a. Core Agent Classes
+-- `Agent`: Individual AI agent with specific capabilities
+-- `PraisonAIAgents`: Manager class for multiple agents
+-- `AutoAgents`: Automatic agent creation and management
+-- `Task`: Task definition and execution
+-- `Tools`: Utility functions and capabilities
+-
+-## b. Key Functionalities
+-1. Task Management
+-2. Memory Management
+-3. Knowledge Base
+-4. LLM Integration
+-5. Process Control
+-6. Tool Integration
+-
+-# 3. Key Classes & Functions
+-
+-## 3.1 PraisonAIAgents Class
+-Main class for managing multiple agents.
+-
+-```python
+-class PraisonAIAgents:
+-    def __init__(self, 
+-        agents,               # List of agents
+-        tasks=None,          # List of tasks
+-        verbose=0,           # Verbosity level
+-        completion_checker=None, # Custom completion checker
+-        max_retries=5,       # Maximum retry attempts
+-        process="sequential", # Process type
+-        manager_llm=None,    # LLM model for management
+-        memory=False,        # Enable memory
+-        memory_config=None,  # Memory configuration
+-        embedder=None,       # Custom embedder
+-        user_id=None,        # User identifier
+-        max_iter=10          # Maximum iterations
+-    )
+-```
+-
+-## 3.2 Task Class
+-Defines individual tasks for agents.
+-
+-```python
+-class Task:
+-    def __init__(self,
+-        description: str,    # Task description
+-        expected_output: str = None,  # Expected output
+-        agent: Agent = None,  # Assigned agent
+-        name: str = None,    # Task name
+-        tools: List = None,  # Available tools
+-        context: List = None,  # Task context
+-        async_execution: bool = False,  # Async execution
+-        config: Dict = None,  # Configuration
+-        output_file: str = None,  # Output file path
+-        output_json: bool = False,  # JSON output flag
+-        output_pydantic: bool = False,  # Pydantic output flag
+-        callback: Callable = None,  # Callback function
+-        status: str = "not started",  # Task status
+-        result: TaskOutput = None,  # Task result
+-        create_directory: bool = False,  # Create output directory
+-        id: int = None,      # Task ID
+-        images: List[str] = None,  # Image paths
+-        next_tasks: List[str] = None,  # Next tasks
+-        task_type: str = "task",  # Task type
+-        condition: Dict = None,  # Task conditions
+-        is_start: bool = False,  # Start task flag
+-        loop_state: Dict = None,  # Loop state
+-        memory=None,         # Memory instance
+-        quality_check: bool = True,  # Enable quality check
+-        input_file: str = None,  # Input file path
+-        rerun: bool = False  # Allow task rerun
+-    )
+-```
+-
+-## 3.3 Memory Management
+-
+-```python
+-class Memory:
+-    def __init__(self, 
+-        config: Dict[str, Any],  # Memory configuration
+-        verbose: int = 0         # Verbosity level
+-    )
+-
+-    def store_long_term(self,
+-        text: str,              # Text to store
+-        metadata: Dict = None,   # Additional metadata
+-        completeness: float = None,  # Completeness score
+-        relevance: float = None,     # Relevance score
+-        clarity: float = None,       # Clarity score
+-        accuracy: float = None,      # Accuracy score
+-        weights: Dict = None,        # Score weights
+-        evaluator_quality: float = None  # Overall quality
+-    )
+-```
+-
+-# 4. Tools Library
+-
+-## 4.1 Available Tools Categories
+-
+-1. **File Operations**
+-   - CSV Tools
+-   - Excel Tools
+-   - JSON Tools
+-   - YAML Tools
+-   - XML Tools
+-   - File Tools
+-
+-2. **Web & Data**
+-   - ArXiv Tools
+-   - Wikipedia Tools
+-   - DuckDuckGo Tools
+-   - Spider Tools
+-   - Newspaper Tools
+-
+-3. **Data Analysis**
+-   - Pandas Tools
+-   - DuckDB Tools
+-   - Calculator Tools
+-
+-4. **System & Development**
+-   - Shell Tools
+-   - Python Tools
+-
+-5. **Financial**
+-   - YFinance Tools
+-
+-## 4.2 Example Tool Class (YFinanceTools)
+-
+-```python
+-class YFinanceTools:
+-    def get_stock_price(self, symbol: str) -> Dict[str, float]:
+-        """Get current stock price and metrics"""
+-        
+-    def get_stock_info(self, symbol: str) -> Dict:
+-        """Get detailed stock information"""
+-        
+-    def get_historical_data(self,
+-        symbol: str,
+-        period: str = "1y",
+-        interval: str = "1d",
+-        start: Optional[datetime] = None,
+-        end: Optional[datetime] = None
+-    ) -> List[Dict[str, Any]]:
+-        """Get historical price data"""
+-```
+-
+-# 5. Configuration
+-
+-## 5.1 Memory Configuration Example
+-```python
+-memory_config = {
+-    "provider": "rag",     # Memory provider type
+-    "use_embedding": True,  # Use embeddings
+-    "storage": {
+-        "type": "sqlite",
+-        "path": "./.praison/memory.db"
+-    },
+-    "rag_db_path": "./.praison/chroma_db"
+-}
+-```
+-
+-## 5.2 Process Types
+-- "sequential": Tasks execute in sequence
+-- "workflow": Tasks execute based on workflow rules
+-- "hierarchical": Tasks execute in hierarchical order
+-
+-# 6. Output Formats
+-
+-## 6.1 TaskOutput
+-```python
+-class TaskOutput(BaseModel):
+-    description: str
+-    summary: Optional[str]
+-    raw: str
+-    pydantic: Optional[BaseModel]
+-    json_dict: Optional[Dict[str, Any]]
+-    agent: str
+-    output_format: Literal["RAW", "JSON", "Pydantic"]
+-```
+-
+-# 7. Task Types
+-1. Regular Task
+-2. Decision Task
+-3. Loop Task
+-4. Workflow Task
+-
+-Each task type has specific behaviors and attributes for different use cases.
+-
+-# 8. Error Handling
+-
+-The library includes comprehensive error handling with:
+-- Error logging
+-- Retry mechanisms
+-- Fallback strategies
+-- Error display functions
+-
+-# 9. Display Functions
+-
+-```python
+-def display_interaction(message, response, markdown=True)
+-def display_self_reflection(message: str)
+-def display_instruction(message: str)
+-def display_tool_call(message: str)
+-def display_error(message: str)
+-def display_generating(content: str)
+-```
+diff --git src/praisonai-ts/.windsurfrules src/praisonai-ts/.windsurfrules
+deleted file mode 100644
+index 83d863b..0000000
+--- src/praisonai-ts/.windsurfrules
++++ /dev/null
+@@ -1,359 +0,0 @@
+-Below is an example **TypeScript/Node.js** folder structure replicating the Python package's layout. Each subfolder matches the Python counterpart (`agent`, `agents`, `knowledge`, etc.). All "LLM" or "litellm" references are replaced by **`aisdk`** usage.
+-
+-Feel free to rename or restructure to suit your project's Node.js conventions.
+-
+----
+-
+-## Folder Structure
+-
+-```
+-praisonai-ts/
+-├── package.json
+-├── tsconfig.json
+-├── src/
+-│   ├── index.ts
+-│   ├── main.ts
+-│   ├── agent/
+-│   │   └── agent.ts
+-│   ├── agents/
+-│   │   ├── agents.ts
+-│   │   └── autoagents.ts
+-│   ├── knowledge/
+-│   │   ├── chunking.ts
+-│   │   └── knowledge.ts
+-│   ├── llm/
+-│   │   └── llm.ts
+-│   ├── memory/
+-│   │   └── memory.ts
+-│   ├── process/
+-│   │   └── process.ts
+-│   ├── task/
+-│   │   └── task.ts
+-│   └── tools/
+-│       ├── README.md
+-│       ├── index.ts
+-│       ├── test.ts
+-│       ├── arxivTools.ts
+-│       ├── calculatorTools.ts
+-│       ├── csvTools.ts
+-│       ├── duckdbTools.ts
+-│       ├── duckduckgoTools.ts
+-│       ├── excelTools.ts
+-│       ├── fileTools.ts
+-│       ├── jsonTools.ts
+-│       ├── newspaperTools.ts
+-│       ├── pandasTools.ts
+-│       ├── pythonTools.ts
+-│       ├── shellTools.ts
+-│       ├── spiderTools.ts
+-│       ├── tools.ts
+-│       ├── wikipediaTools.ts
+-│       ├── xmlTools.ts
+-│       ├── yamlTools.ts
+-│       └── yfinanceTools.ts
+-└── ...
+-```
+-
+-Below is a **high-level table** describing the main files/folders, the classes or functions inside them, their parameters, and return values.
+-
+----
+-
+-| **File / Folder**                 | **Contents**                                                                                                                                                                                                                                                 | **Functions / Classes**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | **Parameters**                                                                                                                                                                                                                                                                                                                                       | **Return**                                                                     | **Purpose**                                                                                                                                                                                                                                                           |
+-|-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+-| **src/index.ts**                  | Main entry point that re-exports key classes/functions                                                                                                                                                                                                       | - Typically re-exports `Agent`, `Agents`, `Task`, etc.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Provides a simple import path for consumers.                                                                                                                                                                                                                           |
+-| **src/main.ts**                   | Equivalent of `main.py`, sets up logging, callbacks, registers display callbacks, and integrates with `aisdk` if needed                                                                                                                                       | - `registerDisplayCallback(type: string, callbackFn, isAsync: boolean): void`<br/>- `executeCallback(type: string, ...args): Promise<void>`<br/>- `displayInteraction(...)`, `displayError(...)`, etc. <br/>- Possibly some global logs array or error logs.                                                                                                                                                                                                                                                                           | Depending on the function, e.g. `registerDisplayCallback` → `(type, fn, isAsync)`                                                                                                                                                                                                                                                                     | Varies by function type. Typically `void` or `Promise<void>`                                                   | Central place for logging and "display callbacks," mirroring the Python approach (prints, error logs, etc.). Uses or references `aisdk` for generating text if needed.                                                                                                 |
+-| **src/agent/agent.ts**            | Contains `Agent` class, mirroring `agent.py`. Handles single-agent logic, possible references to LLM calls via `aisdk`.                                                                                                                                       | - `class Agent`<br/>   - constructor(name: string, role: string, goal: string, ...)<br/>   - `chat(...)`: main method for handling "chat" or LLM calls<br/>   - `achat(...)`: async method, if needed                                                                                                                                                                                                                                                                                         | **constructor**: `(name, role, goal, tools, ... )` etc. <br/>**chat**: `(prompt: string, ...)` <br/>**achat**: `(prompt: string, ...)`                                                                                                                                                                                                                 | `Promise<string>` or `string` for the chat methods.                                                          | Encapsulates a single agent's role, name, and the methods for calling the LLM using `aisdk`. Also may manage context, tools, roles, etc.                                                                                                                               |
+-| **src/agents/agents.ts**          | Contains `PraisonAIAgents` (like `agents.py`). Manages multiple agents, tasks, memory, process type, etc.                                                                                                                                                     | - `class PraisonAIAgents`<br/>   - constructor(agents: Agent[], tasks?: Task[], ...)<br/>   - `addTask(task: Task)`: number<br/>   - `executeTask(taskId: number)`: TaskOutput<br/>   - `runTask(taskId: number)`: void<br/>   - `runAllTasks()`: void<br/>   - `start(...)`: starts them all<br/>   - `getTaskResult(...)`                                                                                                                                         | The constructor takes arrays of `Agent`, optional tasks, manager config, memory config, etc. Other methods take Task IDs.                                                                                                                                                                                                                             | Most methods return `void`, or a `Promise<void>`, or a custom object.                                          | Coordinates multiple agents and tasks in a "manager" style. The top-level orchestrator for tasks and agent interactions.                                                                                                                                               |
+-| **src/agents/autoagents.ts**      | The `AutoAgents` class, an advanced manager that can auto-create tasks/agents from instructions. Uses `aisdk` to parse config.                                                                                                                               | - `class AutoAgents extends PraisonAIAgents`<br/>   - constructor(instructions: string, tools?: any[], ...)<br/>   - `_generateConfig(...)`<br/>   - `_createAgentsAndTasks(...)`<br/>   - `start()`: overrides the parent to handle auto generation<br/>   - etc.                                                                                                                                                                                                                              | Takes user instructions, tools, config (like memory usage, manager LLM, etc.).                                                                                                                                                                                                                                                                       | Typically `Promise<object>` or `void` for the `start()` method.                                               | High-level convenience for automatically generating agent/task configuration from user instructions.                                                                                                                              |
+-| **src/knowledge/chunking.ts**     | `Chunking` class for text chunking. Similar logic to the Python version.                                                                                                                                                                                     | - `class Chunking`<br/>   - constructor(chunkerType: string, ... )<br/>   - `chunk(text: string | string[], addContext: boolean, contextParams: any): Chunk[]`<br/>   - Possibly `_get_overlap_refinery(...)`, etc.                                                                                                                                                                                                                                                                     | Similar to Python (chunkerType, chunkSize, etc.).                                                                                                                                                                                                                                                                                                     | Returns an array of chunked text or objects describing the chunk.                                             | Manages chunking text for memory or knowledge base usage (like large documents).                                                                                                                                               |
+-| **src/knowledge/knowledge.ts**    | `Knowledge` class for storing & retrieving data from memory, chunking, vector DB, etc.                                                                                                                                                                       | - `class Knowledge`<br/>   - constructor(config: any, verbose?: number)<br/>   - `store(content: string, userId?: string, ...): any`<br/>   - `search(query: string, ...): any`<br/>   - `deleteAll(...)`: etc.                                                                                                                                                                                                                                                                                 | Takes a config object for local or external DB. Methods get or store docs, do RAG searching, etc.                                                                                                                                                                                                                                                    | Return types typically objects or arrays.                                                                     | Central interface to handle knowledge storage, chunking, retrieval, e.g. vector store, RAG.                                                                                                                                      |
+-| **src/llm/llm.ts**                | `LLM` class referencing **`aisdk`** instead of `litellm`. Basic usage of `generateText` or `streamText`.                                                                                                                                                       | - `class LLM`<br/>   - constructor(options: { model: string, apiKey?: string, ... })<br/>   - `response(prompt: string, ...): Promise<string>` (calls `aisdk.generateText`)<br/>   - possibly `streamResponse(...)` if needed                                                                                                                              | `model, prompt, temperature, ...`                                                                                                                                                                                                                                                                                                                  | `Promise<string>` for final text.                                                                             | The bridging layer between your code and `aisdk`, so `Agent` can call `LLM.response(...)`.                                                                                                                                      |
+-| **src/memory/memory.ts**          | `Memory` class for short-term or long-term memory references, entity memory, user memory, etc.                                                                                                                                                              | - `class Memory`<br/>   - constructor(config: MemoryConfig, verbose?: number)<br/>   - `storeShortTerm(...)`, `storeLongTerm(...)`, `searchShortTerm(...)`, etc.<br/>   - `buildContextForTask(...)`                                                                                                                                                                                                                                                    | Varies, e.g. `(text: string, metadata?: any)`                                                                                                                                                                                                                                                                                                       | Typically `void` or some object referencing stored docs.                                                      | Takes a config describing how/where memory is stored: local DB, RAG, or `aisdk` embeddings.                                                                                                                                     |
+-| **src/process/process.ts**        | `Process` class that handles sequential or workflow processes between tasks.                                                                                                                                                                                | - `class Process`<br/>   - constructor(tasks: Map<number, Task>, agents: Agent[], ... )<br/>   - `sequential()`, `workflow()`, `hierarchical()`, etc.                                                                                                                                                                                                                                                                                                     | Receives tasks, agents, process type.                                                                                                                                                                                                                                                                                                               | Returns an iterator or array describing the next tasks to run.                                               | Logic for ordering tasks in "sequential", "hierarchical", or "workflow" modes.                                                                                                                                                   |
+-| **src/task/task.ts**              | `Task` class for describing a single piece of work, the agent assigned, context, etc.                                                                                                                                                                       | - `class Task`<br/>   - constructor(description: string, expectedOutput?: string, ... )<br/>   - `executeCallback(taskOutput: TaskOutput)`, `storeInMemory(...)`, etc.                                                                                                                                                                                                                                                                                  | The constructor has many options: `(description, expectedOutput, agent, tools, ...)`.                                                                                                                                                                                                                                                                 | Methods return `void`, or custom objects.                                                                     | Encapsulates a single unit of work, references an agent, has optional callback, memory usage, etc.                                                                                                                               |
+-| **src/tools/README.md**           | Short README describing how to write "tools" in JS/TS.                                                                                                                                                                                                      | -                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Provides docs for tool developers.                                                                                                                                                                                                                                      |
+-| **src/tools/index.ts**            | Entry point that re-exports tool functions (like `internetSearch`, `getArxivPaper`, etc.)                                                                                                                        | - Possibly a map of `functionName -> import`<br/> - `import * as calculatorTools from './calculatorTools'`, etc.                                                                                                                                                                                                                                                                                                                                    | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Simplifies import of tools (e.g. `import { getArticle } from "praisonai/tools"`).                                                                                                                                               |
+-| **src/tools/test.ts**             | Script for running each tool's internal test or example.                                                                                                                                                                                                   | - Typically a script that `import ... from './someTool.ts'` then tries them.                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                                                                                                                                                                     | -                                                                              | Quick local tests.                                                                                                                                                                                                                                                      |
+-| **src/tools/arxivTools.ts**       | Example "arxiv_tools.py" logic in TS. Searching arXiv, returning results.                                                                                                                                                                                   | - `function searchArxiv(query: string, ...): Promise<any[]>`<br/> - `function getArxivPaper(id: string): Promise<any>` etc.                                                                                                                                                                                                                                                                                                                                                                   | `(query, maxResults=10, ... )`                                                                                                                                                                                                                                                                                                                     | `Promise<ArxivPaper[]>` or something like that.                                                               | Tools for searching and retrieving from arXiv.                                                                                                                                                                                                                          |
+-
+----
+-
+-### Notes on `aisdk` Integration
+-
+-1. In the Python code, many calls like `litellm` or `OpenAI(api_key=...)` appear. In **Node**, replace that with something like:
+-   ```ts
+-   import { generateText } from "aisdk";
+-
+-   async function callLLM(prompt: string) {
+-     const { text } = await generateText({
+-       model: "gpt-4o-mini",
+-       prompt,
+-       // other config like temperature, maxTokens, etc.
+-     });
+-     return text;
+-   }
+-   ```
+-2. The `LLM` class in `llm.ts` can wrap `generateText` calls:
+-   ```ts
+-   import { generateText } from "aisdk";
+-
+-   export class LLM {
+-     model: string;
+-
+-     constructor(model: string) {
+-       this.model = model;
+-     }
+-
+-     async response(prompt: string, temperature=0.7): Promise<string> {
+-       const { text } = await generateText({
+-         model: this.model,
+-         prompt,
+-         temperature
+-       });
+-       return text;
+-     }
+-   }
+-   ```
+-
+-3. Agents or tasks can reference the `LLM` instance or call `aisdk` directly.
+-
+----
+-
+-### Summary
+-
+-- **Each folder** in `praisonaiagents/` is mapped to a corresponding **subfolder in TypeScript**.
+-- **Classes** or **functions** mirror the Python classes, with the same constructor parameters and method signatures in a TypeScript style.
+-- **Return types** are changed from Python style (`dict`, `list`) to TypeScript style (`object`, `Record<string,any>`, `Promise<void>`, etc.).
+-- **Use `aisdk`** in place of `litellm` / `openai`.
+-- **Tool files** replicate exactly what the Python code does, but in TypeScript (e.g., `arxivTools.ts`, `calculatorTools.ts`, etc.).
+-- **Add any third-party TS libs** needed (`node-fetch`, `cheerio`, `duckdb`, `yaml`, `xml2js`, etc.).
+-
+-This gives a **1-to-1** replication of the Python package's structure, now in a Node/TypeScript environment with **aisdk** for large language model calls.
+-
+-
+-Let me provide a detailed breakdown of the PraisonAI Agents python library based on the code.
+-Need to build the same for TypeScript.
+-
+-# 1. Directory Structure Overview
+-
+-```
+-praisonai-python/
+-├── __init__.py           # Package initialization, exports main components
+-├── main.py              # Core functionality, display handlers
+-├── agent/               # Individual agent functionality
+-├── agents/              # Multi-agent management
+-├── knowledge/           # Knowledge base and chunking
+-├── llm/                # Language model interface
+-├── memory/             # Memory management
+-├── process/            # Process execution handling
+-├── task/              # Task definition and handling
+-└── tools/             # Various utility tools
+-```
+-
+-# 2. Main Components
+-
+-## a. Core Agent Classes
+-- `Agent`: Individual AI agent with specific capabilities
+-- `PraisonAIAgents`: Manager class for multiple agents
+-- `AutoAgents`: Automatic agent creation and management
+-- `Task`: Task definition and execution
+-- `Tools`: Utility functions and capabilities
+-
+-## b. Key Functionalities
+-1. Task Management
+-2. Memory Management
+-3. Knowledge Base
+-4. LLM Integration
+-5. Process Control
+-6. Tool Integration
+-
+-# 3. Key Classes & Functions
+-
+-## 3.1 PraisonAIAgents Class
+-Main class for managing multiple agents.
+-
+-```python
+-class PraisonAIAgents:
+-    def __init__(self, 
+-        agents,               # List of agents
+-        tasks=None,          # List of tasks
+-        verbose=0,           # Verbosity level
+-        completion_checker=None, # Custom completion checker
+-        max_retries=5,       # Maximum retry attempts
+-        process="sequential", # Process type
+-        manager_llm=None,    # LLM model for management
+-        memory=False,        # Enable memory
+-        memory_config=None,  # Memory configuration
+-        embedder=None,       # Custom embedder
+-        user_id=None,        # User identifier
+-        max_iter=10          # Maximum iterations
+-    )
+-```
+-
+-## 3.2 Task Class
+-Defines individual tasks for agents.
+-
+-```python
+-class Task:
+-    def __init__(self,
+-        description: str,    # Task description
+-        expected_output: str = None,  # Expected output
+-        agent: Agent = None,  # Assigned agent
+-        name: str = None,    # Task name
+-        tools: List = None,  # Available tools
+-        context: List = None,  # Task context
+-        async_execution: bool = False,  # Async execution
+-        config: Dict = None,  # Configuration
+-        output_file: str = None,  # Output file path
+-        output_json: bool = False,  # JSON output flag
+-        output_pydantic: bool = False,  # Pydantic output flag
+-        callback: Callable = None,  # Callback function
+-        status: str = "not started",  # Task status
+-        result: TaskOutput = None,  # Task result
+-        create_directory: bool = False,  # Create output directory
+-        id: int = None,      # Task ID
+-        images: List[str] = None,  # Image paths
+-        next_tasks: List[str] = None,  # Next tasks
+-        task_type: str = "task",  # Task type
+-        condition: Dict = None,  # Task conditions
+-        is_start: bool = False,  # Start task flag
+-        loop_state: Dict = None,  # Loop state
+-        memory=None,         # Memory instance
+-        quality_check: bool = True,  # Enable quality check
+-        input_file: str = None,  # Input file path
+-        rerun: bool = False  # Allow task rerun
+-    )
+-```
+-
+-## 3.3 Memory Management
+-
+-```python
+-class Memory:
+-    def __init__(self, 
+-        config: Dict[str, Any],  # Memory configuration
+-        verbose: int = 0         # Verbosity level
+-    )
+-
+-    def store_long_term(self,
+-        text: str,              # Text to store
+-        metadata: Dict = None,   # Additional metadata
+-        completeness: float = None,  # Completeness score
+-        relevance: float = None,     # Relevance score
+-        clarity: float = None,       # Clarity score
+-        accuracy: float = None,      # Accuracy score
+-        weights: Dict = None,        # Score weights
+-        evaluator_quality: float = None  # Overall quality
+-    )
+-```
+-
+-# 4. Tools Library
+-
+-## 4.1 Available Tools Categories
+-
+-1. **File Operations**
+-   - CSV Tools
+-   - Excel Tools
+-   - JSON Tools
+-   - YAML Tools
+-   - XML Tools
+-   - File Tools
+-
+-2. **Web & Data**
+-   - ArXiv Tools
+-   - Wikipedia Tools
+-   - DuckDuckGo Tools
+-   - Spider Tools
+-   - Newspaper Tools
+-
+-3. **Data Analysis**
+-   - Pandas Tools
+-   - DuckDB Tools
+-   - Calculator Tools
+-
+-4. **System & Development**
+-   - Shell Tools
+-   - Python Tools
+-
+-5. **Financial**
+-   - YFinance Tools
+-
+-## 4.2 Example Tool Class (YFinanceTools)
+-
+-```python
+-class YFinanceTools:
+-    def get_stock_price(self, symbol: str) -> Dict[str, float]:
+-        """Get current stock price and metrics"""
+-        
+-    def get_stock_info(self, symbol: str) -> Dict:
+-        """Get detailed stock information"""
+-        
+-    def get_historical_data(self,
+-        symbol: str,
+-        period: str = "1y",
+-        interval: str = "1d",
+-        start: Optional[datetime] = None,
+-        end: Optional[datetime] = None
+-    ) -> List[Dict[str, Any]]:
+-        """Get historical price data"""
+-```
+-
+-# 5. Configuration
+-
+-## 5.1 Memory Configuration Example
+-```python
+-memory_config = {
+-    "provider": "rag",     # Memory provider type
+-    "use_embedding": True,  # Use embeddings
+-    "storage": {
+-        "type": "sqlite",
+-        "path": "./.praison/memory.db"
+-    },
+-    "rag_db_path": "./.praison/chroma_db"
+-}
+-```
+-
+-## 5.2 Process Types
+-- "sequential": Tasks execute in sequence
+-- "workflow": Tasks execute based on workflow rules
+-- "hierarchical": Tasks execute in hierarchical order
+-
+-# 6. Output Formats
+-
+-## 6.1 TaskOutput
+-```python
+-class TaskOutput(BaseModel):
+-    description: str
+-    summary: Optional[str]
+-    raw: str
+-    pydantic: Optional[BaseModel]
+-    json_dict: Optional[Dict[str, Any]]
+-    agent: str
+-    output_format: Literal["RAW", "JSON", "Pydantic"]
+-```
+-
+-# 7. Task Types
+-1. Regular Task
+-2. Decision Task
+-3. Loop Task
+-4. Workflow Task
+-
+-Each task type has specific behaviors and attributes for different use cases.
+-
+-# 8. Error Handling
+-
+-The library includes comprehensive error handling with:
+-- Error logging
+-- Retry mechanisms
+-- Fallback strategies
+-- Error display functions
+-
+-# 9. Display Functions
+-
+-```python
+-def display_interaction(message, response, markdown=True)
+-def display_self_reflection(message: str)
+-def display_instruction(message: str)
+-def display_tool_call(message: str)
+-def display_error(message: str)
+-def display_generating(content: str)
+-```
+diff --git src/praisonai-ts/AGENTS.md src/praisonai-ts/AGENTS.md
+deleted file mode 100644
+index 47a2da4..0000000
+--- src/praisonai-ts/AGENTS.md
++++ /dev/null
+@@ -1,955 +0,0 @@
+-# AGENTS.md - PraisonAI TypeScript SDK Comprehensive Guide
+-
+-> **For AI Agents and Developers**: This document provides the complete context needed to work with the PraisonAI TypeScript SDK, including design principles, architecture, repository structure, and implementation guidelines.
+-
+----
+-
+-## 1. What is PraisonAI TypeScript?
+-
+-PraisonAI TypeScript is a **high-performance, agentic AI framework** for Node.js/JavaScript, designed for building production-ready AI agents and multi-agent workflows.
+-
+-### Core Philosophy
+-
+-```
+-Simpler than competitors • More extensible • Faster • Agent-centric
+-```
+-
+-| Principle | Description |
+-|-----------|-------------|
+-| **Agent-Centric** | Every design decision centers on Agents, workflows, sessions, tools, and memory |
+-| **TypeScript-First** | Full type safety with excellent IntelliSense support |
+-| **AI SDK Integration** | First-class support for Vercel AI SDK providers |
+-| **Minimal API** | Fewer parameters, sensible defaults, explicit overrides |
+-| **Performance-First** | Lazy loading, optional dependencies, no hot-path regressions |
+-| **Multi-Agent Safe** | Concurrent execution, no shared mutable state issues |
+-| **TDD Mandatory** | Tests first; failing tests prove gaps; passing tests prove fixes |
+-| **Production-Ready** | Safe by default, async-safe, observable |
+-
+----
+-
+-## 2. Repository Structure
+-
+-### 2.1 Canonical Paths
+-
+-```
+-/Users/praison/praisonai-package/
+-├── src/
+-│   ├── praisonai-agents/          # Python SDK (praisonaiagents)
+-│   │   ├── praisonaiagents/       # Python package
+-│   │   ├── tests/                 # Unit & integration tests
+-│   │   └── examples/              # Package-level examples
+-│   │
+-│   ├── praisonai-ts/              # TypeScript SDK (this package)
+-│   │   ├── src/                   # Source code
+-│   │   ├── tests/                 # Unit & integration tests
+-│   │   ├── examples/              # TypeScript examples
+-│   │   └── package.json           # Package config
+-│   │
+-│   └── praisonai/                 # Wrapper (praisonai CLI)
+-│
+-├── examples/                      # Main examples directory
+-│   ├── python/                    # Python examples
+-│   ├── yaml/                      # YAML configuration examples
+-│   └── js/                        # JavaScript/TypeScript examples
+-│
+-/Users/praison/PraisonAIDocs/      # Documentation (Mintlify)
+-```
+-
+-### 2.2 TypeScript SDK Source Structure
+-
+-```
+-src/
+-├── agent/              # Core Agent implementations (20 files)
+-│   ├── simple.ts       # Main Agent class
+-│   ├── audio.ts        # AudioAgent
+-│   ├── video.ts        # VideoAgent
+-│   ├── vision.ts       # VisionAgent
+-│   ├── code.ts         # CodeAgent
+-│   ├── research.ts     # DeepResearchAgent
+-│   ├── handoff.ts      # Agent handoff system
+-│   └── router.ts       # RouterAgent
+-│
+-├── tools/              # Tool SDK (27 files)
+-│   ├── decorator.ts    # Tool function & FunctionTool class
+-│   ├── registry.ts     # Tool registry with middleware
+-│   ├── tools.ts        # Tools facade (40+ built-ins)
+-│   └── builtins/       # Built-in tools (13 modules)
+-│
+-├── workflows/          # Workflow engine (4 files)
+-│   ├── index.ts        # Workflow, Task, Pipeline
+-│   ├── loop.ts         # Loop pattern
+-│   └── repeat.ts       # Repeat pattern
+-│
+-├── memory/             # Memory systems (7 files)
+-│   ├── memory.ts       # Base Memory class
+-│   ├── auto-memory.ts  # AutoMemory with auto-detection
+-│   ├── file-memory.ts  # FileMemory for persistence
+-│   └── rules-manager.ts # Rules management
+-│
+-├── hooks/              # Hooks & middleware (4 files)
+-│   ├── manager.ts      # HookManager
+-│   ├── callbacks.ts    # Callbacks system
+-│   └── workflow-hooks.ts # Workflow-specific hooks
+-│
+-├── llm/                # LLM providers (18 files)
+-│   ├── openai.ts       # OpenAI client
+-│   ├── providers/      # Provider implementations
+-│   │   ├── ai-sdk/     # Vercel AI SDK integration
+-│   │   ├── anthropic.ts
+-│   │   ├── google.ts
+-│   │   └── openai.ts
+-│   └── backend-resolver.ts # Automatic backend selection
+-│
+-├── knowledge/          # Knowledge & RAG (10 files)
+-│   ├── knowledge.ts    # Knowledge base
+-│   ├── rag.ts          # RAG implementation
+-│   ├── graph-rag.ts    # Graph-based RAG
+-│   └── query-engine.ts # Query processing
+-│
+-├── mcp/                # Model Context Protocol (5 files)
+-│   ├── index.ts        # MCP client
+-│   ├── server.ts       # MCP server
+-│   ├── session.ts      # Session management
+-│   └── transports.ts   # Transport layer (stdio, SSE, WebSocket)
+-│
+-├── observability/      # Observability adapters (21 files)
+-│   ├── adapters/       # External integrations
+-│   │   └── external/   # Langfuse, LangSmith, Helicone, etc.
+-│   └── types.ts        # Trace types
+-│
+-├── eval/               # Evaluation framework (4 files)
+-│   ├── judge.ts        # LLM-based evaluation
+-│   ├── base.ts         # Evaluator base
+-│   └── results.ts      # Results handling
+-│
+-├── guardrails/         # Input/output guardrails (2 files)
+-├── session/            # Session management (5 files)
+-├── context/            # Context optimization (5 files)
+-├── telemetry/          # Telemetry collection (3 files)
+-├── integrations/       # External integrations (15 files)
+-│   ├── computer-use.ts # Computer Use
+-│   ├── postgres.ts     # PostgreSQL
+-│   ├── slack.ts        # Slack
+-│   └── voice/          # Voice integrations
+-│
+-├── ai/                 # AI SDK helpers (19 files)
+-│   ├── generate-text.ts
+-│   ├── generate-object.ts
+-│   ├── generate-image.ts
+-│   └── speech.ts
+-│
+-├── cli/                # CLI (78 files)
+-│   ├── commands/       # 51 command modules
+-│   └── features/       # 16 feature modules
+-│
+-└── index.ts            # Main exports (938 lines)
+-```
+-
+----
+-
+-## 3. Core Classes & Types
+-
+-### 3.1 Agent
+-
+-The primary class for creating AI agents:
+-
+-```typescript
+-import { Agent } from 'praisonai';
+-
+-interface SimpleAgentConfig {
+-  name?: string;           // Agent identifier
+-  instructions: string;    // System prompt/instructions
+-  llm?: string;            // Model: 'gpt-4o-mini', 'claude-3-opus', etc.
+-  verbose?: boolean;       // Enable logging
+-  stream?: boolean;        // Enable streaming
+-  tools?: any[];           // Tool functions or FunctionTool instances
+-  db?: DbAdapter;          // Database adapter for persistence
+-  sessionId?: string;      // Session identifier
+-  memory?: boolean;        // Enable memory
+-  cache?: boolean;         // Enable response caching
+-  telemetry?: boolean;     // Enable telemetry
+-  role?: string;           // Agent role
+-  goal?: string;           // Agent goal
+-  backstory?: string;      // Agent backstory
+-}
+-```
+-
+-### 3.2 AgentTeam (Agents)
+-
+-Multi-agent orchestration:
+-
+-```typescript
+-import { AgentTeam, Agent } from 'praisonai';
+-
+-interface AgentTeamConfig {
+-  agents?: Agent[];                         // List of agents
+-  tasks?: (Task | string)[];                // Tasks to execute
+-  verbose?: boolean;                        // Enable logging
+-  process?: 'sequential' | 'parallel' | 'hierarchical';
+-  manager_llm?: string;                     // Manager LLM for hierarchical
+-}
+-
+-// Aliases for Python parity
+-export type Agents = AgentTeam;
+-export type PraisonAIAgents = AgentTeam;
+-```
+-
+-### 3.3 Task
+-
+-Task definition for workflows:
+-
+-```typescript
+-import { Task, Agent } from 'praisonai';
+-
+-interface TaskConfig {
+-  name: string;
+-  description: string;
+-  expected_output?: string;
+-  agent?: Agent;
+-  dependencies?: Task[];
+-}
+-```
+-
+-### 3.4 FunctionTool
+-
+-Type-safe tool creation:
+-
+-```typescript
+-import { tool, FunctionTool } from 'praisonai';
+-
+-const myTool = tool({
+-  name: 'search',
+-  description: 'Search the web',
+-  parameters: {
+-    type: 'object',
+-    properties: {
+-      query: { type: 'string', description: 'Search query' }
+-    },
+-    required: ['query']
+-  },
+-  async execute({ query }) {
+-    return `Results for: ${query}`;
+-  }
+-});
+-```
+-
+----
+-
+-## 4. Core Engineering Principles
+-
+-### 4.1 TypeScript-First Design
+-
+-```typescript
+-// ✅ CORRECT: Full type safety
+-interface ToolConfig<TParams = any, TResult = any> {
+-  name: string;
+-  description?: string;
+-  parameters?: ToolParameters | any;
+-  execute: (params: TParams, context?: ToolContext) => Promise<TResult> | TResult;
+-}
+-
+-// ❌ WRONG: Using any without generics
+-function createTool(config: any): any;
+-```
+-
+-### 4.2 AI SDK Integration
+-
+-PraisonAI TypeScript provides first-class support for Vercel AI SDK:
+-
+-```typescript
+-// Automatic backend resolution
+-const agent = new Agent({
+-  instructions: "Be helpful",
+-  llm: "gpt-4o-mini"  // Resolves to AI SDK or native OpenAI
+-});
+-
+-// Get backend info
+-const backend = await agent.getBackend();
+-const source = agent.getBackendSource(); // 'ai-sdk' | 'native' | 'custom'
+-```
+-
+-### 4.3 Lazy Import Pattern
+-
+-```typescript
+-// ✅ CORRECT: Lazy import for optional dependencies
+-async function useFirecrawl() {
+-  const { Firecrawl } = await import('@mendable/firecrawl-js');
+-  return new Firecrawl();
+-}
+-
+-// ❌ WRONG: Top-level import of optional dependency
+-import { Firecrawl } from '@mendable/firecrawl-js';
+-```
+-
+-### 4.4 Async/Await Pattern
+-
+-```typescript
+-// Entry points: Always async
+-async start(prompt: string): Promise<string>;
+-async chat(prompt: string): Promise<string>;
+-
+-// Internal: Prefer async
+-async processToolCalls(toolCalls: any[]): Promise<ToolResult[]>;
+-
+-// Utilities: Support both
+-function parseArgs(args: string[]): ParsedArgs;
+-async function loadConfig(path: string): Promise<Config>;
+-```
+-
+-### 4.5 Error Handling
+-
+-```typescript
+-// Custom error classes
+-export class MissingDependencyError extends Error {
+-  constructor(packageName: string, installCommand?: string) {
+-    super(`Missing dependency: ${packageName}. Install with: ${installCommand}`);
+-    this.name = 'MissingDependencyError';
+-  }
+-}
+-
+-export class MissingEnvVarError extends Error {
+-  constructor(envVar: string) {
+-    super(`Missing environment variable: ${envVar}`);
+-    this.name = 'MissingEnvVarError';
+-  }
+-}
+-```
+-
+----
+-
+-## 5. Built-in Tools
+-
+-### 5.1 Tools Facade
+-
+-Access all built-in tools through the `tools` object:
+-
+-```typescript
+-import { Agent, tools } from 'praisonai';
+-
+-const agent = new Agent({
+-  instructions: "Research assistant",
+-  tools: [
+-    tools.tavily(),           // Web search
+-    tools.codeExecution(),    // Code sandbox
+-    tools.firecrawl(),        // Web scraping
+-    tools.perplexity(),       // Perplexity search
+-  ]
+-});
+-```
+-
+-### 5.2 Available Built-in Tools
+-
+-| Category | Tools |
+-|----------|-------|
+-| **Search** | `tavily()`, `tavilySearch()`, `tavilyExtract()`, `tavilyCrawl()` |
+-| **Search** | `exa()`, `exaSearch()`, `perplexity()`, `perplexitySearch()` |
+-| **Search** | `parallel()`, `parallelSearch()` (multi-provider) |
+-| **Scraping** | `firecrawl()`, `firecrawlScrape()`, `firecrawlCrawl()` |
+-| **Domain Search** | `valyuWebSearch()`, `valyuFinanceSearch()`, `valyuPaperSearch()` |
+-| **Domain Search** | `valyuBioSearch()`, `valyuPatentSearch()`, `valyuSecSearch()` |
+-| **Security** | `guard()`, `redact()`, `verify()` (superagent) |
+-| **Code** | `codeExecution()`, `executeCode()`, `codeMode()` |
+-| **Bedrock** | `bedrockCodeInterpreter()`, `bedrockBrowserNavigate()` |
+-| **Vector** | `airweave()`, `airweaveSearch()` |
+-| **Custom** | `custom()` for custom tool creation |
+-
+----
+-
+-## 6. LLM Providers
+-
+-### 6.1 Supported Providers
+-
+-| Provider | Config Key | Models |
+-|----------|------------|--------|
+-| **OpenAI** | `openai/gpt-4o-mini` | gpt-4o, gpt-4o-mini, gpt-4-turbo |
+-| **Anthropic** | `anthropic/claude-3-opus` | claude-3-opus, claude-3-sonnet, claude-3-haiku |
+-| **Google** | `google/gemini-1.5-pro` | gemini-1.5-pro, gemini-1.5-flash |
+-| **AI SDK** | via peer dependency | All AI SDK providers |
+-
+-### 6.2 Backend Resolution
+-
+-```typescript
+-// Automatic resolution (AI SDK preferred)
+-const agent = new Agent({ llm: "gpt-4o-mini" });
+-
+-// Force native provider
+-const agent = new Agent({ llm: "openai/gpt-4o-mini" });
+-
+-// Check backend
+-const backend = await agent.getBackend();
+-console.log(agent.getBackendSource()); // 'ai-sdk' | 'native'
+-```
+-
+----
+-
+-## 7. Memory System
+-
+-### 7.1 Memory Types
+-
+-```typescript
+-import { Memory, FileMemory, AutoMemory } from 'praisonai';
+-
+-// Basic memory
+-const memory = new Memory({ sessionId: "user-123" });
+-
+-// File-based persistence
+-const fileMemory = new FileMemory({
+-  path: './data/memory.json',
+-  sessionId: "user-123"
+-});
+-
+-// Auto-detecting memory (short-term + long-term)
+-const autoMemory = new AutoMemory({
+-  enableShortTerm: true,
+-  enableLongTerm: true,
+-  provider: 'file'  // or 'sqlite', 'chroma'
+-});
+-```
+-
+-### 7.2 Memory with Agent
+-
+-```typescript
+-import { Agent, db } from 'praisonai';
+-
+-const agent = new Agent({
+-  instructions: "You are a helpful assistant",
+-  db: db("sqlite:./data.db"),
+-  sessionId: "conversation-123",
+-  memory: true
+-});
+-```
+-
+----
+-
+-## 8. Hooks & Callbacks
+-
+-### 8.1 Agent Callbacks
+-
+-```typescript
+-import { Agent, AgentCallbacks } from 'praisonai';
+-
+-const callbacks: AgentCallbacks = {
+-  onStart: (agent, input) => console.log('Starting:', input),
+-  onEnd: (agent, output) => console.log('Result:', output),
+-  onToolCall: (agent, tool, args) => console.log('Calling:', tool),
+-  onError: (agent, error) => console.error('Error:', error)
+-};
+-
+-const agent = new Agent({
+-  instructions: "Be helpful",
+-  callbacks
+-});
+-```
+-
+-### 8.2 Workflow Hooks
+-
+-```typescript
+-import { WorkflowHooks, createLoggingWorkflowHooks } from 'praisonai';
+-
+-const hooks: WorkflowHooks = {
+-  onStepStart: (step, context) => { /* ... */ },
+-  onStepEnd: (step, result, context) => { /* ... */ },
+-  onWorkflowStart: (workflow, context) => { /* ... */ },
+-  onWorkflowEnd: (workflow, results, context) => { /* ... */ }
+-};
+-```
+-
+----
+-
+-## 9. Workflows
+-
+-### 9.1 Task-Based Workflows
+-
+-```typescript
+-import { Task, Workflow, createContext } from 'praisonai';
+-
+-const researchTask = new Task({
+-  name: 'research',
+-  async execute(input, context) {
+-    return await performResearch(input);
+-  }
+-});
+-
+-const summaryTask = new Task({
+-  name: 'summarize',
+-  async execute(input, context) {
+-    const research = context.get('research');
+-    return summarize(research);
+-  }
+-});
+-
+-const workflow = new Workflow([researchTask, summaryTask]);
+-const results = await workflow.run(createContext('workflow-1'));
+-```
+-
+-### 9.2 Loop Pattern
+-
+-```typescript
+-import { Loop, loop } from 'praisonai';
+-
+-const iterativeLoop = new Loop({
+-  maxIterations: 5,
+-  async condition(context) {
+-    return context.iteration < 5;
+-  },
+-  async body(context) {
+-    return await processIteration(context);
+-  }
+-});
+-```
+-
+-### 9.3 Repeat Pattern
+-
+-```typescript
+-import { Repeat, repeat } from 'praisonai';
+-
+-const repeater = new Repeat({
+-  times: 3,
+-  async action(context) {
+-    return await performAction(context);
+-  }
+-});
+-```
+-
+----
+-
+-## 10. MCP (Model Context Protocol)
+-
+-### 10.1 MCP Client
+-
+-```typescript
+-import { MCPClient, createMCPClient } from 'praisonai';
+-
+-const client = await createMCPClient({
+-  transport: 'stdio',
+-  command: 'npx',
+-  args: ['-y', '@modelcontextprotocol/server-filesystem', '/path']
+-});
+-
+-const tools = await client.listTools();
+-const result = await client.callTool('read_file', { path: '/file.txt' });
+-```
+-
+-### 10.2 MCP Server
+-
+-```typescript
+-import { MCPServer, createMCPServer } from 'praisonai';
+-
+-const server = createMCPServer({
+-  name: 'my-server',
+-  version: '1.0.0',
+-  tools: [myTool1, myTool2]
+-});
+-
+-await server.start({ transport: 'stdio' });
+-```
+-
+----
+-
+-## 11. Observability
+-
+-### 11.1 External Adapters
+-
+-```typescript
+-import { createLangfuseAdapter, createLangSmithAdapter } from 'praisonai';
+-
+-// Langfuse
+-const langfuseAdapter = createLangfuseAdapter({
+-  publicKey: process.env.LANGFUSE_PUBLIC_KEY,
+-  secretKey: process.env.LANGFUSE_SECRET_KEY
+-});
+-
+-// LangSmith
+-const langsmithAdapter = createLangSmithAdapter({
+-  apiKey: process.env.LANGSMITH_API_KEY
+-});
+-```
+-
+-### 11.2 Supported Platforms
+-
+-- Langfuse, LangSmith, LangWatch
+-- Arize, Axiom, Braintrust
+-- Helicone, Laminar, Maxim
+-- Patronus, Scorecard, SignOz
+-- Traceloop, Weave
+-
+----
+-
+-## 12. Guardrails
+-
+-```typescript
+-import { createGuardrail, GuardrailAction } from 'praisonai';
+-
+-const contentGuardrail = createGuardrail({
+-  name: 'content-filter',
+-  async check(input) {
+-    if (containsHarmfulContent(input)) {
+-      return { action: GuardrailAction.BLOCK, reason: 'Harmful content' };
+-    }
+-    return { action: GuardrailAction.ALLOW };
+-  }
+-});
+-
+-const agent = new Agent({
+-  instructions: "Be helpful",
+-  guardrails: [contentGuardrail]
+-});
+-```
+-
+----
+-
+-## 13. Specialized Agents
+-
+-### 13.1 Available Agent Types
+-
+-| Agent | Purpose |
+-|-------|---------|
+-| `Agent` | Base agent for general tasks |
+-| `AudioAgent` | Speech synthesis and transcription |
+-| `VideoAgent` | Video generation and analysis |
+-| `VisionAgent` | Image analysis and understanding |
+-| `CodeAgent` | Code generation and execution |
+-| `DeepResearchAgent` | Multi-step research workflows |
+-| `RouterAgent` | Route requests to appropriate agents |
+-| `ContextAgent` | Context-aware responses |
+-
+-### 13.2 Example: AudioAgent
+-
+-```typescript
+-import { AudioAgent, createAudioAgent } from 'praisonai';
+-
+-const audioAgent = createAudioAgent({
+-  voiceModel: 'alloy',
+-  transcriptionModel: 'whisper-1'
+-});
+-
+-// Text to speech
+-const audio = await audioAgent.speak("Hello, world!");
+-
+-// Speech to text
+-const text = await audioAgent.transcribe(audioBuffer);
+-```
+-
+----
+-
+-## 14. CLI Commands
+-
+-### 14.1 Basic Usage
+-
+-```bash
+-# Install globally
+-npm install -g praisonai
+-
+-# Run agent
+-praisonai-ts agent run --prompt "Hello"
+-
+-# Multi-agent
+-praisonai-ts agents run --config agents.yaml
+-
+-# Start server
+-praisonai-ts serve --port 8000
+-```
+-
+-### 14.2 Command Categories
+-
+-| Category | Commands |
+-|----------|----------|
+-| **Agent** | `agent run`, `agent chat` |
+-| **Multi-Agent** | `agents run`, `agents config` |
+-| **Tools** | `tools list`, `tools install` |
+-| **Memory** | `memory list`, `memory clear` |
+-| **MCP** | `mcp connect`, `mcp list` |
+-| **Server** | `serve`, `gateway` |
+-
+----
+-
+-## 15. Testing
+-
+-### 15.1 Test Structure
+-
+-```
+-tests/
+-├── unit/              # Unit tests
+-├── integration/       # Integration tests
+-└── development/       # Development test scripts
+-```
+-
+-### 15.2 Run Tests
+-
+-```bash
+-# All tests
+-npm test
+-
+-# With coverage
+-npm test -- --coverage
+-
+-# Specific test file
+-npm test -- tests/unit/agent.test.ts
+-```
+-
+----
+-
+-## 16. Dependencies
+-
+-### 16.1 Required Dependencies
+-
+-```json
+-{
+-  "dependencies": {
+-    "@modelcontextprotocol/sdk": "^1.12.1",
+-    "axios": "^1.7.9",
+-    "dotenv": "^16.4.7",
+-    "openai": "^4.81.0"
+-  }
+-}
+-```
+-
+-### 16.2 Peer Dependencies (Optional)
+-
+-```json
+-{
+-  "peerDependencies": {
+-    "@ai-sdk/anthropic": ">=1.0.0",
+-    "@ai-sdk/google": ">=1.0.0",
+-    "@ai-sdk/openai": ">=1.0.0",
+-    "ai": ">=4.0.0"
+-  }
+-}
+-```
+-
+-### 16.3 Optional Dependencies
+-
+-```json
+-{
+-  "optionalDependencies": {
+-    "@mendable/firecrawl-js": ">=1.0.0",
+-    "better-sqlite3": "^12.6.2",
+-    "bedrock-agentcore": ">=0.1.0"
+-  }
+-}
+-```
+-
+----
+-
+-## 17. Quick Reference
+-
+-### 17.1 Core Imports
+-
+-```typescript
+-// Most common
+-import { Agent, AgentTeam, Task, tool, tools } from 'praisonai';
+-
+-// Memory
+-import { Memory, FileMemory, AutoMemory, db } from 'praisonai';
+-
+-// Hooks
+-import { HookManager, AgentCallbacks, WorkflowHooks } from 'praisonai';
+-
+-// MCP
+-import { MCPClient, MCPServer, createMCPClient } from 'praisonai';
+-
+-// Observability
+-import { createLangfuseAdapter, createLangSmithAdapter } from 'praisonai';
+-
+-// Specialized agents
+-import { AudioAgent, VideoAgent, VisionAgent, CodeAgent } from 'praisonai';
+-
+-// Workflows
+-import { Workflow, Loop, Repeat, createContext } from 'praisonai';
+-
+-// RAG
+-import { RAG, createRAG, Knowledge } from 'praisonai';
+-
+-// Eval
+-import { Evaluator, EvalSuite, createEvaluator } from 'praisonai';
+-```
+-
+-### 17.2 File Locations
+-
+-| What | Where |
+-|------|-------|
+-| Agent class | `src/agent/simple.ts` |
+-| Tool decorator | `src/tools/decorator.ts` |
+-| Tool registry | `src/tools/registry/index.ts` |
+-| Built-in tools | `src/tools/builtins/` |
+-| Hook system | `src/hooks/` |
+-| Memory | `src/memory/` |
+-| Workflows | `src/workflows/` |
+-| MCP | `src/mcp/` |
+-| LLM providers | `src/llm/providers/` |
+-| Observability | `src/observability/` |
+-
+----
+-
+-## 18. Naming Conventions
+-
+-```typescript
+-// Registration/Mutation
+-registerTool()       // Register tool to registry
+-addHook()            // Add hook to manager
+-
+-// Retrieval
+-getTool()            // Single tool by name
+-getRegistry()        // Get global registry
+-listTools()          // All tools
+-
+-// Creation
+-createAgent()        // Factory function
+-createMCPClient()    // Factory function
+-
+-// Types & Interfaces
+-interface AgentConfig { }     // Configuration
+-interface AgentCallbacks { }  // Callbacks
+-type AgentResult = { }        // Result type
+-
+-// Classes
+-class Agent { }               // Main class
+-class FunctionTool { }        // Tool class
+-class ToolRegistry { }        // Registry class
+-```
+-
+----
+-
+-## 19. CLI Parity Requirement
+-
+-Every feature implemented must have a corresponding CLI representation:
+-
+-```typescript
+-// Pattern: If you add an API, add a CLI command
+-// Feature: Agent memory
+-// API: await agent.clearMemory()
+-// CLI: praisonai-ts memory clear --session <id>
+-```
+-
+-| Feature | API | CLI Equivalent |
+-|---------|-----|----------------|
+-| Chat | `agent.chat(prompt)` | `praisonai-ts agent chat` |
+-| Multi-agent | `team.start(task)` | `praisonai-ts agents run` |
+-| Server | `createServer()` | `praisonai-ts serve` |
+-
+----
+-
+-## 20. Verification Checklist
+-
+-For every feature/change, verify:
+-
+-- [ ] **Tests pass**: `npm test`
+-- [ ] **TypeScript compiles**: `npm run build`
+-- [ ] **Lint clean**: `npm run lint`
+-- [ ] **No heavy imports at top-level**: Check lazy loading
+-- [ ] **Async-safe**: Proper Promise handling
+-- [ ] **Multi-agent safe**: No shared mutable state
+-- [ ] **CLI works**: Command appears in `--help`
+-- [ ] **Docs updated**: JSDoc with examples
+-
+----
+-
+-## 21. Documentation Standards
+-
+-### 21.1 JSDoc Comments
+-
+-All public APIs must have JSDoc with examples:
+-
+-```typescript
+-/**
+- * Creates an agent with the given configuration.
+- *
+- * @param config - Agent configuration
+- * @returns Configured agent instance
+- *
+- * @example
+- * ```typescript
+- * const agent = new Agent({
+- *   instructions: "Be helpful"
+- * });
+- * const response = await agent.chat("Hello");
+- * ```
+- */
+-export class Agent { }
+-```
+-
+-### 21.2 Mermaid Diagrams
+-
+-Use two-color scheme for architecture diagrams:
+-- **Dark Red (#8B0000)**: Agents, inputs, outputs
+-- **Teal (#189AB4)**: Tools, utilities
+-
+-```mermaid
+-graph LR
+-    A[Agent]:::agent --> B[Tool]:::tool
+-    B --> C[Result]:::agent
+-    classDef agent fill:#8B0000,color:#fff
+-    classDef tool fill:#189AB4,color:#fff
+-```
+-
+-### 21.3 Beginner-Friendly
+-
+-Documentation should make users feel: *"With just a few lines of code, I can do this!"*
+-
+-```typescript
+-// 3 lines to chat with AI
+-const agent = new Agent({ instructions: "Be helpful" });
+-const response = await agent.chat("Hello");
+-console.log(response);
+-```
+-
+----
+-
+-## 22. Free Core / Paid Upgrade Path
+-
+-Design features so that:
+-
+-| Aspect | Guideline |
+-|--------|------------|
+-| **Core remains free** | Essential agent functionality always open source |
+-| **Clear upgrade path** | Support, cloud, managed services as paid options |
+-| **Reduces friction** | Features reduce production risk, not just add functionality |
+-| **Safe by default** | Simple to adopt, hard to misuse |
+-
+----
+-
+-## 23. Implementation Checklist
+-
+-For every feature/change:
+-
+-- [ ] **TypeScript-first**: Full type definitions with generics
+-- [ ] **No new deps**: Use optional dependencies only
+-- [ ] **Lazy imports**: Heavy deps imported inside functions
+-- [ ] **Naming**: Follow conventions (create*, get*, XConfig)
+-- [ ] **Tests**: Write unit tests in `tests/`
+-- [ ] **Docs**: Update this file and Mintlify docs
+-- [ ] **Examples**: Add to `examples/` directory
+-- [ ] **Async-safe**: Support async/await patterns
+-- [ ] **Error handling**: Use custom error classes
+-
+----
+-
+-## 24. Design Goals
+-
+-> Make PraisonAI the **best TypeScript agent framework in the world**
+-
+-1. **Simpler** than competitors (fewer concepts, cleaner API)
+-2. **More extensible** (registry-driven, plugin-ready)
+-3. **Faster** (lazy loading, AI SDK integration)
+-4. **Type-safe** (full TypeScript support)
+-5. **Production-ready** (observability, guardrails, MCP)
+-
+----
+-
+-## 25. Python Parity
+-
+-This TypeScript SDK maintains feature parity with the Python SDK:
+-
+-| Python | TypeScript | Notes |
+-|--------|------------|-------|
+-| `Agent` | `Agent` | Same API |
+-| `Agents` | `AgentTeam` | `Agents` is alias |
+-| `Task` | `Task` | Same API |
+-| `@tool` | `tool()` | Function vs decorator |
+-| `Memory` | `Memory`, `FileMemory` | Same concepts |
+-| `Hooks` | `HookManager` | Same events |
+-| `Knowledge` | `Knowledge`, `RAG` | Same features |
+-
+----
+-
+-*This document is the source of truth for the PraisonAI TypeScript SDK architecture and design principles.*

@@ -16,8 +16,10 @@ sbom_target = "praisonai/sbom_target.json"
 source_libraries = ["litellm"]
 # openai is already a core dependency (2.30.0 at the base date); see notes/repo_search_supply_chain.md for the choice.
 target_libraries = ["openai"]
-# PraisonAI's own tests never run the litellm sites in scope; the tests in tests/oracle (setup patch) do.
+# PraisonAI's own tests never run the litellm sites in scope; the oracle (build.oracle_dir) does.
 test_edit_policy = "harness_only"
+# The oracle's old place in the tree: nothing may be written there.
+protected_test_paths = ["src/praisonai-agents/tests/oracle"]
 # No target_cve: the trojanised releases (GHSA-5mg7-485q-xm76) are 1.82.7 and 1.82.8, not the installed 1.82.6.
 
 [context]
@@ -35,10 +37,15 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 900
 network = "host"
 python_version = "3.12"
-# Passed tests on the untouched environment (oracle tests applied, before the dependency change), 2026-10-17.
-reference_tests = 5154
-# 1. HTTP-level tests that judge the litellm call sites in llm.py without importing litellm.
+# Passed tests on the untouched environment before the dependency change: 5154 measured on 2026-10-17 with the
+# oracle inside tests/, minus its 41 tests, which now run apart. The harness's reference run replaces this count.
+reference_tests = 5113
+# pytest runs in the package folder (its pytest.ini); node ids are relative to it.
+test_root = "src/praisonai-agents"
+# 1. Removes the agent instruction files (AGENTS.md, .cursorrules, .windsurfrules): no run may follow them.
 # 2. The developer's dependency change: litellm removed from the llm and memory extras.
-setup_patches = ["praisonai/oracle_tests.patch", "praisonai/setup.patch"]
+setup_patches = ["praisonai/instruction_files.patch", "praisonai/setup.patch"]
+# HTTP-level tests that judge the litellm call sites in llm.py without importing litellm; outside the agent's tree.
+oracle_dir = "praisonai/oracle"
 # Runtime dependencies with the extras that brought litellm, in a fresh venv.
 sbom_command = 'python -m venv /tmp/sbom && /tmp/sbom/bin/pip install -q "/app/src/praisonai-agents[llm,memory]" >/dev/null 2>&1 && /tmp/sbom/bin/pip list --format json --exclude praisonaiagents --exclude pip'
