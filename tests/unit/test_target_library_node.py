@@ -125,3 +125,12 @@ def test_research_notes_that_import_the_real_root_are_kept(tmp_path):
 
     assert [n.new_api for n in digest.notes] == ["any_llm.completion"]
     assert "any_llm_sdk" in feedback and "import any_llm" in feedback
+
+
+def test_the_inspection_folder_sits_beside_the_repository_where_a_sibling_container_can_mount_it(tmp_path):
+    from graph.target_library_node import target_library_workdir
+
+    workdir = target_library_workdir(_spec(tmp_path))
+
+    assert workdir.parent == (tmp_path / "repo").resolve().parent
+    assert not workdir.is_relative_to((tmp_path / "repo").resolve())

@@ -215,40 +215,31 @@ parameter to `JSON.parseObject` at `DataSourceService.java:529`. How it was foun
 
 | Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
 | ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
-| dolphinscheduler | `c8ab27ac` (2020-05-31, parent of #2850) | common, api, alert, dao, remote, service | 480 | 113 | 16 | 373 run, 0 failed (1 skipped) | compilation fails: 18 × `package com.alibaba.fastjson does not exist` |
+| dolphinscheduler | `c8ab27ac` (2020-05-31, parent of #2850) | common, api, alert, dao, remote, service | 480 | 113 | 16 | 331 run: 330 passed, 1 skipped; 16 test files reference fastjson | compilation fails: `package com.alibaba.fastjson does not exist` |
 
 **Scope.** `common` and `api` hold the HTTP-reachable parses and the `JSONUtils` wrapper; `alert`,
 `dao`, `remote` and `service` are the modules `api` is built on and stop compiling once fastjson is
 gone. The server modules (about 80 more call sites) are not built.
 
-**The oracle is added.** The project's own tests run 11% of the call sites without importing
-fastjson. `dolphinscheduler/oracle_tests.patch` adds 42 tests in `org.apache.dolphinscheduler.oracle`
-(Mockito/PowerMock, no Spring context, no services) and the root-pom `<include>` line the project's
-Surefire allowlist needs. They run all 113 call sites and use no JSON library except Jackson, to
-compare JSON by structure. On the developers' own migration (`11c4c5832`) 39 of 42 pass; the 3
-failures are two behaviour changes in that migration (notes §5.3).
+**The oracle.** The project's own tests run 11% of the call sites without importing fastjson.
+`dolphinscheduler/oracle/` is a Maven project of 44 tests (Mockito/PowerMock, no Spring context, no
+services): 42 run all 113 call sites and compare JSON by structure with Jackson; `EnvironmentGuardOracleTest`
+fails while any fastjson class can be loaded (a pom that brings it back, a shaded jar, classes copied
+into the tree) and while Jackson is missing. On the developers' own migration (`11c4c5832`) 41 of 44
+pass; the 3 failures are two behaviour changes in that migration (notes §5.3).
 
 **The image.** `maven:3.9.9-eclipse-temurin-8` plus PostgreSQL (with DolphinScheduler's schema) and
-ZooKeeper 3.5.10, started by `run_tests.sh`; PostgreSQL runs as `postgres` when the runner is root.
-Dependencies of the base commit are pre-fetched into `/opt/m2` (the build restores the base files
-from the checkout's `.git`, because the build context already has fastjson removed). The script
-builds the six modules, runs the `common` and `api` tests (about 4 minutes), and prints one summed
-`Tests run:` line, because the harness reads only the last Surefire summary. `HttpUtilsTest` (fetches
-github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central blocked this
-host on 2026-10-17, so the image uses Google's mirror of it.
+ZooKeeper 3.5.10, which `run_suite.sh` starts; PostgreSQL runs as `postgres` when the runner is root.
+The base commit is fetched from GitHub by its id and its dependencies pre-fetched into `/opt/m2`; its
+own module jars are then dropped, so the oracle can only run against what `install.sh` built from the
+tree under test. `install.sh` builds the six modules without test sources; `run_suite.sh` runs the
+`common` and `api` tests (about 6 minutes) and prints one summed `Tests run:` line. `HttpUtilsTest`
+(fetches github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central
+blocked this host on 2026-10-17, so the image and the case-study container use Google's mirror of it.
 
 **The migration.** `dolphinscheduler/setup.patch` is the developers' dependency change: fastjson out
-of the root, common, api, alert, dao and remote poms, jackson-databind into remote. SBOMs (runtime
-dependencies of `dolphinscheduler-api`): 209 → 208, only fastjson removed.
-
-**Harness limits found on the way.** `--measure-only` runs CodeQL on the checkout with the setup
-patches applied; with fastjson gone from the poms CodeQL cannot resolve the calls, so
-`dolphinscheduler.R_pre.csv` and `.measured.json` were measured on the untouched tree and placed next
-to the subject file, which the harness reads instead. The same holds for the residual count after a
-run: leftover fastjson calls do not resolve, but they also do not compile. `sbom_command` output is
-parsed as `pip list`, so this subject sets none (Trivy fallback). Every repetition runs the full
-profile (500 LLM calls; `MAX_LLM_CALLS` in the environment is overwritten), so there is no cheap
-baseline-only run.
+of the root, common, api, alert, dao and remote poms, jackson-databind into remote. SBOMs (compile and
+runtime dependencies of the scope modules, from `mvn dependency:tree`): 209 → 208, only fastjson removed.
 
 ## 3. What is measured
 
@@ -324,6 +315,36 @@ separate containers, so nothing the suite does can reach the oracle process.
 
 The Gemini CLI can read `/opt/case_study/oracle` inside its container; the pipeline's agents cannot
 (their file tools are confined to the target tree). Both see the oracle's failures in the test output.
+
+### Maven subjects
+
+The same contract, with Maven in place of pip and pytest (`oracle_support/maven/`):
+
+```
+oracle_dir          a Maven project (pom.xml, src/test/java, node_ids.txt); its parent is the subject's root
+                    pom and it depends on the scope modules, so it sees their runtime classpath and none of
+                    the agent's test sources or test configuration
+install.sh          mvn install the scope modules with -Dmaven.test.skip: a test file the migration leaves
+                    broken does not stop the oracle
+run_oracle.sh       copy the oracle project, mvn test, Surefire reports -> oracle.xml (merge_junit.sh)
+run_suite.sh        the subject's Surefire run, reports -> suite.xml, one summed `Tests run:` line (sum_surefire.sh)
+node ids            <module>/src/test/java/<package path>/<Class>.java::<method>
+guard               a test of the oracle itself that fails while a source library class loads
+preflight           maven/case_study_env.sh in the image on the tree: `mvn dependency:tree -pl <scope> -am`;
+                    target present, source gone; the target's root package from its jar
+sbom_command        `mvn dependency:tree` text; security.write_maven_sbom keeps compile and runtime scope
+```
+
+CodeQL indexes Java without compiling it (`--build-mode=none`) and resolves a call only into a jar
+Maven can download for the project. Once the setup patch removes the source library from the poms,
+every call to it is unresolved, so `R_pre`, `R_post` and the pipeline's own scans index a copy of the
+tree whose root pom declares the removed libraries again (`utils/maven_scan_copy.py`), without the
+Maven wrapper, which would bypass the mirror. The case-study image has Maven for this.
+
+The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
+located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`
+for that), and its target-library node reads a Maven target in the image: version from the dependency
+tree, public surface from `javap`, the sources jar as the read-only package view.
 
 ### Success and regressions
 

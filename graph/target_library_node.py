@@ -11,8 +11,6 @@ substitution only (a version migration is left as it was):
 
 from __future__ import annotations
 
-import hashlib
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +27,14 @@ ORCHESTRATOR_LISTING_CHARS = 2500
 
 
 def target_library_workdir(spec: MigrationSpec) -> Path:
-    """Scratch folder for one repository's inspection, outside the repository so no scan or diff sees it."""
-    key = hashlib.sha256(str(Path(spec.target_repo_path).resolve()).encode("utf-8")).hexdigest()[:16]
-    return Path(tempfile.gettempdir()) / "migration_target_libraries" / key
+    """Scratch folder for one repository's inspection, beside the repository so no scan or diff sees it.
+
+    Not under the system temp folder: the inspection mounts it into a container, and when the pipeline
+    itself runs in a container (the case study) the Docker daemon resolves the path on the host, where
+    only the repository's folder is shared.
+    """
+    target = Path(spec.target_repo_path).resolve()
+    return target.parent / f".{target.name}.target_libraries"
 
 
 def target_library_node(state: dict[str, Any]) -> dict[str, Any]:

@@ -220,6 +220,12 @@ def test_success_is_unknown_without_a_reference_run() -> None:
     assert scores.success is None and scores.landed is False
 
 
+def test_a_failed_oracle_is_a_failure_even_when_the_suite_wrote_no_report() -> None:
+    # A Java tree that does not compile runs no test: no suite report, so no regressions to count.
+    scores = score_run(full_suite_pass=False, oracle=_oracle(0), regressions=None, **ORACLE_COMMON)
+    assert scores.success is False and scores.landed is False
+
+
 def test_landed_needs_the_outgoing_library_gone() -> None:
     common = {**ORACLE_COMMON, "residual_rows": ORACLE_COMMON["required_rows"]}
     scores = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=[], **common)

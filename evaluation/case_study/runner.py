@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
+
 from candidate_retrieval.services.exploitability import ExploitabilityService
 from candidate_retrieval.services.osv import OSVService
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
@@ -87,6 +89,7 @@ TERMINATION_REASONS = (
 _TEST_TIMEOUT_MARKER = "test run timed out after"
 #: Environment variable the subject images read to stop a retry round after N failures.
 ROUND_MAXFAIL_ENV = "CASE_STUDY_MAXFAIL"
+SECURITY_ATTEMPTS = 3
 #: Where run_suite.sh / run_oracle.sh write suite.xml / oracle.xml when set.
 JUNIT_DIR_ENV = "CASE_STUDY_JUNIT_DIR"
 #: run_tests.sh runs the suite alone; the harness runs the oracle in a container of its own.
@@ -246,6 +249,8 @@ class RunnerSettings:
     pipeline: Callable[..., PipelineOutcome] | None = None
     #: Injected so tests run without the network; defaults to `preflight.probe_search`.
     search_probe: Callable[[], dict[str, Any]] | None = None
+    #: Seconds before the n-th retry of the security lookups is n times this.
+    security_retry_wait_s: float = 10.0
 
     @property
     def study_id(self) -> str:
@@ -697,16 +702,24 @@ class CaseStudyRunner:
         source_path, twin_path = run_dir / "sbom_source.json", run_dir / "sbom_twin.json"
         if not (source_path.exists() and twin_path.exists()):
             return None
-        try:
-            ecosystem = ecosystem_object(subject.ecosystem)
-            scorer = RiskScorer(ecosystem, osv=OSVService(ecosystem, self._store), exploitability=ExploitabilityService(self._store))
-            delta = security_delta(
-                scorer.risk(sbom_components(source_path)),
-                scorer.risk(sbom_components(twin_path)),
-                landed=scores.landed,
-                target_cve=subject.migration.target_cve,
-            )
-            return delta.model_dump(mode="json")
-        except Exception as exc:
-            record["security_error"] = f"{type(exc).__name__}: {exc}"
-            return None
+        # OSV and EPSS answer 5xx now and then; the store keeps every answer already read, so a retry repeats only the failed one.
+        for attempt in range(1, SECURITY_ATTEMPTS + 1):
+            try:
+                ecosystem = ecosystem_object(subject.ecosystem)
+                scorer = RiskScorer(ecosystem, osv=OSVService(ecosystem, self._store), exploitability=ExploitabilityService(self._store))
+                delta = security_delta(
+                    scorer.risk(sbom_components(source_path)),
+                    scorer.risk(sbom_components(twin_path)),
+                    landed=scores.landed,
+                    target_cve=subject.migration.target_cve,
+                )
+                return delta.model_dump(mode="json")
+            except Exception as exc:
+                transient = isinstance(exc, httpx.TransportError) or (
+                    isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500)
+                if transient and attempt < SECURITY_ATTEMPTS:
+                    time.sleep(self._s.security_retry_wait_s * attempt)
+                    continue
+                record["security_error"] = f"{type(exc).__name__}: {exc}"
+                return None
+        return None

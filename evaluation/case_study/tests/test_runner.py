@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from uuid import uuid4
@@ -432,3 +433,39 @@ def test_the_spec_names_the_subject_image_as_the_environment_the_target_library_
     spec = CaseStudyRunner(settings, journal)._spec(subject, tmp_path / "src", tmp_path / "dst", "case_study_s_cs_local", ["httpx"])
 
     assert spec.environment_image == "case_study_s_cs_local"
+
+
+def test_the_security_lookups_are_retried_after_a_server_error(harness, monkeypatch, tmp_path):
+    import httpx
+
+    subject, _, settings, journal = harness
+    settings.security_retry_wait_s = 0
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    sbom = '{"bomFormat": "CycloneDX", "components": [{"name": "requests", "version": "2.0", "purl": "pkg:pypi/requests@2.0"}]}'
+    for name in ("sbom_source.json", "sbom_twin.json"):
+        (run_dir / name).write_text(sbom, encoding="utf-8")
+    calls = {"n": 0}
+
+    class FlakyScorer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def risk(self, components):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                request = httpx.Request("GET", "https://api.first.org/data/v1/epss")
+                raise httpx.HTTPStatusError("502", request=request, response=httpx.Response(502, request=request))
+            return "risk"
+
+    class Delta:
+        def model_dump(self, mode):
+            return {"ok": True}
+
+    monkeypatch.setattr(runner_module, "RiskScorer", FlakyScorer)
+    monkeypatch.setattr(runner_module, "security_delta", lambda *args, **kwargs: Delta())
+    record: dict = {}
+
+    result = CaseStudyRunner(settings, journal)._security(subject, run_dir, SimpleNamespace(landed=False), record)
+
+    assert result == {"ok": True} and "security_error" not in record

@@ -401,7 +401,7 @@ def score_run(
         success: bool | None = full_suite_pass and non_decreasing
         basis = "full_suite"
     else:
-        success = None if regressions is None else oracle.all_passed and not regressions
+        success = False if not oracle.all_passed else None if regressions is None else not regressions
         basis = "oracle_and_regressions"
     manifest_recall = None if single_agent else recall(sites_touched(required, shown), set(required))
     edited_direct = sites_touched(direct, agent)
