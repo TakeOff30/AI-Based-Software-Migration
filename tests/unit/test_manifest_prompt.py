@@ -44,11 +44,12 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
 
     text = ManifestPromptRenderer(ROOT).render(manifest, error_text=BASELINE)
 
-    assert text.startswith("OccurrenceManifest: 4 uses of 3 members in 2 files.")
+    assert text.startswith(f"OccurrenceManifest: 4 uses of 3 members in 2 files. Paths are relative to {ROOT.resolve()};")
     assert "removed = the member no longer exists" in text
     assert "CodeQL scan. Packages: Django=4." in text
-    assert "## base_urls.py  (/tmp/t/base_urls.py)" in text
-    assert "## faktura/admin.py  (/tmp/t/faktura/admin.py)" in text
+    assert "\n## base_urls.py\n" in text
+    assert "\n## faktura/admin.py\n" in text
+    assert text.count(str(ROOT.resolve())) == 1
     # The example prefers a real use over the import line; lines list every use.
     assert "  removed*  Django.url          L12 L20-21  url(r'^admin/', admin.site.urls)," in text
     assert "  kept      Django.get_version  L9          from django import get_version" in text
@@ -97,7 +98,7 @@ def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_pat
 
     text = ManifestPromptRenderer(root).render(manifest, error_text=None)
 
-    assert f"## pkg/mod.py  ({tmp_path / root / 'pkg/mod.py'})" in text
+    assert "\n## pkg/mod.py\n" in text
 
 
 def test_test_harness_rows_render_in_their_own_section_after_production():
@@ -114,7 +115,7 @@ def test_test_harness_rows_render_in_their_own_section_after_production():
 
     production, harness = text.split("# Test harness")
     assert "## app.py" in production and "test_app.py" not in production
-    assert "Asserts, expected values, test names and skip markers are checked" in harness
+    assert "never stand in for a library" in harness
     assert "## tests/test_app.py" in harness
     assert "removed" in harness and "flask.test_client" in harness and "L12" in harness
 

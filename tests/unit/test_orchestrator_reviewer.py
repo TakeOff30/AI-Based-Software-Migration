@@ -70,7 +70,7 @@ def test_fixer_sees_the_manifest_folded_per_member_with_status_and_hints():
 
     text = _render_manifest(state)
 
-    assert "## pkg/mod.py  (/tmp/target/pkg/mod.py)" in text
+    assert "\n## pkg/mod.py\n" in text
     assert "removed*  numpy.NaN      L5  from numpy import NaN" in text
     assert "kept      numpy.ndarray  L9  x = np.ndarray" in text
     assert '"occurrences"' not in text

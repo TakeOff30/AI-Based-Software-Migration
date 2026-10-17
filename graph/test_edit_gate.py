@@ -28,7 +28,7 @@ from models.input_layer import MigrationSpec
 from models.testing import TestEditRecord
 from utils import log_write
 from utils.code_retrieval import import_name_for
-from utils.source_paths import excluded_dir_names, is_git_path, is_test_path, is_test_source_file
+from utils.source_paths import excluded_dir_names, is_git_path, is_protected, is_test_path, is_test_source_file
 
 FORBIDDEN_MESSAGE = (
     "test_edit_policy=forbid: test files may not be edited in this run. "
@@ -92,11 +92,6 @@ def restore_pytest_section(name: str, edited: str, original: str) -> str:
     section = pytest_section(name, original)
     body = "\n".join(kept).rstrip("\n")
     return (f"{body}\n\n{section}\n" if section else f"{body}\n").lstrip("\n")
-
-
-def is_protected(relative: str, protected_paths: Sequence[str]) -> bool:
-    parts = PurePosixPath(relative).parts
-    return any(parts[: len(PurePosixPath(p).parts)] == PurePosixPath(p).parts for p in protected_paths)
 
 
 def is_root_conftest(relative: str, repo_root: Path) -> bool:

@@ -74,6 +74,7 @@ def target_library_node(state: dict[str, Any]) -> dict[str, Any]:
             f"{', '.join(surface.import_roots)} ({len(surface.kinds)} names)"
         )
     board.target_libraries = libraries
+    board.installed_distributions = inspection.installed
     board.target_packages_dir = str(inspection.packages_dir) if inspection.packages_dir else None
     notes = []
     if inspection.missing:

@@ -31,8 +31,8 @@ LEGEND = (
 HINT_LEGEND = " * = named in the failing test output."
 HARNESS_HEADING = (
     "# Test harness: the changed packages used inside tests. Edit only setup, fixtures, "
-    "mocks and calls here. Asserts, expected values, test names and skip markers are checked "
-    "after apply; an edit that changes them is reverted."
+    "mocks and calls here, and move them to the new library. Never change asserts, expected values, "
+    "test names or skip markers, and never stand in for a library (see the test-file rules)."
 )
 
 
@@ -105,7 +105,7 @@ class ManifestPromptRenderer:
         members = sum(len(us) for us in usages_by_file.values())
         lines = [
             f"OccurrenceManifest: {len(manifest.occurrences)} uses of {members} members "
-            f"in {len(usages_by_file)} files.",
+            f"in {len(usages_by_file)} files. Paths are relative to {self._root}; the file tools take them as they are.",
             LEGEND + (HINT_LEGEND if hinted else ""),
             manifest.search_summary,
             *self._file_sections(usages_by_file),
@@ -133,7 +133,7 @@ class ManifestPromptRenderer:
         lines: list[str] = []
         for file_path in sorted(usages_by_file, key=self._relative):
             lines.append("")
-            lines.append(f"## {self._relative(file_path)}  ({file_path})")
+            lines.append(f"## {self._relative(file_path)}")
             for usage in sorted(usages_by_file[file_path], key=lambda u: u.sort_key):
                 lines.append(
                     f"  {usage.status_mark:<9} {usage.qualified:<{member_width}}  "

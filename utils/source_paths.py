@@ -8,7 +8,8 @@ Python (PyPI) and Java (Maven) repositories.
 
 from __future__ import annotations
 
-from pathlib import PurePath
+from collections.abc import Sequence
+from pathlib import PurePath, PurePosixPath
 from typing import Literal
 
 Ecosystem = Literal["pypi", "maven"]
@@ -77,3 +78,9 @@ def is_production_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
 def is_test_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
     """Test code (not test data): the files whose oracle the test-edit gate can check."""
     return _is_source_file(path, ecosystem) and is_test_path(path, ecosystem)
+
+
+def is_protected(relative: str, protected_paths: Sequence[str]) -> bool:
+    """Whether a repository-relative path lies in one of `protected_paths` (the oracle's old place, say)."""
+    parts = PurePosixPath(relative).parts
+    return any(parts[: len(PurePosixPath(p).parts)] == PurePosixPath(p).parts for p in protected_paths)

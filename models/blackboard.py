@@ -28,6 +28,8 @@ class Blackboard(BaseModel):
     target_packages_dir: str | None = None
     #: Why the target libraries are unknown or incomplete (not installed, inspection failed); None when all is known.
     target_inspection_note: str | None = None
+    #: Lower-cased names of every distribution installed in the test environment; None when not inspected.
+    installed_distributions: list[str] | None = None
     #: Uses of target-library members the installed version does not have, after the last apply.
     nonexistent_target_members: list[str] = Field(default_factory=list)
 
