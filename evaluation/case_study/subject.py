@@ -101,7 +101,7 @@ class BuildSection(BaseModel):
     #: /opt/case_study/oracle and run as their own pytest process (README §4). It holds the test
     #: files, conftest.py, pytest.ini and node_ids.txt, the exact node ids the run must collect.
     oracle_dir: Path | None = None
-    #: Repo-relative directory pytest runs in (`src/praisonai-agents`); junit node ids are relative to it.
+    #: Repo-relative directory pytest runs in (a package inside a monorepo); junit node ids are relative to it.
     test_root: str = ""
     #: Run like `test_command`, once on the base commit without the setup patches and once on
     #: the migrated tree; prints `pip list --format json`. The two lists are the environment

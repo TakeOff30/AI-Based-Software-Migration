@@ -111,7 +111,7 @@ def is_root_conftest(relative: str, repo_root: Path) -> bool:
 
 
 def own_package_roots(repo_root: Path, ecosystem: str) -> list[str]:
-    """Top-level production packages of the repository (`dspy`, `praisonaiagents`)."""
+    """Top-level production packages of the repository (`dspy` for dspy)."""
     if ecosystem != "pypi":
         return []
     roots: set[str] = set()
