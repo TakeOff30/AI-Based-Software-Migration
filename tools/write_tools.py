@@ -54,7 +54,7 @@ def write_file(
     if is_git_path(path):
         return {"status": "error", "message": f"Refused to write {file_path}: .git is never written."}
 
-    if is_test_path(path.name):
+    if is_test_path(path):
         return {
             "status": "error",
             "message": (
@@ -124,7 +124,7 @@ def copy_file(
     if is_git_path(dst):
         return {"status": "error", "message": f"Refused to copy to {destination_path}: .git is never written."}
 
-    if is_test_path(dst.name):
+    if is_test_path(dst):
         return {
             "status": "error",
             "message": f"Refused to copy to test file destination: {destination_path}",

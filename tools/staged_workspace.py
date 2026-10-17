@@ -114,7 +114,8 @@ class StagedWorkspace(RepoScopedFileTools):
             "compute_diff": (
                 " Edits accumulate in a working copy: old_string must match the file as your earlier"
                 " edits left it, and read_file shows the result. An empty new_string deletes"
-                " old_string. Prefer one edit per change."
+                " old_string; an empty old_string on a path that does not exist creates that file."
+                " Prefer one edit per change."
             ),
         }
         return SCOPE_NOTE + notes.get(name, "")
@@ -195,8 +196,15 @@ class StagedWorkspace(RepoScopedFileTools):
             old_string, new_string = original_content, modified_content
         with self._lock:
             content = self._current(resolved)
+            if content is None and not old_string and new_string:
+                self._staged[resolved] = new_string
+                return {"status": "success", "file_path": str(resolved), "created": True}
             if content is None:
-                return {"status": "error", "reason": "file_not_found", "message": f"File not found: {file_path}"}
+                return {
+                    "status": "error",
+                    "reason": "file_not_found",
+                    "message": f"File not found: {file_path}. To create it, send an empty old_string and its whole content as new_string.",
+                }
             result, merged = diff_tools.replace_once(
                 content,
                 old_string,

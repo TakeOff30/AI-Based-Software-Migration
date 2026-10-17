@@ -262,3 +262,22 @@ def test_the_fixer_task_carries_the_lines_its_last_round_edited(tmp_path):
 
     assert window["file_path"] == "lm.py" and (window["start_line"], window["end_line"]) == (40, 60)
     assert "50: line_50 = any_llm.completion()" in window["content"]
+
+
+def test_an_edit_with_an_empty_old_string_creates_a_new_file_that_the_batch_applies(tmp_path):
+    from graph.utils import _apply_patch
+    from tests.conftest import minimal_migration_spec
+
+    ws = StagedWorkspace(tmp_path)
+
+    created = ws.compute_diff("pkg/any_llm_adapter.py", "", "def complete():\n    return 1\n")
+    batch = build_proposed_patch_batch(
+        {"essential_tool_outputs": [], "staged_files": ws.changed_files()}, wave_id=1
+    )
+
+    assert created["status"] == "success" and not (tmp_path / "pkg" / "any_llm_adapter.py").exists()
+    [patch] = batch.patches
+    spec = minimal_migration_spec(source_repo_path=tmp_path / "src", target_repo_path=tmp_path)
+    result = _apply_patch(patch, spec=spec, source_root=(tmp_path / "src").resolve(), target_root=tmp_path.resolve())
+    assert result.status == "applied"
+    assert (tmp_path / "pkg" / "any_llm_adapter.py").read_text() == "def complete():\n    return 1\n"

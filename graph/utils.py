@@ -112,6 +112,9 @@ def _apply_patch(
             error="Patch has empty unified_diff.",
         )
 
+    created = not resolved_path.exists() and _creates_file(patch.unified_diff)
+    if created:
+        resolved_path.touch()
     tool_result = diff_tools.apply_diff(
         effective_file_path,
         patch.unified_diff,
@@ -124,11 +127,19 @@ def _apply_patch(
             status="applied",
             bytes_written=bytes_written,
         )
+    if created:
+        resolved_path.unlink(missing_ok=True)
     return PatchResult(
         file_path=effective_file_path,
         status="failed",
         error=tool_result.get("message", "Unknown apply_diff error."),
     )
+
+
+def _creates_file(unified_diff: str) -> bool:
+    """A diff against an empty file: every hunk starts at old line 0."""
+    hunks = [line for line in unified_diff.splitlines() if line.startswith("@@")]
+    return bool(hunks) and all(line.startswith("@@ -0,0 ") for line in hunks)
 
 
 def apply_proposed_batch(board: Blackboard, *, allow_revise: bool = False) -> ExecutionReport:
