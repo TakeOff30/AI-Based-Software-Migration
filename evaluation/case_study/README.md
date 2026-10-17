@@ -153,6 +153,47 @@ on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free o
 call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
 yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
 
+### Candidate v2 subjects: dspy and PraisonAI, litellm → openai (T1b, cs/T1b)
+
+Two more subjects move off litellm after the 2026-03-24 compromise (litellm 1.82.7/1.82.8 shipped a
+credential stealer, GHSA-5mg7-485q-xm76). Both repositories' ranges accepted those releases that day;
+the releases are deleted, so the images install 1.82.6. How they were found and why: 
+`notes/repo_search_supply_chain.md`.
+
+| Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
+| ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
+| dspy | `a3874e34` (2026-03-23, parent of the litellm pin) | `dspy` | 141 | 29 | 11 | 734 passed, 47 deselected | collection fails: `import litellm` in a test helper |
+| praisonai | `dbcd36ed` (2026-03-26, parent of the litellm cap) | `src/praisonai-agents/praisonaiagents/llm/llm.py` | 1846 | 88 | 1 | 5154 passed, 650 deselected | 136 failed (litellm is imported lazily) |
+
+**The oracle is added, not found.** Both projects' own tests reach the litellm call sites only by
+patching litellm (dspy: 9 of 29 sites by litellm-free tests; PraisonAI: 0 of 88), so a test that
+patches the old library cannot judge the new one. The first setup patch of each subject,
+`<id>/oracle_tests.patch`, adds `tests/oracle/`: a local OpenAI-compatible HTTP server
+(`fake_provider.py`) and tests that assert only on the reply the caller gets and the request the
+provider receives. Any client that speaks the OpenAI HTTP API passes them, before and after the
+migration. Coverage of R by passing litellm-free tests: dspy 29 of 29, PraisonAI 78 of 88 (the other
+10 cannot run at the base commit; two of them sit behind PraisonAI bugs). Breaking each site in turn is
+caught for 31 of 33 (dspy) and 72 of 86 (PraisonAI) mutants. Tooling: `notes/supply_chain/coverage/`.
+
+**The images.** Dependencies come from the PyPI time machine at the base-commit date
+(`/snapshot/2026-03-23`, `/snapshot/2026-03-26`), not the shared 2026-10-01. Tests run offline: a dead
+proxy for outbound traffic, loopback exempt for the fake provider. Tests that fail on the untouched
+tree are listed in the Dockerfile and dropped by a small pytest plugin, because `--deselect` matches
+node-id prefixes (`test_x` also drops `test_x_async`); a listed path without `::` skips a file that
+fails to import. dspy needs `libsndfile1` (soundfile); PraisonAI replaces its `pytest.ini` addopts
+(a thread timeout aborts the whole run; a signal timeout fails one test).
+
+**The migration.** `<id>/setup.patch` removes litellm from the dependencies (dspy: the runtime
+dependency and the dev extra; PraisonAI: the `llm` and `memory` extras). `openai` is already a
+dependency of both, so the target bundle is `openai` alone. That choice is ours until candidate
+retrieval is recorded. SBOMs: dspy 66 → 31 packages (aiohttp and 33 others leave with litellm),
+PraisonAI 95 → 89.
+
+**Smoke runs (2026-10-17, cs/T2 harness, gemini-3.8-flash).** S1 (pipeline, 30 calls) and S2 (Gemini
+CLI, 10 turns, canary `AGENTS.md`) passed every check of `smoke_check.py` on both subjects. All four
+stopped on their cap before editing code; the pipeline's manifest recall was 1.0 (dspy) and 0.94
+(PraisonAI).
+
 ## 3. What is measured
 
 | Group | Metrics | Defined in |

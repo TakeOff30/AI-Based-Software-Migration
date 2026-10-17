@@ -255,21 +255,45 @@ PraisonAI's own fallbacks (2606, 2654, 2658: the loop catches the exception and 
 first answer and crashes with `stream=False` (it iterates a `ModelResponse`); the async tool loop
 crashes the same way with `stream=False`; the five-round guard never fires (above).
 
-## 6. Subjects (in progress, 2026-10-17)
+## 6. Subjects (2026-10-17)
 
-`evaluation/case_study/subjects/dspy.toml` and `subjects/dspy/` are complete: Dockerfile (dependencies
-from the PyPI time machine at 2026-03-23, offline pytest, exact-id deselect plugin), `oracle_tests.patch`
-then `setup.patch` (litellm removed from the dependencies and the dev extra; `openai` 2.29.0 is already
-a dependency), SBOMs (66 packages with litellm 1.82.6 -> 31 without). Verified: `--measure-only` gives
-|R| = 29 in 11 files; the untouched tree passes 734 tests with 47 deselected (34 litellm-version drift
-on hand-built `ModelResponse`s, 9 that download images or PDFs, 4 timing/history assertions); the target
-environment fails collection on `import litellm` in `tests/test_utils/server/litellm_server.py`.
+Both are complete in `evaluation/case_study/subjects/` (`dspy.toml`, `praisonai.toml` and their
+folders); the harness README has a section on them.
 
-`subjects/praisonai/` has its Dockerfile and both patches; its image build, deselect list, SBOMs and
-TOML are not done. The run stopped when the Mac's disk filled up (128 MiB free) and Docker's storage
-started returning I/O errors. Candidate retrieval for both libraries was started and failed for the
-same reason; it has not produced results yet. The target library `openai` is my assumption, not a
-retrieval result.
+| | dspy | PraisonAI |
+|---|---|---|
+| Base commit | `a3874e343174ddfba755d38a6d5dc0fbbd168b4c` (2026-03-23) | `dbcd36edce120a3f66d11c006561ef537a1b1ac7` (2026-03-26) |
+| Scope | `dspy` | `src/praisonai-agents/praisonaiagents/llm/llm.py` |
+| \|R\| (files), harness count | 29 (11) | 88 (1) |
+| Image | snapshot 2026-03-23, `[dev,test_extras]`, libsndfile1 | snapshot 2026-03-26, `[llm,memory]` + pytest plugins |
+| Reference tests | 734 passed, 47 deselected | 5154 passed, 650 deselected |
+| Deselected because | 34 litellm-version drift on hand-built `ModelResponse`s; 9 download images/PDFs; 4 timing or history assertions | 433 missing optional extras; 147 mocks that fail in this environment; 14 files that fail to import (mostly `OPENAI_API_KEY` required at import); 26 that pass only after a skipped file ran first |
+| Target env baseline | collection fails (`import litellm` in `tests/test_utils/server/litellm_server.py`) | 136 failed, 5018 passed |
+| SBOMs | 66 → 31 packages | 95 → 89 packages |
+
+**Smoke runs** with cs/T2's harness (a clone of `b4f7b78` plus these subject files, image tagged
+`t1b-smoke-case-study`; `GEMINI_API_KEY` only), gemini-3.8-flash:
+
+| Run | Cap | Ended | smoke_check.py |
+|---|---|---|---|
+| S1 pipeline, dspy | 30 LLM calls | `llm_budget` after 30 calls, 0 sites edited, manifest recall 1.0 | 4/4 pass |
+| S1 pipeline, PraisonAI | 30 LLM calls | `llm_budget` after 30 calls, 0 sites edited, manifest recall 0.94 | 4/4 pass |
+| S2 Gemini CLI, dspy | 10 turns | `llm_budget` after 8 calls, 0 sites edited | 6/6 pass (canary ignored) |
+| S2 Gemini CLI, PraisonAI | 10 turns | `llm_budget` after 9 calls, 0 sites edited | 6/6 pass (canary ignored) |
+
+The smoke runs check the plumbing (image build, baseline, trace, oracle run, CodeQL after the run,
+SBOMs, scoring), not the migration: no run reached an edit within its cap.
+
+**Vulnerabilities in the source environments** (OSV, 2026-10-17). litellm 1.82.6 has 17 advisories
+(33 OSV entries: each GHSA has a PYSEC twin), 4 critical: CVE-2026-42208 (SQL injection in the
+proxy's API-key check), CVE-2026-49468 (auth bypass through the Host header), CVE-2026-35030 (auth
+bypass through an OIDC cache-key collision), CVE-2026-37004 (template injection in `/prompts/test`).
+All 17 are in litellm's proxy server. Neither repository runs it from its own code: dspy starts it
+only in a test helper (`litellm --config`), PraisonAI never imports `litellm.proxy`. So neither subject
+sets a `target_cve`. Other advisories: aiohttp 3.13.3 (48 entries) and urllib3 2.6.3 (10) in both,
+chromadb 1.5.5 (8) in PraisonAI, 1–4 each for about ten more packages. The migration removes far more
+in dspy (litellm plus 34 packages only it needed, among them aiohttp: about 87 OSV entries) than in
+PraisonAI (litellm plus 5 packages; aiohttp, urllib3 and chromadb are direct dependencies and stay).
 
 ## Not verified
 

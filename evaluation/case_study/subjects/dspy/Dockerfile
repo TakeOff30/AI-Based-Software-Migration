@@ -21,17 +21,24 @@ RUN python -m venv /opt/venv \
  && rm -rf /tmp/base \
  && chmod -R a+rwX /opt/venv
 
-# pytest's --deselect matches node-id prefixes (test_x also drops test_x_async); this plugin drops exact ids.
+# pytest's --deselect matches node-id prefixes (test_x also drops test_x_async); this plugin drops exact
+# ids, and skips whole files listed without "::" (files that fail to import on the untouched tree).
 COPY <<'PLUGIN' /opt/case_study/case_study_deselect.py
 from pathlib import Path
 
+LISTED = set(Path("/opt/case_study/deselect.txt").read_text().splitlines()) - {""}
+FILES = {line for line in LISTED if "::" not in line}
+
+
+def pytest_ignore_collect(collection_path, config):
+    return str(collection_path.relative_to(config.rootpath)) in FILES or None
+
 
 def pytest_collection_modifyitems(config, items):
-    ids = set(Path("/opt/case_study/deselect.txt").read_text().splitlines()) - {""}
-    dropped = [item for item in items if item.nodeid in ids]
+    dropped = [item for item in items if item.nodeid in LISTED]
     if dropped:
         config.hook.pytest_deselected(items=dropped)
-        items[:] = [item for item in items if item.nodeid not in ids]
+        items[:] = [item for item in items if item.nodeid not in LISTED]
 PLUGIN
 
 # Tests that fail on the untouched tree in this image (see subjects/dspy/README.md for the reasons).
