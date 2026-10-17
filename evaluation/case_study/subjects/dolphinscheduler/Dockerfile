@@ -75,7 +75,7 @@ PGOPTIONS="--client-min-messages=warning" /opt/pgbin/psql -q -h 127.0.0.1 -U tes
 ZOO_LOG_DIR=/tmp/zklog /opt/zookeeper/bin/zkServer.sh start >/dev/null 2>&1 || exit 3
 cd /app || exit 3
 rm -rf dolphinscheduler-common/target/surefire-reports dolphinscheduler-api/target/surefire-reports
-mvn -fn -Dmaven.test.failure.ignore=true -Dsurefire.excludesFile=/opt/case_study/excludes.txt \
+mvn -fn -Dmaven.test.failure.ignore=true -DtrimStackTrace=false -Dsurefire.excludesFile=/opt/case_study/excludes.txt \
     ${CASE_STUDY_MAXFAIL:+-Dsurefire.skipAfterFailureCount=$CASE_STUDY_MAXFAIL} \
     test -pl dolphinscheduler-common,dolphinscheduler-api 2>&1 | tee /tmp/mvn-test.log
 /opt/zookeeper/bin/zkServer.sh stop >/dev/null 2>&1

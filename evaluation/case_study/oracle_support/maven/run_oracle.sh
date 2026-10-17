@@ -8,6 +8,6 @@ if [ "${1:-}" != "--installed" ]; then
 fi
 . /opt/case_study/offline_env.sh
 rm -rf /tmp/case_study_oracle && cp -r /opt/case_study/oracle /tmp/case_study_oracle && cd /tmp/case_study_oracle || exit 3
-mvn -Dmaven.test.failure.ignore=true -Drat.skip=true test 2>&1 | tee /tmp/case_study_oracle.log
+mvn -Dmaven.test.failure.ignore=true -DtrimStackTrace=false test 2>&1 | tee /tmp/case_study_oracle.log
 [ -n "${CASE_STUDY_JUNIT_DIR:-}" ] && sh /opt/case_study/merge_junit.sh "$CASE_STUDY_JUNIT_DIR/oracle.xml" target/surefire-reports
 sh /opt/case_study/sum_surefire.sh /tmp/case_study_oracle.log
