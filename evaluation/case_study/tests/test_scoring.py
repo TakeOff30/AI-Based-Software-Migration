@@ -276,3 +276,22 @@ def test_an_import_wrapped_in_try_except_import_error_is_not_off_target() -> Non
  x = 1
 """
     assert off_target_edits(diff, set(), "pypi") == []
+
+
+def test_a_java_import_block_with_a_removed_blank_line_is_not_off_target() -> None:
+    from evaluation.case_study.scoring import off_target_edits
+
+    diff = """diff --git a/m/src/main/java/a/U.java b/m/src/main/java/a/U.java
+--- a/m/src/main/java/a/U.java
++++ b/m/src/main/java/a/U.java
+@@ -1,6 +1,5 @@
+ package a;
+ import a.b.C;
+-import com.alibaba.fastjson.JSON;
+-
+-import com.google.common.reflect.TypeToken;
++import com.fasterxml.jackson.core.type.TypeReference;
++import com.fasterxml.jackson.databind.ObjectMapper;
+ class U {}
+"""
+    assert off_target_edits(diff, set(), "maven") == []

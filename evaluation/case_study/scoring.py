@@ -188,7 +188,7 @@ def _import_only_sites(diff_text: str, ecosystem: str) -> set[Site]:
                 removed = [l for l in group if l.is_removed]
                 group_sites = {(file, current + i) for i in range(len(removed))} if removed else {(file, current)}
                 if any(pattern.match(l.value) for l in group) and all(
-                    pattern.match(l.value) or guard.match(l.value.rstrip("\n")) for l in group
+                    pattern.match(l.value) or guard.match(l.value.rstrip("\n")) or not l.value.strip() for l in group
                 ):
                     sites.update(group_sites)
                 current += len(removed)
