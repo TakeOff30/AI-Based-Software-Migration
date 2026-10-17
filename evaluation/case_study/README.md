@@ -153,7 +153,7 @@ on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free o
 call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
 yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
 
-### Candidate v2 subjects: dspy and PraisonAI, litellm → openai (T1b, cs/T1b)
+### Candidate v2 subjects: dspy (litellm → any-llm-sdk) and PraisonAI (litellm → openai) (T1b, cs/T1b)
 
 Two more subjects move off litellm after the 2026-03-24 compromise (litellm 1.82.7/1.82.8 shipped a
 credential stealer, GHSA-5mg7-485q-xm76). Both repositories' ranges accepted those releases that day;
@@ -183,12 +183,19 @@ node-id prefixes (`test_x` also drops `test_x_async`); a listed path without `::
 fails to import. dspy needs `libsndfile1` (soundfile); PraisonAI replaces its `pytest.ini` addopts
 (a thread timeout aborts the whole run; a signal timeout fails one test).
 
-**The migration.** `<id>/setup.patch` removes litellm from the dependencies (dspy: the runtime
-dependency and the dev extra; PraisonAI: the `llm` and `memory` extras). `openai` is already a
-dependency of both, so the target bundle is `openai` alone, pending the user's pick. Candidate
-retrieval (`notes/candidates_dspy.md`, `notes/candidates_praisonai.md`) ranks it second for dspy and
-drops it for PraisonAI, whose whole-repository litellm use is far wider than the scope. SBOMs: dspy 66 → 31 packages (aiohttp and 33 others leave with litellm),
-PraisonAI 95 → 89.
+**The migration.** `<id>/setup.patch` is the developer's dependency change. dspy: litellm is
+replaced by `any-llm-sdk>=1.12.1` in the runtime dependencies and removed from the dev extra; the
+user picked any-llm-sdk over `openai` because it keeps multi-provider routing (scored by hand in
+`notes/repo_search_supply_chain.md` §7.1; retrieval never generated it). 1.12.1 is the newest release
+in the base-date snapshot (1.13.0 came out later on 2026-03-23). PraisonAI: litellm is removed from
+the `llm` and `memory` extras, and the target is `openai`, already a dependency (pending the user's
+pick). SBOMs: dspy 66 → 37 packages (any-llm-sdk and openresponses-types added; aiohttp and 29 others
+leave with litellm), PraisonAI 95 → 89.
+
+**A trap in any-llm 1.12.1.** It raises `any_llm.ContextLengthExceededError` for OpenAI's
+`context_length_exceeded` 400 only when `ANY_LLM_UNIFIED_EXCEPTIONS=1` is set; otherwise the raw
+`openai.BadRequestError` comes through. dspy's ReAct truncation and the chat adapter depend on
+recognising that error; the oracle tests check the behaviour, not the exception type.
 
 **Smoke runs (2026-10-17, cs/T2 harness, gemini-3.8-flash).** S1 (pipeline, 30 calls) and S2 (Gemini
 CLI, 10 turns, canary `AGENTS.md`) passed every check of `smoke_check.py` on both subjects. All four

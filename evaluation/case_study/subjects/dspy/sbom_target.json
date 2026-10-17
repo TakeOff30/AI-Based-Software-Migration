@@ -11,6 +11,13 @@
     },
     {
       "type": "library",
+      "name": "any-llm-sdk",
+      "version": "1.12.1",
+      "purl": "pkg:pypi/any-llm-sdk@1.12.1",
+      "bom-ref": "pkg:pypi/any-llm-sdk@1.12.1"
+    },
+    {
+      "type": "library",
       "name": "anyio",
       "version": "4.12.1",
       "purl": "pkg:pypi/anyio@4.12.1",
@@ -116,6 +123,20 @@
     },
     {
       "type": "library",
+      "name": "markdown-it-py",
+      "version": "4.0.0",
+      "purl": "pkg:pypi/markdown-it-py@4.0.0",
+      "bom-ref": "pkg:pypi/markdown-it-py@4.0.0"
+    },
+    {
+      "type": "library",
+      "name": "mdurl",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/mdurl@0.1.2",
+      "bom-ref": "pkg:pypi/mdurl@0.1.2"
+    },
+    {
+      "type": "library",
       "name": "numpy",
       "version": "2.4.3",
       "purl": "pkg:pypi/numpy@2.4.3",
@@ -127,6 +148,13 @@
       "version": "2.29.0",
       "purl": "pkg:pypi/openai@2.29.0",
       "bom-ref": "pkg:pypi/openai@2.29.0"
+    },
+    {
+      "type": "library",
+      "name": "openresponses-types",
+      "version": "2.3.0.post1",
+      "purl": "pkg:pypi/openresponses-types@2.3.0.post1",
+      "bom-ref": "pkg:pypi/openresponses-types@2.3.0.post1"
     },
     {
       "type": "library",
@@ -151,6 +179,13 @@
     },
     {
       "type": "library",
+      "name": "Pygments",
+      "version": "2.19.2",
+      "purl": "pkg:pypi/pygments@2.19.2",
+      "bom-ref": "pkg:pypi/pygments@2.19.2"
+    },
+    {
+      "type": "library",
       "name": "regex",
       "version": "2026.2.28",
       "purl": "pkg:pypi/regex@2026.2.28",
@@ -162,6 +197,13 @@
       "version": "2.32.5",
       "purl": "pkg:pypi/requests@2.32.5",
       "bom-ref": "pkg:pypi/requests@2.32.5"
+    },
+    {
+      "type": "library",
+      "name": "rich",
+      "version": "14.3.3",
+      "purl": "pkg:pypi/rich@14.3.3",
+      "bom-ref": "pkg:pypi/rich@14.3.3"
     },
     {
       "type": "library",
