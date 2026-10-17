@@ -23,9 +23,19 @@ from utils.budget_tracker import load_budget_limits
 from utils.code_retrieval import load_code_retrieval_limits
 from utils.llm_config import load_llm_settings
 
-from .gemini_cli import DEFAULT_MAX_TURNS, GEMINI_CLI_VERSION, GeminiCliHarness
+from .gemini_cli import DEFAULT_MAX_TURNS, GEMINI_CLI_VERSION, GeminiCliHarness, settings as gemini_cli_settings
 from .runner import CaseStudyRunner, RunnerSettings
-from .study import Journal, StudyConfig, StudyConfigMismatch, file_sha256, freeze_or_verify, git_state, prompt_hashes
+from .study import (
+    Journal,
+    StudyConfig,
+    StudyConfigMismatch,
+    dirty_diff,
+    freeze_or_verify,
+    git_state,
+    prompt_hashes,
+    save_dirty_diff,
+    subject_digest,
+)
 from .subject import Subject, TierThresholds
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +52,32 @@ def _agent_temperatures() -> dict[str, float]:
 
     agents = ("migration_orchestrator", "web-search-agent", "fixer-agent", "patch-reviewer-agent")
     return {agent: AGENT_TEMPERATURE for agent in agents}
+
+
+#: What Gemini CLI 0.63.0 samples with when its settings set nothing (audit H12, checked on the smoke run).
+GEMINI_CLI_DEFAULT_SAMPLING: dict[str, float | None] = {"temperature": 1.0, "top_p": 0.95}
+DEFAULT_CLI_TIMEOUT_S = 10_800
+
+
+def _sampling_in(settings_value: object) -> dict[str, float | None]:
+    """`temperature` / `topP` anywhere in a Gemini CLI settings dict."""
+    found: dict[str, float | None] = {}
+    if isinstance(settings_value, dict):
+        for key, value in settings_value.items():
+            if key == "temperature":
+                found["temperature"] = value
+            elif key in ("topP", "top_p"):
+                found["top_p"] = value
+            else:
+                found.update(_sampling_in(value))
+    return found
+
+
+def sampling_settings(harness: str, model: str, max_turns: int) -> dict[str, dict[str, float | None]]:
+    """The sampling each agent actually runs with, as recorded in study.json."""
+    if harness == "gemini-cli":
+        return {"gemini-cli": {**GEMINI_CLI_DEFAULT_SAMPLING, **_sampling_in(gemini_cli_settings(model, max_turns))}}
+    return {agent: {"temperature": value, "top_p": None} for agent, value in _agent_temperatures().items()}
 
 
 #: The case study measures what the agents can do in a realistic setting, so their
@@ -141,31 +177,42 @@ def build_study_config(
     price_list: str | None,
     reasoning: str = "default",
     harness: str = "pipeline",
+    snapshot_mode: str = "record",
+    max_turns: int = DEFAULT_MAX_TURNS,
+    cli_timeout_s: int = DEFAULT_CLI_TIMEOUT_S,
+    dirty_diff_sha256: str | None = None,
 ) -> StudyConfig:
     sha, dirty = git_state(REPO_ROOT)
     llm = load_llm_settings()
+    cli = harness == "gemini-cli"
     return StudyConfig(
         study_id=study_id,
         pipeline_git_sha=sha,
         pipeline_dirty=dirty,
+        pipeline_dirty_diff_sha256=dirty_diff_sha256,
         model=llm.model,
         provider=llm.provider,
         temperatures=_agent_temperatures(),
+        sampling=sampling_settings(harness, llm.model, max_turns),
         max_retries=max_retries,
         budget_limits=asdict(load_budget_limits()),
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
-        environment_profile=dict(CASE_STUDY_PROFILE),
+        # The values in force, so an override such as --max-llm-calls is what gets frozen.
+        environment_profile={key: os.environ.get(key, value) for key, value in CASE_STUDY_PROFILE.items()},
         llm_reasoning=reasoning,
         code_retrieval_limits=asdict(load_code_retrieval_limits()),
         snapshot_id=snapshot_id,
+        snapshot_mode=snapshot_mode,
         model_knowledge_cutoff=model_cutoff,
         prompt_hashes=prompt_hashes(PROMPT_DIR),
-        subject_hashes={p.stem: file_sha256(p) for p in subject_paths},
+        subject_hashes={p.stem: subject_digest(Subject.load(p), p) for p in subject_paths},
         tier_thresholds=thresholds,
         price_list=price_list,
         harness=harness,
-        harness_version=GEMINI_CLI_VERSION if harness == "gemini-cli" else None,
+        harness_version=GEMINI_CLI_VERSION if cli else None,
+        max_turns=max_turns if cli else None,
+        cli_timeout_s=cli_timeout_s if cli else None,
     )
 
 
@@ -194,8 +241,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--snapshot-id", default=None, help="Defaults to the study id")
     parser.add_argument("--snapshot-mode", choices=[m.value for m in SnapshotMode], default="record")
     parser.add_argument("--max-retries", type=int, default=5)
-    parser.add_argument("--round-maxfail", type=int, default=25,
-                        help="Retry rounds stop after this many test failures; 0 runs the full suite every round")
+    parser.add_argument("--round-maxfail", type=int, default=0,
+                        help="Retry rounds stop after this many test failures; 0 (default) runs the full suite every round")
     parser.add_argument("--model-cutoff", default=os.getenv("MODEL_KNOWLEDGE_CUTOFF"), help="Model knowledge-cutoff date, recorded")
     parser.add_argument("--price-list", default=None, help="Label of the price list used (prices.toml is read by the analysis)")
     parser.add_argument("--files-easy-max", type=int, default=TierThresholds().files_easy_max)
@@ -211,9 +258,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--harness", choices=["pipeline", "gemini-cli"], default="pipeline",
                         help="Multi-agent pipeline, or Gemini CLI as the single-agent arm (frozen in study.json)")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help="Gemini CLI session turn cap")
+    parser.add_argument("--cli-timeout-s", type=int, default=int(os.getenv("GEMINI_CLI_TIMEOUT_S", DEFAULT_CLI_TIMEOUT_S)),
+                        help="Wall-clock cap of one Gemini CLI run (frozen in study.json)")
     parser.add_argument("--max-llm-calls", type=int, default=None,
                         help="Override the profile's LLM-call budget (smoke runs only)")
-    parser.add_argument("--allow-dirty", action="store_true", help="Run with uncommitted pipeline changes (recorded)")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="Run with uncommitted pipeline changes; the diff is saved in the study folder and its hash frozen")
     return parser.parse_args(argv)
 
 
@@ -233,6 +283,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     snapshot_id = args.snapshot_id or args.study
     journal = Journal(study_dir)
+    smoke = args.max_llm_calls is not None or args.max_turns != DEFAULT_MAX_TURNS
+    if not (args.model_cutoff or smoke or args.measure_only):
+        print("Set the model's knowledge cutoff (--model-cutoff or MODEL_KNOWLEDGE_CUTOFF); it is frozen in study.json.",
+              file=sys.stderr)
+        return 2
+    _, dirty = git_state(REPO_ROOT)
+    if dirty and not args.allow_dirty and not args.measure_only:
+        print("The pipeline working tree has uncommitted changes. Commit them, or pass --allow-dirty.", file=sys.stderr)
+        return 2
+    dirty_sha = save_dirty_diff(study_dir, dirty_diff(REPO_ROOT)) if dirty and args.allow_dirty else None
 
     current = build_study_config(
         study_id=args.study,
@@ -245,10 +305,11 @@ def main(argv: list[str] | None = None) -> int:
         price_list=args.price_list,
         reasoning=args.reasoning,
         harness=args.harness,
+        snapshot_mode=args.snapshot_mode,
+        max_turns=args.max_turns,
+        cli_timeout_s=args.cli_timeout_s,
+        dirty_diff_sha256=dirty_sha,
     )
-    if current.pipeline_dirty and not args.allow_dirty and not args.measure_only:
-        print("The pipeline working tree has uncommitted changes. Commit them, or pass --allow-dirty.", file=sys.stderr)
-        return 2
     try:
         frozen = freeze_or_verify(study_dir, current)
     except StudyConfigMismatch as exc:
@@ -260,13 +321,15 @@ def main(argv: list[str] | None = None) -> int:
         workspace_dir=args.workspace,
         snapshot_dir=args.snapshot_dir,
         snapshot_id=snapshot_id,
-        snapshot_mode=SnapshotMode(args.snapshot_mode),
+        snapshot_mode=SnapshotMode(frozen.snapshot_mode),
         thresholds=frozen.tier_thresholds,
         max_retries=frozen.max_retries,
         round_maxfail=frozen.round_maxfail,
         model=frozen.model,
         provider=frozen.provider,
-        pipeline=GeminiCliHarness(subject, model=frozen.model, max_turns=args.max_turns) if args.harness == "gemini-cli" else None,
+        harness=frozen.harness,
+        pipeline=GeminiCliHarness(subject, model=frozen.model, max_turns=args.max_turns, timeout_s=args.cli_timeout_s)
+        if args.harness == "gemini-cli" else None,
     )
     runner = CaseStudyRunner(settings, journal)
     measurement, rows, tier = runner.prepare(subject, subject_path)

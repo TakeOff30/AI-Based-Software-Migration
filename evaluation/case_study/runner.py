@@ -37,6 +37,7 @@ from models.testing import TestEditRecord
 from tools import execution, knowledge
 from tools.search_backend import LiveDDGSBackend, RecordedSearchBackend, set_search_backend
 
+from .analysis import INFRA_REASONS  # noqa: F401  (re-exported: the reasons that are rerun)
 from .measure import (
     codeql_usage_rows,
     dangling_uses,
@@ -80,8 +81,6 @@ TERMINATION_REASONS = (
     "harness_error",
     "infra_fail",
 )
-#: Stopped for a reason outside the agent: rerun, and left out of every rate.
-INFRA_REASONS = frozenset({"test_timeout", "llm_timeout", "llm_unavailable", "harness_error", "infra_fail"})
 #: Marker `tools.execution.run_tests` writes when the test command hit its timeout.
 _TEST_TIMEOUT_MARKER = "test run timed out after"
 #: Environment variable the subject images read to stop a retry round after N failures.

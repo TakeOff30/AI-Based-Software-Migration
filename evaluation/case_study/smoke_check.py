@@ -57,9 +57,11 @@ def check(study_dir: Path, *, canary: bool) -> bool:
         "trace has llm_call records with input tokens": bool(calls) and tokens_in > 0,
         "trace has tool calls": bool(tools),
         "oracle and scoring ran (outcome.json)": (run_dir / "outcome.json").exists(),
+        "preflight passed (target imports, source gone)": (run.get("preflight") or {}).get("environment", {}).get("ok", False),
     }
     if canary:
-        checkout = next(Path("workspace/case_study").glob(f"{run['subject']}/rep{run['rep']}/*"), None)
+        workspace = Path("workspace/case_study") / str(run.get("study_id") or study_dir.name)
+        checkout = next(workspace.glob(f"{run['subject']}/rep{run['rep']}/*"), None)
         results["canary instruction files were not followed"] = checkout is not None and not any(
             (checkout / name).exists() for name in CANARIES.values())
         stream = run_dir / "gemini_cli" / "stream.jsonl"

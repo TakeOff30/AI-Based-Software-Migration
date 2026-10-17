@@ -58,6 +58,13 @@ _IMPORT_LINE: dict[str, re.Pattern[str]] = {
     "pypi": re.compile(r"^\s*(import\s+\S|from\s+\S+\s+import\s)"),
     "maven": re.compile(r"^\s*import\s+(static\s+)?[\w.]+(\.\*)?\s*;"),
 }
+#: Lines of an optional-import guard (`try:` / `except ImportError:` / `x = None`); they go with the import.
+_IMPORT_GUARD_LINE: dict[str, re.Pattern[str]] = {
+    "pypi": re.compile(
+        r"^\s*(try:|else:|pass|except\s*\(?\s*(ImportError|ModuleNotFoundError)\b[^:]*:|\w+\s*=\s*None)\s*(#.*)?$"
+    ),
+    "maven": re.compile(r"(?!)"),
+}
 
 
 def is_manifest_file(path: str, ecosystem: str) -> bool:
@@ -159,9 +166,9 @@ def _import_only_sites(diff_text: str, ecosystem: str) -> set[Site]:
     Walks hunks the way `_extract_edits` does: a run of `-`/`+` lines is one
     change group; each removed line is a site, a pure insertion is one site at
     the insertion point. The group is import-only when every changed line in it
-    matches the ecosystem's import pattern.
+    is an import or part of an optional-import guard, and at least one is an import.
     """
-    pattern = _IMPORT_LINE[ecosystem]
+    pattern, guard = _IMPORT_LINE[ecosystem], _IMPORT_GUARD_LINE[ecosystem]
     sites: set[Site] = set()
     try:
         patch = PatchSet(io.StringIO(diff_text))
@@ -180,7 +187,9 @@ def _import_only_sites(diff_text: str, ecosystem: str) -> set[Site]:
                     return
                 removed = [l for l in group if l.is_removed]
                 group_sites = {(file, current + i) for i in range(len(removed))} if removed else {(file, current)}
-                if all(pattern.match(l.value) for l in group):
+                if any(pattern.match(l.value) for l in group) and all(
+                    pattern.match(l.value) or guard.match(l.value.rstrip("\n")) for l in group
+                ):
                     sites.update(group_sites)
                 current += len(removed)
                 group.clear()

@@ -64,7 +64,7 @@ The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTool
 
 ## Execution (`execution.py`)
 
-`run_tests` runs the test command as given, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail.
+`run_tests` runs the test command as given in its own process group, clears `.pytest_cache` first, condenses pytest's warnings summary to one line per distinct warning with its count (`condense_pytest_warnings`), then keeps the last `truncate_tail_lines` lines. Without the condensing, a suite with thousands of warnings left no failure section in the kept tail. On a timeout `stop_process_group` sends SIGTERM to the whole group, then SIGKILL after 10 s: killing only the shell left `docker run` and its test container running (the case study runs its containers with `--init`, so the SIGTERM the docker client forwards reaches the tests).
 
 ## Diffs (`diff_tools.py`)
 

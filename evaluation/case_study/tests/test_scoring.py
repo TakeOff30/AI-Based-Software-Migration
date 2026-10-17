@@ -255,3 +255,18 @@ def test_the_single_agent_arm_gets_no_manifest_metrics_and_its_test_edits_are_co
 def test_a_subject_without_oracle_falls_back_to_the_full_suite() -> None:
     scores = score_run(full_suite_pass=True, **ORACLE_COMMON)
     assert (scores.success, scores.success_basis, scores.oracle_pass) == (True, "full_suite", None)
+
+
+def test_an_import_wrapped_in_try_except_import_error_is_not_off_target() -> None:
+    diff = """--- a/pkg/client.py
++++ b/pkg/client.py
+@@ -1,3 +1,6 @@
+-import litellm
++try:
++    import any_llm
++except ImportError:  # optional dependency
++    any_llm = None
+ 
+ x = 1
+"""
+    assert off_target_edits(diff, set(), "pypi") == []

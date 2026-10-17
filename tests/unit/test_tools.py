@@ -694,3 +694,23 @@ def test_compute_diff_deletes_text_with_an_empty_new_string(tmp_path):
     result = compute_diff(str(path), "import github3.null\n", "")
 
     assert result["status"] == "success" and "-import github3.null" in result["unified_diff"]
+
+
+
+def test_a_timed_out_test_command_leaves_no_process_behind(tmp_path):
+    import os
+    import time
+
+    from tools.execution import run_tests
+
+    result = run_tests("sleep 30 & echo $! > child.pid; wait", str(tmp_path), timeout_seconds=1)
+
+    assert result["timed_out"] is True and result["passed"] is False
+    child = int((tmp_path / "child.pid").read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"process {child} still runs after the timeout")
