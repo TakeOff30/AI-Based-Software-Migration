@@ -9,9 +9,9 @@ from __future__ import annotations
 import ast
 import csv
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
-from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
+from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
 from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
 from utils.code_retrieval import PrefixSelector
 from utils.source_paths import is_production_source_file
@@ -37,7 +37,8 @@ def count_source_files(repo_root: Path, ecosystem: str) -> int:
 
 
 def codeql_usage_rows(
-    repo_root: Path, ecosystem: str, prefixes: Iterable[str], output_dir: Path
+    repo_root: Path, ecosystem: str, prefixes: Iterable[str], output_dir: Path,
+    removed_libraries: Mapping[str, str] | None = None,
 ) -> list[UsageRow]:
     """Every use of `prefixes` in the repository, one database build, one query per root.
 
@@ -45,7 +46,7 @@ def codeql_usage_rows(
     so the migrator is shown the same R the run is scored against.
     """
     selector = PrefixSelector(prefixes, ecosystem)
-    analyzer = CodeQLAnalyzer(ecosystem_object(ecosystem), output_dir=output_dir)
+    analyzer = ResolvingCodeQLAnalyzer(ecosystem_object(ecosystem), output_dir=output_dir, removed_libraries=removed_libraries)
     db_path = analyzer.create_database(repo_root)
     raw: list[dict[str, str]] = []
     for root in selector.query_roots:

@@ -33,6 +33,7 @@ from models import Blackboard, OccurrenceManifest, TestCompanion
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
+from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
 from utils.source_paths import is_test_path
 from utils.code_retrieval import (
     PrefixSelector,
@@ -173,7 +174,7 @@ def scan_manifest(
             uncovered_packages=uncovered,
         )
 
-    analyzer = CodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir)
+    analyzer = ResolvingCodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir, removed_libraries=spec.sbom_diff.removed)
     db_path = _build_database(analyzer, target_root)
 
     selector = PrefixSelector(spec.scan_prefixes, spec.ecosystem) if spec.scan_prefixes else None

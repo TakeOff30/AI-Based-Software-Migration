@@ -92,7 +92,7 @@ def reviewed_manifest(board: Blackboard):
 
 def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
     class FakeAnalyzer:
-        def __init__(self, ecosystem, *, output_dir):
+        def __init__(self, ecosystem, *, output_dir, removed_libraries=None):
             self.output_dir = Path(output_dir)
 
         def create_database(self, repo_path):
@@ -109,7 +109,7 @@ def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
                 raise result
             return result
 
-    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(node, "ResolvingCodeQLAnalyzer", FakeAnalyzer)
     return calls
 
 
@@ -311,7 +311,7 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
     ecosystems: list = []
 
     class FakeAnalyzer:
-        def __init__(self, ecosystem, *, output_dir):
+        def __init__(self, ecosystem, *, output_dir, removed_libraries=None):
             ecosystems.append(ecosystem)
             self.output_dir = Path(output_dir)
 
@@ -325,7 +325,7 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
                 {"filePath": str(test_file), "startLine": "7", "endLine": "7", "memberName": "HttpServlet.doGet"},
             ]
 
-    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(node, "ResolvingCodeQLAnalyzer", FakeAnalyzer)
 
     manifest = reviewed_manifest(build_board(tmp_path, ecosystem="maven", scan_prefixes=["javax.servlet", "javax.persistence"]))
 
@@ -441,7 +441,7 @@ def test_rescan_of_an_empty_tree_reports_zero_remaining(tmp_path, monkeypatch):
 
 def _fake_analyzer(monkeypatch, rows, calls):
     class FakeAnalyzer:
-        def __init__(self, ecosystem, *, output_dir):
+        def __init__(self, ecosystem, *, output_dir, removed_libraries=None):
             self.output_dir = Path(output_dir)
 
         def create_database(self, repo_path):
@@ -451,7 +451,7 @@ def _fake_analyzer(monkeypatch, rows, calls):
             calls.append((label, prefixes))
             return rows
 
-    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(node, "ResolvingCodeQLAnalyzer", FakeAnalyzer)
 
 
 def test_dotted_prefix_queries_its_root_and_keeps_only_that_api_subtree(tmp_path, monkeypatch):

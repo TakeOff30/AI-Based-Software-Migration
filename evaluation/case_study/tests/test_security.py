@@ -1,6 +1,9 @@
 from candidate_retrieval.ecosystems import PyPIEcosystem
 from candidate_retrieval.services.osv import Advisory
-from evaluation.case_study.security import RiskScorer, security_delta
+import json
+from pathlib import Path
+
+from evaluation.case_study.security import RiskScorer, sbom_components, security_delta, write_maven_sbom
 
 
 class FakeOSV:
@@ -45,3 +48,24 @@ def test_risk_columns_and_gated_delta():
     assert landed.delta["vuln_count"] == -1.0 and landed.realised_gain["kev_hits"] == 1.0
     assert broken.potential_gain == landed.potential_gain
     assert all(v == 0.0 for v in broken.realised_gain.values())
+
+
+TREE = """org.apache.ds:ds-common:jar:1.2.1-SNAPSHOT
++- com.alibaba:fastjson:jar:1.2.61:compile
++- junit:junit:jar:4.12:test
+\\- org.slf4j:slf4j-api:jar:1.7.25:compile
+org.apache.ds:ds-api:jar:1.2.1-SNAPSHOT
++- org.apache.ds:ds-common:jar:1.2.1-SNAPSHOT:compile
+|  \\- com.alibaba:fastjson:jar:1.2.61:compile
++- javax.servlet:javax.servlet-api:jar:3.1.0:provided
+\\- io.netty:netty-all:jar:linux-x86_64:4.1.33.Final:runtime
+"""
+
+
+def test_a_maven_sbom_lists_runtime_dependencies_without_the_projects_own_modules(tmp_path: Path):
+    write_maven_sbom(TREE, tmp_path / "sbom.json")
+
+    assert sbom_components(tmp_path / "sbom.json") == {
+        "com.alibaba:fastjson": "1.2.61", "org.slf4j:slf4j-api": "1.7.25", "io.netty:netty-all": "4.1.33.Final"}
+    purls = {c["purl"] for c in json.loads((tmp_path / "sbom.json").read_text())["components"]}
+    assert "pkg:maven/com.alibaba/fastjson@1.2.61" in purls

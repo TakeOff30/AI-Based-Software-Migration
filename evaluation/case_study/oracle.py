@@ -22,7 +22,7 @@ from typing import Iterable, Literal
 
 from pydantic import BaseModel, Field
 
-from utils.source_paths import excluded_dir_names, is_test_source_file
+from utils.source_paths import SOURCE_SUFFIX, excluded_dir_names, is_test_source_file
 
 from .subject import Subject
 
@@ -34,6 +34,9 @@ SUITE_JUNIT = "suite.xml"
 ORACLE_JUNIT = "oracle.xml"
 _GENERIC_SCRIPTS = ("offline_env.sh", "run_oracle.sh", "run_tests.sh")
 _GUARD_FILES = ("case_study_env.py", "case_study_oracle_guard.py")
+#: A Maven oracle is a Maven project run by `maven/run_oracle.sh`; its guard is one of its own tests.
+_MAVEN_SCRIPTS = ("run_oracle.sh", "merge_junit.sh", "sum_surefire.sh")
+_JAVA_TEST_ROOT = "src/test/java/"
 
 Outcome = Literal["passed", "failed", "error", "skipped"]
 _SEVERITY: dict[str, int] = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
@@ -56,12 +59,16 @@ def stage_support(subject: Subject, context_dir: Path) -> Path:
     staged = context_dir / CONTEXT_FOLDER
     shutil.rmtree(staged, ignore_errors=True)
     staged.mkdir(parents=True)
+    maven = subject.ecosystem == "maven"
     for name in _GENERIC_SCRIPTS:
         shutil.copy(SUPPORT_DIR / name, staged / name)
+    if maven:
+        for name in _MAVEN_SCRIPTS:
+            shutil.copy(SUPPORT_DIR / "maven" / name, staged / name)
     if subject.build.oracle_dir is not None:
         oracle = staged / "oracle"
-        shutil.copytree(subject.build.oracle_dir, oracle, ignore=shutil.ignore_patterns("__pycache__"))
-        for name in _GUARD_FILES:
+        shutil.copytree(subject.build.oracle_dir, oracle, ignore=shutil.ignore_patterns("__pycache__", "target"))
+        for name in () if maven else _GUARD_FILES:
             shutil.copy(SUPPORT_DIR / name, oracle / name)
         (oracle / "guard.json").write_text(json.dumps(environment_spec(subject), indent=2), encoding="utf-8")
     return staged
@@ -90,16 +97,17 @@ class TestOutcomes(BaseModel):
 
 
 def read_junit(path: Path, test_files: Iterable[str]) -> TestOutcomes | None:
-    """Outcomes per node id from a pytest junit file; None when the run wrote none.
+    """Outcomes per node id from a pytest or Surefire junit file; None when the run wrote none.
 
-    junit keeps only a dotted `classname`; `test_files` (paths relative to pytest's rootdir) tell
-    which part of it is the module and which the class.
+    junit keeps only a dotted `classname`; `test_files` (paths relative to the test root) tell
+    which part of it is the module and which the class. A Java file's module is its class name,
+    read from the path below `src/test/java/`, so each Maven module's tests keep their own path.
     """
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None
-    modules = {file[: -len(".py")].replace("/", "."): file for file in test_files}
+    modules = {_module_name(file): file for file in test_files}
     result = TestOutcomes()
     for case in root.iter("testcase"):
         classname, name = case.get("classname") or "", case.get("name") or ""
@@ -109,11 +117,17 @@ def read_junit(path: Path, test_files: Iterable[str]) -> TestOutcomes | None:
             if outcome in ("error", "failed"):  # a module-level skip is written the same way
                 result.collection_errors.append(name)
             continue
-        node_id = "::".join([*_file_and_classes(classname, modules), name])
+        node_id = "::".join([*_file_and_classes(classname.replace("$", "."), modules), name])
         previous = result.outcomes.get(node_id)
         if previous is None or _SEVERITY[outcome] > _SEVERITY[previous]:
             result.outcomes[node_id] = outcome  # type: ignore[assignment]
     return result
+
+
+def _module_name(file: str) -> str:
+    if file.endswith(".java"):
+        return file[: -len(".java")].rsplit(_JAVA_TEST_ROOT, 1)[-1].replace("/", ".")
+    return file[: -len(".py")].replace("/", ".")
 
 
 def _file_and_classes(classname: str, modules: dict[str, str]) -> list[str]:
@@ -130,7 +144,7 @@ def test_files(root: Path, ecosystem: str = "pypi") -> list[str]:
     excluded = excluded_dir_names(ecosystem)
     return sorted(
         path.relative_to(root).as_posix()
-        for path in root.rglob("*.py")
+        for path in root.rglob(f"*{SOURCE_SUFFIX[ecosystem]}")
         if not set(path.relative_to(root).parts) & excluded and is_test_source_file(path.relative_to(root), ecosystem)
     )
 

@@ -63,7 +63,7 @@ from .oracle import (
 )
 from .preflight import EnvironmentCheck, check_environment, probe_search
 from .scoring import RunScores, UsageRow, score_run, test_edit_summary
-from .security import RiskScorer, generate_sbom, sbom_components, security_delta, write_pip_sbom
+from .security import RiskScorer, generate_sbom, sbom_components, security_delta, write_maven_sbom, write_pip_sbom
 from .study import Journal
 from .subject import Subject, SubjectMeasurement, Tier, TierThresholds, assign_tier
 from .trace import TraceCallbackHandler, TraceRecorder
@@ -297,7 +297,8 @@ class CaseStudyRunner:
 
     def _outgoing_uses(self, subject: Subject, tree: Path, label: str) -> list[UsageRow]:
         """CodeQL uses of the outgoing library in `tree`, restricted to the subject's scope, marked direct or not."""
-        rows = codeql_usage_rows(tree, subject.ecosystem, subject.migration.outgoing, self.workspace(subject).codeql_dir(label))
+        rows = codeql_usage_rows(tree, subject.ecosystem, subject.migration.outgoing, self.workspace(subject).codeql_dir(label),
+                                 removed_libraries=subject.sbom_diff().removed)
         in_scope = [row for row in rows if subject.migration.in_scope(row.file)]
         return mark_direct(in_scope, tree, subject.migration.outgoing) if subject.ecosystem == "pypi" else in_scope
 
@@ -476,7 +477,7 @@ class CaseStudyRunner:
             if image:
                 # gemini_cli.py builds FROM the unscoped name; remove this alias once it uses image_tag().
                 subprocess.run(["docker", "tag", image, _docker_name(f"case_study_{subject.id}")], capture_output=True)
-            environment = check_environment(subject, image)
+            environment = check_environment(subject, image, target)
             search = self._probe_search()
             record["preflight"] = {"environment": environment.model_dump(), "search": search}
             refused = preflight_failure(environment, search, self._s.harness)
@@ -676,7 +677,8 @@ class CaseStudyRunner:
                         shell=True, cwd=tree, check=True, capture_output=True, text=True,
                         timeout=subject.build.test_timeout_s,
                     )
-                    write_pip_sbom(listed.stdout, run_dir / name)
+                    write_sbom = write_maven_sbom if subject.ecosystem == "maven" else write_pip_sbom
+                    write_sbom(listed.stdout, run_dir / name)
             elif not generate_sbom(source, run_dir / "sbom_source.json"):
                 record["sbom_note"] = "trivy not installed; SBOM columns skipped"
                 return None

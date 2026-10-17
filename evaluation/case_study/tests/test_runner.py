@@ -135,7 +135,7 @@ def harness(tmp_path: Path, monkeypatch):
     subject, subject_path = _subject(tmp_path, repo)
     rows_by_call = {"n": 0}
 
-    def fake_codeql(repo_root, ecosystem, prefixes, output_dir):
+    def fake_codeql(repo_root, ecosystem, prefixes, output_dir, **_):
         # First call = pre-migration tree (one hit); later calls scan the migrated tree.
         rows_by_call["n"] += 1
         text = (Path(repo_root) / "pkg" / "client.py").read_text()
@@ -230,7 +230,7 @@ def test_only_retry_rounds_get_the_early_stop(harness):
 def test_scope_drops_out_of_scope_sites_from_r(harness, monkeypatch):
     subject, subject_path, settings, journal = harness
     subject = subject.model_copy(update={"migration": subject.migration.model_copy(update={"scope": ["pkg"]})})
-    monkeypatch.setattr(runner_module, "codeql_usage_rows", lambda repo_root, ecosystem, prefixes, output_dir: [
+    monkeypatch.setattr(runner_module, "codeql_usage_rows", lambda repo_root, ecosystem, prefixes, output_dir, **_: [
         UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get"),
         UsageRow(file="plugins/other.py", line_start=2, line_end=2, member="post"),
     ])
@@ -257,7 +257,7 @@ def test_uses_left_under_a_removed_import_count_as_residual(harness, monkeypatch
     subject, subject_path, settings, journal = harness
     calls = {"n": 0}
 
-    def codeql_blind_after_the_import_is_gone(repo_root, ecosystem, prefixes, output_dir):
+    def codeql_blind_after_the_import_is_gone(repo_root, ecosystem, prefixes, output_dir, **_):
         calls["n"] += 1
         return [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")] if calls["n"] == 1 else []
 
@@ -331,7 +331,7 @@ def test_a_failed_preflight_ends_the_run_before_any_llm_call(harness, monkeypatc
     subject, subject_path, settings, journal = harness
     called = []
     settings.pipeline = lambda spec, **kw: called.append(spec)
-    monkeypatch.setattr(runner_module, "check_environment", lambda subject, image: EnvironmentCheck(
+    monkeypatch.setattr(runner_module, "check_environment", lambda subject, image, tree=None: EnvironmentCheck(
         ok=False, problems=["target any-llm-sdk is not installed"]))
     runner = CaseStudyRunner(settings, journal)
     measurement, rows, tier = runner.prepare(subject, subject_path)

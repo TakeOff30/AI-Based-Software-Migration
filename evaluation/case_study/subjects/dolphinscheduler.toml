@@ -18,7 +18,8 @@ source_libraries = ["com.alibaba:fastjson"]
 # The developers' choice; candidate retrieval passes it (coverage 0.53), see notes/repo_search_tpl_v3.md §5.
 target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
 target_cve = "CVE-2022-25845"
-# 16 of the project's test files in scope import fastjson; the tests in the oracle package (setup patch) do not.
+# 16 of the project's test files in scope import fastjson; they must be migrated for their module's tests to
+# compile, but they do not count toward success.
 test_edit_policy = "harness_only"
 
 [context]
@@ -38,10 +39,14 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 1800
 # Bridge, not none: a migration may add a library the image did not pre-fetch, and Maven must fetch it.
 network = "bridge"
-# Tests run on the untouched environment (oracle tests applied, before the dependency change), 2026-10-17:
-# 373 with 0 failures (1 of them skipped; the harness counts passed as total minus failed).
-reference_tests = 373
-# 1. Tests that judge every fastjson call site in scope without importing fastjson, and their pom include line.
-# 2. The developers' dependency change: fastjson removed from the root, common, api, alert, dao and remote poms;
-#    jackson-databind added to remote.
-setup_patches = ["dolphinscheduler/oracle_tests.patch", "dolphinscheduler/setup.patch"]
+# Tests run on the untouched environment before the dependency change, 2026-10-17: 373 with the oracle inside
+# the tree, minus its 42 tests, which now run apart. The harness's reference run replaces this count.
+reference_tests = 331
+# The developers' dependency change: fastjson removed from the root, common, api, alert, dao and remote poms;
+# jackson-databind added to remote.
+setup_patches = ["dolphinscheduler/setup.patch"]
+# A Maven project of 44 tests that judge every fastjson call site in scope without importing fastjson, and
+# check that fastjson is gone from the classpath; outside the agent's tree.
+oracle_dir = "dolphinscheduler/oracle"
+# Compile and runtime dependencies of the scope modules (security.write_maven_sbom reads the tree).
+sbom_command = 'mvn -q dependency:tree -DoutputType=text -DoutputFile=/tmp/sbom_tree.txt -DappendOutput=true -pl dolphinscheduler-common,dolphinscheduler-api,dolphinscheduler-alert,dolphinscheduler-dao,dolphinscheduler-remote,dolphinscheduler-service >/dev/null 2>&1; cat /tmp/sbom_tree.txt'

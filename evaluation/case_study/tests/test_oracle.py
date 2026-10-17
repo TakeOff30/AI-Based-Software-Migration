@@ -9,6 +9,7 @@ from evaluation.case_study.oracle import (
     regressions,
     score_oracle,
     stage_support,
+    test_files as list_test_files,
 )
 from evaluation.case_study.subject import Subject
 
@@ -91,3 +92,52 @@ def test_the_oracle_is_staged_into_the_build_context_with_its_guard(tmp_path: Pa
     assert {"conftest.py", "pytest.ini", "node_ids.txt", "case_study_oracle_guard.py", "guard.json"} <= {
         p.name for p in oracle.iterdir()}
     assert '"any-llm-sdk"' in (oracle / "guard.json").read_text(encoding="utf-8")
+
+
+SUREFIRE = """<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+<testsuite name="org.apache.ds.common.JSONUtilsTest" tests="2">
+  <testcase name="testToJson" classname="org.apache.ds.common.JSONUtilsTest" time="0.1"/>
+  <testcase name="testParse" classname="org.apache.ds.common.JSONUtilsTest" time="0.1"><failure message="x"/></testcase>
+</testsuite>
+<testsuite name="org.apache.ds.api.ServiceTest$Nested" tests="1">
+  <testcase name="testList" classname="org.apache.ds.api.ServiceTest$Nested" time="0.1"><skipped/></testcase>
+</testsuite>
+</testsuites>
+"""
+JAVA_FILES = ["common/src/test/java/org/apache/ds/common/JSONUtilsTest.java",
+              "api/src/test/java/org/apache/ds/api/ServiceTest.java"]
+
+
+def test_surefire_reports_give_node_ids_on_the_test_files_of_each_module(tmp_path: Path):
+    path = tmp_path / "suite.xml"
+    path.write_text(SUREFIRE, encoding="utf-8")
+
+    assert read_junit(path, JAVA_FILES).outcomes == {
+        "common/src/test/java/org/apache/ds/common/JSONUtilsTest.java::testToJson": "passed",
+        "common/src/test/java/org/apache/ds/common/JSONUtilsTest.java::testParse": "failed",
+        "api/src/test/java/org/apache/ds/api/ServiceTest.java::Nested::testList": "skipped",
+    }
+
+
+def test_java_test_files_are_listed_for_a_maven_subject(tmp_path: Path):
+    for rel in [*JAVA_FILES, "common/src/main/java/org/apache/ds/common/JSONUtils.java",
+                "common/target/test-classes/org/apache/ds/common/CopiedTest.java"]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("class X {}\n", encoding="utf-8")
+
+    assert list_test_files(tmp_path, "maven") == sorted(JAVA_FILES)
+
+
+def test_a_maven_oracle_is_staged_as_its_own_project_without_the_python_guard(tmp_path: Path):
+    subjects = Path(__file__).resolve().parents[1] / "subjects"
+    subject = Subject.load(subjects / "dolphinscheduler.toml")
+
+    staged = stage_support(subject, tmp_path)
+
+    assert {"oracle", "run_oracle.sh", "run_tests.sh", "offline_env.sh", "merge_junit.sh", "sum_surefire.sh"} <= {
+        p.name for p in staged.iterdir()}
+    assert "mvn" in (staged / "run_oracle.sh").read_text(encoding="utf-8")
+    oracle = staged / "oracle"
+    assert (oracle / "pom.xml").exists() and (oracle / "node_ids.txt").exists()
+    assert not (oracle / "case_study_oracle_guard.py").exists()

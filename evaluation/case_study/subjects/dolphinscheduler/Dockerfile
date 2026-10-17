@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
  && echo "${ZOOKEEPER_SHA512}  /tmp/zk.tgz" | sha512sum -c - \
  && mkdir /opt/zookeeper && tar -xzf /tmp/zk.tgz -C /opt/zookeeper --strip-components=1 && rm /tmp/zk.tgz \
  && printf 'tickTime=2000\ndataDir=/tmp/zk\nclientPort=2181\nadmin.enableServer=false\n' > /opt/zookeeper/conf/zoo.cfg \
- # run_tests.sh adds a passwd entry for a non-root user id the runner may use (PostgreSQL needs one).
+ # run_suite.sh adds a passwd entry for a non-root user id the runner may use (PostgreSQL needs one).
  && chmod a+w /etc/passwd
 
 # Maven Central blocked this host on 2026-10-17; Google's mirror of it serves the same artifacts.
@@ -31,34 +31,33 @@ COPY <<'SETTINGS' /opt/case_study/settings.xml
 SETTINGS
 
 ENV HOME=/tmp \
-    MAVEN_ARGS="-B -ntp -s /opt/case_study/settings.xml -Dmaven.repo.local=/opt/m2 -Dcheckstyle.skip -Djacoco.skip -Dmaven.javadoc.skip"
+    MAVEN_ARGS="-B -ntp -s /opt/case_study/settings.xml -Dmaven.repo.local=/opt/m2 -Dcheckstyle.skip -Djacoco.skip -Dmaven.javadoc.skip -Drat.skip=true"
 
-# Dependencies of the base commit, including the test-time Surefire provider, so a run only downloads
-# what a migration adds. The build context holds the checkout with the setup patches applied (fastjson
-# already gone from the poms), so the base commit's files are restored from its .git for this step.
+# Dependencies of the base commit and its test-time Surefire provider, so a run only downloads what a
+# migration adds. The base commit is fetched by its id, not taken from the build context: the context is
+# the run's tree, whose fresh history does not hold that commit and changes every repetition.
 ARG BASE_COMMIT=c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89
-COPY apache__dolphinscheduler /tmp/base
-RUN cd /tmp/base \
- && git -c safe.directory='*' checkout -q "${BASE_COMMIT}" -- . \
- && mvn -q -DskipTests install -pl dolphinscheduler-api -am \
+RUN git init -q /tmp/base && cd /tmp/base \
+ && git fetch -q --depth 1 https://github.com/apache/dolphinscheduler.git "${BASE_COMMIT}" && git checkout -q FETCH_HEAD \
+ && mvn -q -Dmaven.test.skip=true install -pl dolphinscheduler-api,dolphinscheduler-alert -am \
  && mvn -q test -pl dolphinscheduler-common,dolphinscheduler-api -Dtest=NoSuchCaseStudyTest -DfailIfNoTests=false \
- && cp sql/dolphinscheduler-postgre.sql /opt/case_study/schema.sql \
- && cd / && rm -rf /tmp/base \
- && chmod -R a+rwX /opt/m2 /opt/case_study
+ && mkdir -p /opt/case_study && cp sql/dolphinscheduler-postgre.sql /opt/case_study/schema.sql \
+ && cd / && rm -rf /tmp/base
 
-# Test classes with a method that fails on the untouched tree in this image; Surefire 2.22 takes no method
-# filters in an excludes file. HttpUtilsTest.testGetTest fetches https://github.com/manifest.json;
-# OSUtilsTest.testOSMetric and createUser need host metrics and sudo.
-COPY <<'EXCLUDES' /opt/case_study/excludes.txt
-**/common/utils/HttpUtilsTest.java
-**/common/utils/OSUtilsTest.java
-EXCLUDES
+# Run scripts and the oracle, staged by the harness (oracle.stage_support): run_tests.sh, run_oracle.sh,
+# offline_env.sh, merge_junit.sh, sum_surefire.sh and oracle/ (a Maven project of its own).
+COPY case_study_support/ /opt/case_study/
 
-# Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV); the baseline and the harness's own run
-# leave it unset. The harness reads only the last "Tests run:" line, so the per-module summaries are
-# summed into one final line; the script exits non-zero when the build or any test fails.
-COPY <<'RUN_TESTS' /opt/case_study/run_tests.sh
-set -e
+# Test sources are not compiled here: a test file the migration leaves broken must not keep the oracle from
+# running. A failed build prints the summary line the agents and the harness read.
+COPY <<'INSTALL' /opt/case_study/install.sh
+cd /app && mvn -q -Dmaven.test.skip=true install -pl dolphinscheduler-api,dolphinscheduler-alert -am \
+  || { echo "Tests run: 0, Failures: 0, Errors: 1, Skipped: 0"; exit 1; }
+INSTALL
+
+# Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV); the harness sets CASE_STUDY_JUNIT_DIR.
+# The agents and the harness read the last "Tests run:" line, so the per-module summaries are summed.
+COPY <<'SUITE' /opt/case_study/run_suite.sh
 rm -rf /tmp/pg /tmp/zk /tmp/zklog
 mkdir /tmp/pg
 # PostgreSQL refuses to run as root (the harness container's user) and as a user id without a passwd entry.
@@ -69,29 +68,36 @@ else
   whoami >/dev/null 2>&1 || echo "runner:x:$(id -u):$(id -g)::/tmp:/bin/sh" >> /etc/passwd
   PG=""
 fi
-$PG /opt/pgbin/initdb -D /tmp/pg -U test --auth=trust >/dev/null
-$PG /opt/pgbin/pg_ctl -D /tmp/pg -o "-c listen_addresses=127.0.0.1 -c port=5432 -k /tmp" -l /tmp/pg/server.log -w -s start
-/opt/pgbin/createdb -h 127.0.0.1 -U test dolphinscheduler
-PGOPTIONS="--client-min-messages=warning" /opt/pgbin/psql -q -h 127.0.0.1 -U test -d dolphinscheduler -f /opt/case_study/schema.sql >/dev/null
-ZOO_LOG_DIR=/tmp/zklog /opt/zookeeper/bin/zkServer.sh start >/dev/null 2>&1
-cd /app
-set +e
-mvn -q -DskipTests install -pl dolphinscheduler-api -am
-built=$?
-if [ "$built" -eq 0 ]; then
-  mvn -fn -Dmaven.test.failure.ignore=true -Dsurefire.excludesFile=/opt/case_study/excludes.txt \
-      ${CASE_STUDY_MAXFAIL:+-Dsurefire.skipAfterFailureCount=$CASE_STUDY_MAXFAIL} \
-      test -pl dolphinscheduler-common,dolphinscheduler-api 2>&1 | tee /tmp/mvn-test.log
-fi
+$PG /opt/pgbin/initdb -D /tmp/pg -U test --auth=trust >/dev/null || exit 3
+$PG /opt/pgbin/pg_ctl -D /tmp/pg -o "-c listen_addresses=127.0.0.1 -c port=5432 -k /tmp" -l /tmp/pg/server.log -w -s start || exit 3
+/opt/pgbin/createdb -h 127.0.0.1 -U test dolphinscheduler || exit 3
+PGOPTIONS="--client-min-messages=warning" /opt/pgbin/psql -q -h 127.0.0.1 -U test -d dolphinscheduler -f /opt/case_study/schema.sql >/dev/null || exit 3
+ZOO_LOG_DIR=/tmp/zklog /opt/zookeeper/bin/zkServer.sh start >/dev/null 2>&1 || exit 3
+cd /app || exit 3
+rm -rf dolphinscheduler-common/target/surefire-reports dolphinscheduler-api/target/surefire-reports
+mvn -fn -Dmaven.test.failure.ignore=true -Dsurefire.excludesFile=/opt/case_study/excludes.txt \
+    ${CASE_STUDY_MAXFAIL:+-Dsurefire.skipAfterFailureCount=$CASE_STUDY_MAXFAIL} \
+    test -pl dolphinscheduler-common,dolphinscheduler-api 2>&1 | tee /tmp/mvn-test.log
 /opt/zookeeper/bin/zkServer.sh stop >/dev/null 2>&1
 $PG /opt/pgbin/pg_ctl -D /tmp/pg -m fast -s stop
-[ "$built" -eq 0 ] || { echo "Tests run: 0, Failures: 0, Errors: 1, Skipped: 0"; exit 1; }
-awk '/Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$/ {
-       sub(/.*Tests run: /, ""); split($0, n, /, [A-Za-z]+: /)
-       t += n[1]; f += n[2]; e += n[3]; s += n[4] }
-     END { printf "Tests run: %d, Failures: %d, Errors: %d, Skipped: %d\n", t, f, e, s; exit (t == 0 || f + e > 0) }' \
-    /tmp/mvn-test.log
-RUN_TESTS
+[ -n "${CASE_STUDY_JUNIT_DIR:-}" ] && sh /opt/case_study/merge_junit.sh "$CASE_STUDY_JUNIT_DIR/suite.xml" \
+  dolphinscheduler-common/target/surefire-reports dolphinscheduler-api/target/surefire-reports
+sh /opt/case_study/sum_surefire.sh /tmp/mvn-test.log
+SUITE
+
+# Test classes with a method that fails on the untouched tree in this image; Surefire 2.22 takes no method
+# filters in an excludes file. HttpUtilsTest.testGetTest fetches https://github.com/manifest.json;
+# OSUtilsTest.testOSMetric and createUser need host metrics and sudo.
+COPY <<'EXCLUDES' /opt/case_study/excludes.txt
+**/common/utils/HttpUtilsTest.java
+**/common/utils/OSUtilsTest.java
+EXCLUDES
+
+# The oracle's own dependencies, built against the base commit's modules; those modules are then dropped, so
+# the oracle can only ever run against what install.sh built from the tree under test.
+RUN cd /opt/case_study/oracle && mvn -q test -Dtest=NoSuchCaseStudyTest -DfailIfNoTests=false && rm -rf target \
+ && rm -rf /opt/m2/org/apache/dolphinscheduler \
+ && chmod -R a+rwX /opt/m2 /opt/case_study
 
 # The Maven image's entrypoint copies files into /root/.m2, which the runner's non-root user cannot write.
 ENTRYPOINT []

@@ -7,8 +7,24 @@ ARG TARGETARCH
 ARG CODEQL_VERSION=2.27.0
 ARG TRIVY_VERSION=0.75.0
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git patch unzip \
+# Maven and a JDK: CodeQL indexes Java without compiling it, but it runs Maven to download the project's
+# dependencies, and resolves a library call only when the library's jar is there.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git patch unzip maven \
  && rm -rf /var/lib/apt/lists/*
+
+# Maven Central blocked this host on 2026-10-17; Google's mirror of it serves the same artifacts. Global
+# settings, so every user and every user.home reads them.
+COPY <<'SETTINGS' /etc/maven/settings.xml
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>
+SETTINGS
 
 COPY --from=docker:29.5.3-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:29.5.3-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
