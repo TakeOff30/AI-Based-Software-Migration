@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
  && echo "${ZOOKEEPER_SHA512}  /tmp/zk.tgz" | sha512sum -c - \
  && mkdir /opt/zookeeper && tar -xzf /tmp/zk.tgz -C /opt/zookeeper --strip-components=1 && rm /tmp/zk.tgz \
  && printf 'tickTime=2000\ndataDir=/tmp/zk\nclientPort=2181\nadmin.enableServer=false\n' > /opt/zookeeper/conf/zoo.cfg \
- # PostgreSQL refuses a user id without a passwd entry; run_tests.sh adds one for the id the runner uses.
+ # run_tests.sh adds a passwd entry for a non-root user id the runner may use (PostgreSQL needs one).
  && chmod a+w /etc/passwd
 
 # Maven Central blocked this host on 2026-10-17; Google's mirror of it serves the same artifacts.
@@ -59,10 +59,18 @@ EXCLUDES
 # summed into one final line; the script exits non-zero when the build or any test fails.
 COPY <<'RUN_TESTS' /opt/case_study/run_tests.sh
 set -e
-whoami >/dev/null 2>&1 || echo "runner:x:$(id -u):$(id -g)::/tmp:/bin/sh" >> /etc/passwd
 rm -rf /tmp/pg /tmp/zk /tmp/zklog
-/opt/pgbin/initdb -D /tmp/pg -U test --auth=trust >/dev/null
-/opt/pgbin/pg_ctl -D /tmp/pg -o "-c listen_addresses=127.0.0.1 -c port=5432 -k /tmp" -l /tmp/pg.log -w -s start
+mkdir /tmp/pg
+# PostgreSQL refuses to run as root (the harness container's user) and as a user id without a passwd entry.
+if [ "$(id -u)" = 0 ]; then
+  chown postgres /tmp/pg
+  PG="runuser -u postgres --"
+else
+  whoami >/dev/null 2>&1 || echo "runner:x:$(id -u):$(id -g)::/tmp:/bin/sh" >> /etc/passwd
+  PG=""
+fi
+$PG /opt/pgbin/initdb -D /tmp/pg -U test --auth=trust >/dev/null
+$PG /opt/pgbin/pg_ctl -D /tmp/pg -o "-c listen_addresses=127.0.0.1 -c port=5432 -k /tmp" -l /tmp/pg/server.log -w -s start
 /opt/pgbin/createdb -h 127.0.0.1 -U test dolphinscheduler
 PGOPTIONS="--client-min-messages=warning" /opt/pgbin/psql -q -h 127.0.0.1 -U test -d dolphinscheduler -f /opt/case_study/schema.sql >/dev/null
 ZOO_LOG_DIR=/tmp/zklog /opt/zookeeper/bin/zkServer.sh start >/dev/null 2>&1
@@ -76,7 +84,7 @@ if [ "$built" -eq 0 ]; then
       test -pl dolphinscheduler-common,dolphinscheduler-api 2>&1 | tee /tmp/mvn-test.log
 fi
 /opt/zookeeper/bin/zkServer.sh stop >/dev/null 2>&1
-/opt/pgbin/pg_ctl -D /tmp/pg -m fast -s stop
+$PG /opt/pgbin/pg_ctl -D /tmp/pg -m fast -s stop
 [ "$built" -eq 0 ] || { echo "Tests run: 0, Failures: 0, Errors: 1, Skipped: 0"; exit 1; }
 awk '/Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$/ {
        sub(/.*Tests run: /, ""); split($0, n, /, [A-Za-z]+: /)
