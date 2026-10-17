@@ -316,6 +316,40 @@ OpenRouter; details in `candidates_dspy.md` and `candidates_praisonai.md`.
 
 The subject files keep `target_libraries = ["openai"]`; T3's rule is that the user picks the target.
 
+### 7.1 any-llm-sdk scored by hand on dspy (2026-10-17)
+
+Retrieval never generated `any-llm-sdk` (Mozilla AI's unified client): its 16 Libraries.io keyword
+searches (top 10 each) gave 92 candidates, and the package has no PyPI keywords.
+`supply_chain/retrieval/score_extra.py` reruns the recorded dspy retrieval with extra candidates
+appended to the providers, on a clone of the `t1b-dspy` store (`data/candidate_retrieval/t1b4/`), with
+no pipeline change. Result: `candidates_dspy_anyllm.json`.
+
+- **As retrieval stands, both versions are dropped at coverage 0.00.** The PyPI ecosystem guesses the
+  import root `any_llm_sdk` from the distribution name; the module is `any_llm`, and SALM's import map
+  has no entry. This is a recall gap of the pipeline, not a judgement on the library.
+- **With `any-llm-sdk -> any_llm` in the import map** (env `EXTRA_IMPORT_MAP`), 16 of 94 pass:
+
+| Rank | Candidate | API coverage | Security score | added_dependencies | Scorecard maintained / code_review / security_policy |
+|---|---|---|---|---|---|
+| 1 | `any-llm-sdk` 1.37.0 | 0.73 | 2.50 | 0 (deps.dev 404, release 2026-10-16) | 10 / 0 / 0 |
+| 2 | `portkey-ai` 2.3.4 | 0.66 | 2.21 | 3 | 9 / 10 / 10 |
+| 3 | `any-llm-sdk` 1.13.0 | 0.68 | 3.62 | 8 | 10 / 0 / 0 |
+| 4 | `openai` 3.33.0 | 0.59 | 0.15 | 0 | 10 / 9 / 10 |
+| 5 | `freellmpool` 0.13.0 | 0.59 | 0.90 | 0 | 10 / 4 / 10 |
+
+  Security scores are min-max normalised over the passing set, so `openai` moves from 0.25 to 0.15
+  and `freellmpool` from 1.50 to 0.90 only because the set changed. 1.37.0's 0 added dependencies is
+  an artefact: deps.dev had not indexed the day-old release, and an empty graph counts as none.
+- **Why any-llm scores badly on security:** Scorecard for `mozilla-ai/any-llm` gives Code-Review 0
+  ("Found 2/21 approved changesets") and Security-Policy 0 (no policy file). Not scored, in its favour:
+  both releases carry verified PyPI publish attestations, and OSV lists no advisories.
+- **API mapping for 1.13.0** (the version the dspy image would install): `ContextWindowExceededError ->
+  any_llm.ContextLengthExceededError`, `BadRequestError -> any_llm.InvalidRequestError`, streaming types
+  to `ChatCompletionChunk` / `ChunkChoice`; `completion`, `acompletion`, `responses`, `aresponses`,
+  `embedding` and `aembedding` match by name. Not covered: `text_completion` (the LLM mapped it to
+  `completion`), `stream_chunk_builder` and the per-model `supports_*` tables (any-llm's
+  `SUPPORTS_COMPLETION_REASONING` is a per-provider flag).
+
 ## Not verified
 
 - Coverage for mlflow, opik, headroom, hive, adk-python, crawl4ai, xTuring, PantheonOS and nanobot was
