@@ -1,0 +1,47 @@
+# The workflow scheduler moves off fastjson 1.2.61 (CVE-2022-25845, untrusted data deserialized past the
+# AutoType block) to Jackson, as its developers did in #2850 and #2960 (2020-05-31 to 2020-06-13).
+id = "dolphinscheduler"
+repo_url = "https://github.com/apache/dolphinscheduler"
+base_commit = "c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89"
+ecosystem = "maven"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["com.alibaba.fastjson"]
+# dolphinscheduler-common and -api hold the HTTP-reachable parses; alert, dao, remote and service are the
+# modules -api is built on, which stop compiling once fastjson is gone. The server modules are not built.
+scope = ["dolphinscheduler-common", "dolphinscheduler-api", "dolphinscheduler-alert", "dolphinscheduler-dao", "dolphinscheduler-remote", "dolphinscheduler-service"]
+sbom_source = "dolphinscheduler/sbom_source.json"
+sbom_target = "dolphinscheduler/sbom_target.json"
+source_libraries = ["com.alibaba:fastjson"]
+# The developers' choice; candidate retrieval passes it (coverage 0.53), see notes/repo_search_tpl_v3.md §5.
+target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
+target_cve = "CVE-2022-25845"
+# 16 of the project's test files in scope import fastjson; the tests in the oracle package (setup patch) do not.
+test_edit_policy = "harness_only"
+
+[context]
+stars = 14527
+archived = false
+license = "Apache-2.0"
+# #2850 (8f8ddae03) moved JSONUtils to Jackson; the merge of #2960 finished the move and dropped the dependency.
+real_migration_commit = "11c4c5832"
+real_migration_date = "2020-06-13"
+notes = "Reachable: DataSourceController.java:100 passes the `other` request parameter to JSON.parseObject at DataSourceService.java:529."
+
+[build]
+dockerfile = "dolphinscheduler/Dockerfile"
+workdir = "/app"
+test_command = "sh /opt/case_study/run_tests.sh"
+# A full run builds six modules and runs about 400 tests with PostgreSQL and ZooKeeper started in the container.
+test_timeout_s = 1800
+# Bridge, not none: a migration may add a library the image did not pre-fetch, and Maven must fetch it.
+network = "bridge"
+# Tests run on the untouched environment (oracle tests applied, before the dependency change), 2026-10-17:
+# 373 with 0 failures (1 of them skipped; the harness counts passed as total minus failed).
+reference_tests = 373
+# 1. Tests that judge every fastjson call site in scope without importing fastjson, and their pom include line.
+# 2. The developers' dependency change: fastjson removed from the root, common, api, alert, dao and remote poms;
+#    jackson-databind added to remote.
+setup_patches = ["dolphinscheduler/oracle_tests.patch", "dolphinscheduler/setup.patch"]

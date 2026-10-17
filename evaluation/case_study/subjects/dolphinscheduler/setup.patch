@@ -1,0 +1,114 @@
+diff --git dolphinscheduler-alert/pom.xml dolphinscheduler-alert/pom.xml
+index 188bfa3d9..d63e3808b 100644
+--- dolphinscheduler-alert/pom.xml
++++ dolphinscheduler-alert/pom.xml
+@@ -66,11 +66,6 @@
+             <artifactId>commons-email</artifactId>
+         </dependency>
+ 
+-        <dependency>
+-            <groupId>com.alibaba</groupId>
+-            <artifactId>fastjson</artifactId>
+-        </dependency>
+-
+         <dependency>
+             <groupId>com.fasterxml.jackson.core</groupId>
+             <artifactId>jackson-core</artifactId>
+diff --git dolphinscheduler-api/pom.xml dolphinscheduler-api/pom.xml
+index b7c3f3da6..16f611fd6 100644
+--- dolphinscheduler-api/pom.xml
++++ dolphinscheduler-api/pom.xml
+@@ -86,11 +86,6 @@
+       <artifactId>spring-context</artifactId>
+     </dependency>
+ 
+-    <dependency>
+-      <groupId>com.alibaba</groupId>
+-      <artifactId>fastjson</artifactId>
+-    </dependency>
+-
+     <dependency>
+       <groupId>commons-collections</groupId>
+       <artifactId>commons-collections</artifactId>
+diff --git dolphinscheduler-common/pom.xml dolphinscheduler-common/pom.xml
+index 4d4ccede2..28acb21fd 100644
+--- dolphinscheduler-common/pom.xml
++++ dolphinscheduler-common/pom.xml
+@@ -36,11 +36,7 @@
+ 			<groupId>org.apache.dolphinscheduler</groupId>
+ 			<artifactId>dolphinscheduler-plugin-api</artifactId>
+ 		</dependency>
+-		<dependency>
+-			<groupId>com.alibaba</groupId>
+-			<artifactId>fastjson</artifactId>
+-			<scope>compile</scope>
+-		</dependency>
++
+ 		<dependency>
+ 			<groupId>org.apache.httpcomponents</groupId>
+ 			<artifactId>httpclient</artifactId>
+diff --git dolphinscheduler-dao/pom.xml dolphinscheduler-dao/pom.xml
+index 3aea888f9..b7fc8725e 100644
+--- dolphinscheduler-dao/pom.xml
++++ dolphinscheduler-dao/pom.xml
+@@ -122,12 +122,6 @@
+ 			<artifactId>commons-httpclient</artifactId>
+ 		</dependency>
+ 
+-		<dependency>
+-			<groupId>com.alibaba</groupId>
+-			<artifactId>fastjson</artifactId>
+-			<scope>compile</scope>
+-		</dependency>
+-
+ 		<dependency>
+ 			<groupId>com.cronutils</groupId>
+ 			<artifactId>cron-utils</artifactId>
+diff --git dolphinscheduler-remote/pom.xml dolphinscheduler-remote/pom.xml
+index 0968e610b..c01434c51 100644
+--- dolphinscheduler-remote/pom.xml
++++ dolphinscheduler-remote/pom.xml
+@@ -43,15 +43,15 @@
+             <groupId>org.slf4j</groupId>
+             <artifactId>slf4j-api</artifactId>
+         </dependency>
+-        <dependency>
+-            <groupId>com.alibaba</groupId>
+-            <artifactId>fastjson</artifactId>
+-        </dependency>
+         <dependency>
+             <groupId>junit</groupId>
+             <artifactId>junit</artifactId>
+             <scope>test</scope>
+         </dependency>
++        <dependency>
++            <groupId>com.fasterxml.jackson.core</groupId>
++            <artifactId>jackson-databind</artifactId>
++        </dependency>
+ 
+     </dependencies>
+ </project>
+diff --git pom.xml pom.xml
+index 44980b84d..19fe83d41 100644
+--- pom.xml
++++ pom.xml
+@@ -69,7 +69,6 @@
+         <mybatis-plus.version>3.2.0</mybatis-plus.version>
+         <mybatis.spring.version>2.0.1</mybatis.spring.version>
+         <cron.utils.version>5.0.5</cron.utils.version>
+-        <fastjson.version>1.2.61</fastjson.version>
+         <druid.version>1.1.14</druid.version>
+         <h2.version>1.4.200</h2.version>
+         <commons.codec.version>1.6</commons.codec.version>
+@@ -150,11 +149,6 @@
+                 <version>${cron.utils.version}</version>
+             </dependency>
+ 
+-            <dependency>
+-                <groupId>com.alibaba</groupId>
+-                <artifactId>fastjson</artifactId>
+-                <version>${fastjson.version}</version>
+-            </dependency>
+             <dependency>
+                 <groupId>com.alibaba</groupId>
+                 <artifactId>druid</artifactId>
