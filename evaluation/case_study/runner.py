@@ -416,6 +416,7 @@ class CaseStudyRunner:
             target_import_roots=target_roots,
             protected_test_paths=list(subject.migration.protected_test_paths),
             test_edit_policy=subject.migration.test_edit_policy,
+            environment_image=image,
         )
 
     def _freeze_lookups(self, subject: Subject) -> None:

@@ -419,3 +419,11 @@ def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
 
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
     assert events.count("measurement_recomputed") == 2
+
+
+def test_the_spec_names_the_subject_image_as_the_environment_the_target_library_is_read_from(harness, tmp_path):
+    subject, _, settings, journal = harness
+
+    spec = CaseStudyRunner(settings, journal)._spec(subject, tmp_path / "src", tmp_path / "dst", "case_study_s_cs_local", ["httpx"])
+
+    assert spec.environment_image == "case_study_s_cs_local"
