@@ -225,3 +225,116 @@ and two maintainer reactions within weeks. It costs a test-writing step on every
 - Whether FIT apps are exposed to CVE-2026-16723: the advisory names Spring Boot fat jars only.
 - WxJava's harness size: the count was stopped once its tests turned out not to run.
 - The Maven Central block: assumed to expire about 2026-10-18 15:20; not rechecked.
+
+## 5. apache/dolphinscheduler: a famous project with a real fastjson → Jackson migration (added 2026-10-17)
+
+**Why this one.** The search in §2 only looked at repositories that still import fastjson today, so
+the well-known projects that migrated years ago never appeared. GitHub commit search on Apache and
+Alibaba projects finds several real, human migrations off fastjson (DolphinScheduler 2020, Nacos
+2020, SeaTunnel 2022, ShenYu 2022, StreamPark 2022, ShardingSphere 2019, RocketMQ to fastjson2 2025).
+DolphinScheduler was inspected first.
+
+**The project.** [apache/dolphinscheduler](https://github.com/apache/dolphinscheduler): a workflow
+scheduler (web UI + API server + master/worker servers), Apache-2.0, 14,527 stars, not archived, last
+push 2026-10-16. Java 8, Maven, 1.2.1-SNAPSHOT at the base.
+
+**The developers' migration** (on `dev`, read in a clone):
+
+| PR | Commit | Merged | What it changed |
+|---|---|---|---|
+| [#2850](https://github.com/apache/dolphinscheduler/pull/2850) "Using Jackson instead of Fastjson" | `8f8ddae03` | 2020-05-31 | `JSONUtils` rewritten on Jackson, fastjson deprecated; 8 production + 7 test files |
+| [#2960](https://github.com/apache/dolphinscheduler/pull/2960) "Using Jackson instead of Fastjson" | `11c4c5832` (merge) | 2020-06-13 | the rest: 97 production + 44 test files + 9 poms/licence files; fastjson annotations replaced, the Maven dependency and licence removed |
+
+After #2850, 24 production files still imported fastjson; after #2960, none. The issue tracker shows
+the security motive before the work: #1431 (2019-12-10, "high risk 0day vulnerability of fastjson"),
+#2216 (2020-03-17, "fastjson should be replaced by Jaskson").
+
+**Base commit** `c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89` (2020-05-31), the parent of #2850.
+fastjson **1.2.61** (`pom.xml:72`).
+
+**Advisory.** [CVE-2022-25845 / GHSA-pv7h-hx5h-mgfj](https://github.com/advisories/GHSA-pv7h-hx5h-mgfj),
+high, CVSS 8.1, published 2022-06-11: fastjson 1.2.25–1.2.82 can deserialize untrusted data by
+bypassing the default AutoType restriction; fixed in 1.2.83. 1.2.61 is in range. (CVE-2026-16723
+starts at 1.2.68 and does not apply.)
+
+**Reachable from the project's own code over HTTP:**
+- `DataSourceController.java:100` takes `@RequestParam("other") String other`;
+  `DataSourceService.java:529` runs `JSON.parseObject(other, new TypeReference<LinkedHashMap<...>>)`.
+- Process definitions submitted to the API: `ProcessDefinitionService.java:132`
+  `JSONUtils.parseObject(processDefinitionJson, ProcessData.class)` → `JSONUtils.java:87`
+  `JSON.parseObject(json, clazz)`.
+
+**Call sites** (harness count, `tpl_v3/dolphinscheduler.draft.toml`, every row on a tracked file):
+**|R| = 193 in 26 files**, 480 production files, tier medium. Where they are:
+
+| Sites | File |
+|---|---|
+| 53 | `dolphinscheduler-server/.../task/datax/DataxTask.java` |
+| 27 | `dolphinscheduler-api/.../service/ProcessDefinitionService.java` |
+| 23 | `dolphinscheduler-api/.../dto/.../DependentParam.java` |
+| 18 | `dolphinscheduler-api/.../service/DataSourceService.java` |
+| 9 | `dolphinscheduler-server/.../task/sql/SqlTask.java` |
+| 8 | `DataSourceParam.java`, `JSONUtils.java` (common) |
+| 6 | `HttpTask.java`, `HadoopUtils.java` |
+| 1–5 | 17 more files in alert, api, common, dao, remote, server, service |
+
+Most used members: `JSONObject.put` 54, `JSON.parseObject` 38, `JSON.toJSONString` 20,
+`JSONObject.getString` 20, `new JSONObject()` 18, `JSON.parseArray` 10. The developers' diff is
+larger than R (105 production files): it also changed `@JSONField` annotations, imports and declared
+types, which are not calls. 193 is 6.7x dspy's 29.
+
+**Candidate retrieval on DolphinScheduler:** `426dd47`, same setup as §1.1, 2026-10-17, snapshot `t1c-dolphinscheduler-2`
+(`tpl_v3/candidates_fastjson_dolphinscheduler.json`, `tpl_v3/dropped_dolphinscheduler_fastjson.txt`).
+CodeQL rows over the whole repository: 257. The checkout's `mvnw` was deleted in a scratch copy
+first: its wrapper jar is not in git, CodeQL prefers `./mvnw` over `mvn`, fails, and falls back to
+the blocked downloader (that first run found 0 rows and is kept as
+`dolphinscheduler_fastjson.mvnw-0rows.log`). 73 candidates, 14 passed, top 10:
+`com.jsoniter:jsoniter` 0.94, `cn.hutool:hutool-all` 0.82, `kotlinx-serialization-json-jvm` 0.82,
+**`gson` 2.14.0 0.76** (prior 4), `jackson-mapper-asl` 1.9.13 0.76 (Jackson 1), `jackson-core` 0.59,
+**`jackson-databind` 2.22.3 0.53** (prior 20; the developers' choice), `argonaut` 0.53,
+`vertx-core` 0.53, `spring-boot-configuration-processor` 0.41. No version candidate (same OSV gap as
+§1.1), and fastjson2 dropped for the same `android8` pinning reason.
+
+**Offline coverage:** not finished, and low so far. Offline (`--network none`), Java 8, modules alert, api,
+common, remote, server, service:
+- The DAO tests need PostgreSQL on `localhost:5432` (`dolphinscheduler-dao/src/main/resources/datasource.properties`);
+  without it every mapper test errors after a connection timeout.
+- The API module's Spring tests retry ZooKeeper on `localhost:2181` without end; the run was stopped there.
+- From the modules that finished (common, alert, remote, service, server; 81 test classes, 75
+  passing): **19 of 193 sites run (10%) by any test**. The big files are untested by them:
+  `DataxTask` 53 sites, `SqlTask` 9, `HttpTask` 6. The API files (`ProcessDefinitionService` 27,
+  `DependentParam` 23, `DataSourceService` 18) were not measured because their tests never finished.
+Upstream CI starts PostgreSQL and ZooKeeper as services; the number with them is not known yet.
+
+### 5.1 What setting it up as a subject takes
+
+Ordered by what blocks what. Items 1–3 decide whether the subject is usable at all.
+
+1. **Test services.** Build the subject image from `maven:3.9.9-eclipse-temurin-8`, add PostgreSQL and
+   ZooKeeper 3.4, load DolphinScheduler's own schema (`sql/dolphinscheduler-postgre.sql`) at build
+   time, and start both in the test script before `mvn`. The harness runs tests in one container,
+   so they must live in the image, not as sidecars. Then rerun the coverage with them.
+2. **Oracle.** If coverage stays far below 80% (likely: `DataxTask`, `SqlTask`, `HttpTask` build their
+   JSON in code no test runs), write behaviour tests one layer up, as for dspy: feed `DataxTask`,
+   `SqlTask`, `HttpTask` and the `DataSourceService`/`ProcessDefinitionService` parse paths fixed JSON
+   in, assert on the JSON or parameters out. They must not import fastjson, so they survive the migration.
+3. **Offline build.** Pre-fetch every dependency into the image (`mvn install -DskipTests`, then one
+   test run) so the harness can run `mvn -o` with `--network none`. While Maven Central blocks this
+   host, the image needs `tpl_v3/coverage/settings.xml` (Google mirror for `central`).
+4. **Test command.** A `run_tests.sh` that runs `mvn -B -o -fn test` on the modules above and prints
+   one summed `Tests run: N, Failures: F, Errors: E, Skipped: S` line last. The harness reads only
+   the last Surefire summary (`scoring.py:216`), which in a multi-module build is the last module's.
+   Record `reference_tests`; deselect only environment failures (e.g. `MailUtilsTest`, which waits
+   6 minutes on an SMTP server), each with a one-line reason.
+5. **Dependency change** (`setup.patch`): the developers' pom edits from #2960 (drop fastjson from the
+   6 poms and the licence list, add Jackson), applied the same way as dspy's.
+6. **SBOM.** `sbom_command` output goes through `write_pip_sbom` (`security.py:148`), which writes
+   `pkg:pypi` ids. A Maven subject needs a Maven variant (e.g. from `mvn dependency:list`) or Trivy on
+   the tree. This is a harness change for T4, not done here.
+7. **Subject file.** `subjects/dolphinscheduler.toml` from the draft: `ecosystem = "maven"`,
+   `outgoing = ["com.alibaba.fastjson"]`, scope = the seven modules, `target_cve = "CVE-2022-25845"`,
+   `test_edit_policy = "harness_only"` (16 test files import fastjson; #2960 edited 44),
+   `real_migration_commit` = `8f8ddae03` and `11c4c5832`.
+8. **Target.** Candidate retrieval (above); the user picks. The developers picked Jackson.
+9. **Pipeline on Java.** The pipeline has never run a Maven subject end to end. A smoke run (S1
+   pipeline, S2 Gemini CLI, like T2's) on this subject comes before any measured run.

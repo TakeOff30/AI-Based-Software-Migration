@@ -1,0 +1,589 @@
+{
+  "ecosystem": "maven",
+  "source": {
+    "name": "com.alibaba:fastjson",
+    "version": "1.2.61"
+  },
+  "snapshot_id": "t1c-dolphinscheduler-2",
+  "manifest": "/Users/oliver/workspace/AI-Based-Software-Migration/data/candidate_retrieval/t1c/runs/t1c-dolphinscheduler-2/maven_com.alibaba_fastjson.json",
+  "codeql_rows": 257,
+  "candidates": {
+    "candidates": [
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "com.jsoniter:jsoniter",
+          "version": "0.9.23"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.9411764705882353,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "com.jsoniter.JsonIterator.parse",
+            "JSON.parseArray": "com.jsoniter.JsonIterator.deserialize",
+            "JSON.parseObject": "com.jsoniter.JsonIterator.deserialize",
+            "JSON.toJSONString": "com.jsoniter.output.JsonStream.serialize",
+            "JSON.toString": "com.jsoniter.output.JsonStream.serialize",
+            "JSONArray.JSONArray": "com.jsoniter.any.ArrayAny.ArrayAny",
+            "JSONArray.getJSONObject": "com.jsoniter.any.Any.get",
+            "JSONArray.isEmpty": "com.jsoniter.any.Any.size",
+            "JSONArray.size": "com.jsoniter.any.Any.size",
+            "JSONObject.JSONObject": "com.jsoniter.any.Any.object",
+            "JSONObject.get": "com.jsoniter.any.Any.get",
+            "JSONObject.getInteger": "com.jsoniter.any.Any.toInt",
+            "JSONObject.getJSONObject": "com.jsoniter.any.Any.get",
+            "JSONObject.getString": "com.jsoniter.any.Any.lazyString",
+            "JSONObject.put": "com.jsoniter.any.Any.set",
+            "TypeReference.TypeReference": "com.jsoniter.spi.TypeLiteral.TypeLiteral"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 0.0,
+          "scorecard_code_review": 3.0,
+          "scorecard_security_policy": 0.0
+        },
+        "security_score": 3.5,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:deserialization:com.jsoniter:jsoniter"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "cn.hutool:hutool-all",
+          "version": "5.8.48"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.8235294117647058,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "cn.hutool.json.JSONUtil.parseObj",
+            "JSON.parseArray": "cn.hutool.json.JSONUtil.parseArray",
+            "JSON.parseObject": "cn.hutool.json.JSONUtil.parseObj",
+            "JSON.toString": "cn.hutool.json.JSONUtil.toJsonStr",
+            "JSONArray.getJSONObject": "cn.hutool.json.JSONGetter.getJSONObject",
+            "JSONObject.getJSONObject": "cn.hutool.json.JSONGetter.getJSONObject"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 3.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 1.0,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:json:cn.hutool:hutool-all"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+          "version": "1.11.0"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.8235294117647058,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "kotlinx.serialization.json.Json.parseToJsonElement",
+            "JSON.parseArray": "kotlinx.serialization.json.Json.parseToJsonElement",
+            "JSON.parseObject": "kotlinx.serialization.json.Json.parseToJsonElement",
+            "JSON.toJSONString": "kotlinx.serialization.json.Json.encodeToString",
+            "JSON.toString": "kotlinx.serialization.json.Json.encodeToString",
+            "JSONArray.JSONArray": "kotlinx.serialization.json.JsonArray.JsonArray",
+            "JSONArray.getJSONObject": "kotlinx.serialization.json.JsonElementKt.getJsonObject",
+            "JSONArray.isEmpty": "kotlinx.serialization.json.JsonArray.isEmpty",
+            "JSONArray.size": "kotlinx.serialization.json.JsonArray.size",
+            "JSONObject.JSONObject": "kotlinx.serialization.json.JsonObject",
+            "JSONObject.getInteger": "kotlinx.serialization.json.JsonElementKt.getIntOrNull",
+            "JSONObject.getJSONObject": "kotlinx.serialization.json.JsonElementKt.getJsonObject",
+            "JSONObject.getString": "kotlinx.serialization.json.JsonElementKt.getContentOrNull",
+            "JSONObject.put": "kotlinx.serialization.json.JsonElementBuildersKt.put"
+          },
+          "prior_support": 0,
+          "evidence_count": 2,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 3,
+          "scorecard_maintained": 9.0,
+          "scorecard_code_review": 8.0,
+          "scorecard_security_policy": 0.0
+        },
+        "security_score": 2.010801,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:json:org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+          "libraries_io:serialization:org.jetbrains.kotlinx:kotlinx-serialization-json-jvm"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "com.google.code.gson:gson",
+          "version": "2.14.0"
+        },
+        "kind": "substitution",
+        "sources": [
+          "prior"
+        ],
+        "relation_label": "MODERN_REPLACEMENT",
+        "gate": {
+          "api_coverage": 0.7647058823529411,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "com.google.gson.JsonParser.parseString",
+            "JSON.parseArray": "com.google.gson.JsonParser.parseString",
+            "JSON.parseObject": "com.google.gson.JsonParser.parseString",
+            "JSON.toJSONString": "com.google.gson.Gson.toJson",
+            "JSON.toString": "com.google.gson.Gson.toJson",
+            "JSONArray.JSONArray": "com.google.gson.JsonArray.JsonArray",
+            "JSONArray.add": "com.google.gson.JsonArray.add",
+            "JSONArray.isEmpty": "com.google.gson.JsonArray.isEmpty",
+            "JSONObject.JSONObject": "com.google.gson.JsonObject",
+            "JSONObject.get": "V>.get",
+            "JSONObject.getJSONObject": "com.google.gson.JsonElement.getAsJsonObject",
+            "JSONObject.put": "com.google.gson.JsonObject.addProperty",
+            "TypeReference.TypeReference": "com.google.gson.reflect.TypeToken"
+          },
+          "prior_support": 4,
+          "evidence_count": 1,
+          "relation_label": "MODERN_REPLACEMENT",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 9.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.347067,
+        "warnings": [],
+        "evidence_ids": [
+          "prior:salm:com.alibaba:fastjson->com.google.code.gson:gson"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "org.codehaus.jackson:jackson-mapper-asl",
+          "version": "1.9.13"
+        },
+        "kind": "substitution",
+        "sources": [
+          "prior"
+        ],
+        "relation_label": "MODERN_REPLACEMENT",
+        "gate": {
+          "api_coverage": 0.7647058823529411,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "org.codehaus.jackson.map.ObjectMapper.readValue",
+            "JSON.parseObject": "org.codehaus.jackson.map.ObjectMapper.readValue",
+            "JSON.toJSONString": "org.codehaus.jackson.map.ObjectMapper.writeValueAsString",
+            "JSON.toString": "org.codehaus.jackson.map.ObjectMapper.writeValueAsString",
+            "JSONArray.JSONArray": "org.codehaus.jackson.node.ContainerNode.arrayNode",
+            "JSONArray.add": "org.codehaus.jackson.node.ArrayNode.add",
+            "JSONArray.getJSONObject": "org.codehaus.jackson.node.ArrayNode.get",
+            "JSONArray.isEmpty": "org.codehaus.jackson.node.ArrayNode.size",
+            "JSONArray.size": "org.codehaus.jackson.node.ArrayNode.size",
+            "JSONObject.JSONObject": "org.codehaus.jackson.node.ObjectNode.ObjectNode",
+            "JSONObject.get": "org.codehaus.jackson.node.BaseJsonNode.findPath",
+            "JSONObject.put": "org.codehaus.jackson.node.ObjectNode.put",
+            "TypeReference.TypeReference": "org.codehaus.jackson.map.type.TypeFactory.fromTypeReference"
+          },
+          "prior_support": 2,
+          "evidence_count": 1,
+          "relation_label": "MODERN_REPLACEMENT",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": null,
+          "scorecard_code_review": null,
+          "scorecard_security_policy": null
+        },
+        "security_score": 2.347067,
+        "warnings": [
+          {
+            "id": "CVE-2019-10172",
+            "record_ids": [
+              "GHSA-r6j9-8759-g62w"
+            ],
+            "status": "open",
+            "epss": {
+              "epss": 0.17044,
+              "percentile": 0.97044,
+              "date": "2026-10-16"
+            }
+          },
+          {
+            "id": "CVE-2019-10202",
+            "record_ids": [
+              "GHSA-c27h-mcmw-48hv"
+            ],
+            "status": "open",
+            "epss": {
+              "epss": 0.05175,
+              "percentile": 0.92345,
+              "date": "2026-10-16"
+            }
+          }
+        ],
+        "evidence_ids": [
+          "prior:migrationhelper:com.alibaba:fastjson->org.codehaus.jackson:jackson-mapper-asl"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "com.fasterxml.jackson.core:jackson-core",
+          "version": "2.22.3"
+        },
+        "kind": "substitution",
+        "sources": [
+          "prior",
+          "libraries_io"
+        ],
+        "relation_label": "MODERN_REPLACEMENT",
+        "gate": {
+          "api_coverage": 0.5882352941176471,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "com.fasterxml.jackson.core.JsonFactory.createParser",
+            "JSON.parseArray": "com.fasterxml.jackson.core.JsonParser.readValuesAs",
+            "JSON.parseObject": "com.fasterxml.jackson.core.JsonParser.readValueAs",
+            "JSONArray.JSONArray": "com.fasterxml.jackson.core.ObjectCodec.createArrayNode",
+            "JSONArray.size": "com.fasterxml.jackson.core.TreeNode.size",
+            "JSONObject.get": "com.fasterxml.jackson.core.TreeNode.get",
+            "JSONObject.getInteger": "com.fasterxml.jackson.core.JsonParser.getIntValue",
+            "JSONObject.getJSONObject": "com.fasterxml.jackson.core.TreeNode.get",
+            "JSONObject.getString": "com.fasterxml.jackson.core.JsonParser.getValueAsString",
+            "TypeReference.TypeReference": "com.fasterxml.jackson.core.type.TypeReference"
+          },
+          "prior_support": 9,
+          "evidence_count": 2,
+          "relation_label": "MODERN_REPLACEMENT",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 0.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 1.5,
+        "warnings": [],
+        "evidence_ids": [
+          "prior:migrationhelper:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-core",
+          "libraries_io:json:com.fasterxml.jackson.core:jackson-core"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "com.fasterxml.jackson.core:jackson-databind",
+          "version": "2.22.3"
+        },
+        "kind": "substitution",
+        "sources": [
+          "prior",
+          "libraries_io"
+        ],
+        "relation_label": "MODERN_REPLACEMENT",
+        "gate": {
+          "api_coverage": 0.5294117647058824,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parseArray": "com.fasterxml.jackson.databind.ObjectMapper.readerForArrayOf",
+            "JSON.toJSONString": "com.fasterxml.jackson.databind.ObjectMapper.writeValueAsString",
+            "JSONArray.JSONArray": "com.fasterxml.jackson.databind.node.ArrayNode.ArrayNode",
+            "JSONArray.add": "com.fasterxml.jackson.databind.node.ArrayNode.addPOJO",
+            "JSONArray.size": "V>.size",
+            "JSONObject.get": "V>.get",
+            "JSONObject.getInteger": "com.fasterxml.jackson.databind.JsonNode.asInt",
+            "JSONObject.getString": "com.fasterxml.jackson.databind.JsonNode.textValue",
+            "JSONObject.put": "com.fasterxml.jackson.databind.node.ObjectNode.putPOJO"
+          },
+          "prior_support": 20,
+          "evidence_count": 3,
+          "relation_label": "MODERN_REPLACEMENT",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 2,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 0.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.050089,
+        "warnings": [],
+        "evidence_ids": [
+          "prior:migrationhelper:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-databind",
+          "prior:salm:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-databind",
+          "libraries_io:json:com.fasterxml.jackson.core:jackson-databind"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "io.argonaut:argonaut_2.12",
+          "version": "6.3.10"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.5294117647058824,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "argonaut.JsonParser.parse",
+            "JSON.parseArray": "argonaut.DecodeJsons.decodeArr$",
+            "JSON.parseObject": "argonaut.JsonParser.parse",
+            "JSON.toJSONString": "argonaut.JsonObjectInstance.$anonfun$toString$1",
+            "JSON.toString": "argonaut.JsonObjectInstance.$anonfun$toString$1",
+            "JSONArray.JSONArray": "argonaut.JArray.JArray",
+            "JSONObject.JSONObject": "argonaut.JsonObject.JsonObject",
+            "JSONObject.getInteger": "argonaut.DecodeJsons.IntDecodeJson$",
+            "JSONObject.put": "argonaut.JsonObject.$plus"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 2,
+          "scorecard_maintained": null,
+          "scorecard_code_review": null,
+          "scorecard_security_policy": null
+        },
+        "security_score": 2.550089,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:json-parser:io.argonaut:argonaut_2.12"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "io.vertx:vertx-core",
+          "version": "5.2.1"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.5294117647058824,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "JSON.parse": "io.vertx.core.json.Json.decodeValue",
+            "JSON.parseArray": "io.vertx.core.json.jackson.JacksonCodec.parseArray",
+            "JSON.parseObject": "io.vertx.core.json.jackson.JacksonCodec.parseObject",
+            "JSON.toJSONString": "io.vertx.core.json.Json.encodeTo",
+            "JSON.toString": "io.vertx.core.json.Json.encodeTo",
+            "JSONArray.JSONArray": "io.vertx.core.json.JsonArray.JsonArray",
+            "JSONArray.getJSONObject": "io.vertx.core.json.JsonArray.getJsonObject",
+            "JSONObject.JSONObject": "io.vertx.core.json.JsonObject.JsonObject",
+            "JSONObject.get": "V>.get"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 19,
+          "scorecard_maintained": null,
+          "scorecard_code_review": null,
+          "scorecard_security_policy": null
+        },
+        "security_score": 3.5,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:high-performance:io.vertx:vertx-core"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "maven",
+          "name": "org.springframework.boot:spring-boot-configuration-processor",
+          "version": "4.1.1"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.4117647058823529,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 1.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 1.333333,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:java:org.springframework.boot:spring-boot-configuration-processor"
+        ]
+      }
+    ],
+    "evidence": [
+      {
+        "id": "prior:migrationhelper:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-databind",
+        "url": "https://github.com/hehao98/MigrationHelper",
+        "title": "com.alibaba:fastjson -> com.fasterxml.jackson.core:jackson-databind",
+        "snippet": "20 recorded migrations (migrationhelper, salm)"
+      },
+      {
+        "id": "prior:salm:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-databind",
+        "url": "https://github.com/guhaiqiao/SALMC",
+        "title": "com.alibaba:fastjson -> com.fasterxml.jackson.core:jackson-databind",
+        "snippet": "20 recorded migrations (migrationhelper, salm)"
+      },
+      {
+        "id": "prior:migrationhelper:com.alibaba:fastjson->com.fasterxml.jackson.core:jackson-core",
+        "url": "https://github.com/hehao98/MigrationHelper",
+        "title": "com.alibaba:fastjson -> com.fasterxml.jackson.core:jackson-core",
+        "snippet": "9 recorded migrations (migrationhelper)"
+      },
+      {
+        "id": "prior:salm:com.alibaba:fastjson->com.google.code.gson:gson",
+        "url": "https://github.com/guhaiqiao/SALMC",
+        "title": "com.alibaba:fastjson -> com.google.code.gson:gson",
+        "snippet": "4 recorded migrations (salm)"
+      },
+      {
+        "id": "prior:migrationhelper:com.alibaba:fastjson->org.codehaus.jackson:jackson-mapper-asl",
+        "url": "https://github.com/hehao98/MigrationHelper",
+        "title": "com.alibaba:fastjson -> org.codehaus.jackson:jackson-mapper-asl",
+        "snippet": "2 recorded migrations (migrationhelper)"
+      },
+      {
+        "id": "libraries_io:deserialization:com.jsoniter:jsoniter",
+        "url": "https://repo1.maven.org/maven2/com/jsoniter/jsoniter",
+        "title": "com.jsoniter:jsoniter",
+        "snippet": "rank 8 for keyword 'deserialization'"
+      },
+      {
+        "id": "libraries_io:high-performance:io.vertx:vertx-core",
+        "url": "https://repo1.maven.org/maven2/io/vertx/vertx-core",
+        "title": "io.vertx:vertx-core",
+        "snippet": "rank 3 for keyword 'high-performance'"
+      },
+      {
+        "id": "libraries_io:java:org.springframework.boot:spring-boot-configuration-processor",
+        "url": "https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-configuration-processor",
+        "title": "org.springframework.boot:spring-boot-configuration-processor",
+        "snippet": "rank 3 for keyword 'java'"
+      },
+      {
+        "id": "libraries_io:json:com.fasterxml.jackson.core:jackson-databind",
+        "url": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind",
+        "title": "com.fasterxml.jackson.core:jackson-databind",
+        "snippet": "rank 1 for keyword 'json'"
+      },
+      {
+        "id": "libraries_io:json:com.fasterxml.jackson.core:jackson-core",
+        "url": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-core",
+        "title": "com.fasterxml.jackson.core:jackson-core",
+        "snippet": "rank 2 for keyword 'json'"
+      },
+      {
+        "id": "libraries_io:json:org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+        "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm",
+        "title": "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+        "snippet": "rank 3 for keyword 'json'"
+      },
+      {
+        "id": "libraries_io:json:cn.hutool:hutool-all",
+        "url": "https://repo1.maven.org/maven2/cn/hutool/hutool-all",
+        "title": "cn.hutool:hutool-all",
+        "snippet": "rank 5 for keyword 'json'"
+      },
+      {
+        "id": "libraries_io:json-parser:io.argonaut:argonaut_2.12",
+        "url": "https://repo1.maven.org/maven2/io/argonaut/argonaut_2.12",
+        "title": "io.argonaut:argonaut_2.12",
+        "snippet": "rank 10 for keyword 'json-parser'"
+      },
+      {
+        "id": "libraries_io:serialization:org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+        "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm",
+        "title": "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm",
+        "snippet": "rank 2 for keyword 'serialization'"
+      }
+    ]
+  }
+}
