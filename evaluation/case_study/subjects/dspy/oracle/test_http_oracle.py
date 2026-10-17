@@ -13,10 +13,12 @@ import pytest
 import dspy
 from dspy.streaming import StreamListener, StreamResponse, streaming_response
 from fake_provider import (
+    USAGE,
     chat_reply,
     chat_stream_reply,
     context_window_error,
     embeddings_reply,
+    rate_limit_error,
     responses_reply,
     text_reply,
 )
@@ -98,6 +100,28 @@ def test_async_responses_model_parses_the_answer(provider):
 
     assert result.answer == "Paris"
     assert len(provider.requests_to("/responses")) == 1
+
+
+def test_a_rate_limited_request_is_retried_when_retries_are_allowed(provider):
+    provider.queue("/chat/completions", rate_limit_error(), chat_reply(ANSWER))
+    model = dspy.LM("openai/gpt-4o-mini", api_base=provider.url, api_key="test-key", cache=False, num_retries=1)
+    dspy.configure(lm=model, adapter=dspy.ChatAdapter())
+
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+
+    assert result.answer == "Paris"
+    first, second = provider.requests_to("/chat/completions")
+    assert second.body == first.body
+
+
+def test_tracked_usage_reports_the_token_counts_the_provider_returned(provider):
+    provider.queue("/chat/completions", chat_reply(ANSWER))
+    dspy.configure(lm=lm(provider), adapter=dspy.ChatAdapter(), track_usage=True)
+
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+
+    usage = result.get_lm_usage()["openai/gpt-4o-mini"]
+    assert {key: usage.get(key) for key in USAGE} == USAGE
 
 
 def embedder(provider):

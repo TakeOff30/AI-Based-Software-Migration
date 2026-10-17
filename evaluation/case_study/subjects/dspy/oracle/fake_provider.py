@@ -186,6 +186,13 @@ def embeddings_reply(vectors: list[list[float]], model: str = "text-embedding-3-
     )
 
 
+def rate_limit_error() -> Reply:
+    return Reply(
+        status=429,
+        body={"error": {"message": "Rate limit reached for requests.", "type": "requests", "code": "rate_limit_exceeded"}},
+    )
+
+
 def context_window_error() -> Reply:
     return Reply(
         status=400,
