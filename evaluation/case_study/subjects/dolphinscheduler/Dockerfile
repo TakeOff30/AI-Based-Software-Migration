@@ -49,10 +49,17 @@ RUN git init -q /tmp/base && cd /tmp/base \
 COPY case_study_support/ /opt/case_study/
 
 # Test sources are not compiled here: a test file the migration leaves broken must not keep the oracle from
-# running. A failed build prints the summary line the agents and the harness read.
+# running. The root pom forces the test compile (`<skip>false</skip>` beats -Dmaven.test.skip), so the
+# modules are built from a copy without src/test; javac's paths are put back to /app for the agents. A
+# failed build prints the summary line the agents and the harness read.
 COPY <<'INSTALL' /opt/case_study/install.sh
-cd /app && mvn -q -Dmaven.test.skip=true install -pl dolphinscheduler-api,dolphinscheduler-alert -am \
-  || { echo "Tests run: 0, Failures: 0, Errors: 1, Skipped: 0"; exit 1; }
+rm -rf /tmp/build && mkdir /tmp/build
+tar -C /app --exclude=./.git --exclude='*/target' -cf - . | tar -C /tmp/build -xf -
+find /tmp/build -type d -path '*/src/test' -prune -exec rm -rf {} +
+cd /tmp/build && mvn -q -Dmaven.test.skip=true install -pl dolphinscheduler-api,dolphinscheduler-alert -am > /tmp/install.log 2>&1
+built=$?
+sed 's|/tmp/build/|/app/|g' /tmp/install.log
+[ "$built" -eq 0 ] || { echo "Tests run: 0, Failures: 0, Errors: 1, Skipped: 0"; exit 1; }
 INSTALL
 
 # Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV); the harness sets CASE_STUDY_JUNIT_DIR.
