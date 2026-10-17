@@ -321,7 +321,7 @@ Ordered by what blocks what. Items 1–3 decide whether the subject is usable at
 3. **Offline build.** Pre-fetch every dependency into the image (`mvn install -DskipTests`, then one
    test run) so the harness can run `mvn -o` with `--network none`. While Maven Central blocks this
    host, the image needs `tpl_v3/coverage/settings.xml` (Google mirror for `central`).
-4. **Test command.** A `run_tests.sh` that runs `mvn -B -o -fn test` on the modules above and prints
+4. **Test command.** A `run_tests.sh` that runs `mvn -B -o -fn test -pl dolphinscheduler-common,dolphinscheduler-api` (§5.2) and prints
    one summed `Tests run: N, Failures: F, Errors: E, Skipped: S` line last. The harness reads only
    the last Surefire summary (`scoring.py:216`), which in a multi-module build is the last module's.
    Record `reference_tests`; deselect only environment failures (e.g. `MailUtilsTest`, which waits
@@ -332,9 +332,57 @@ Ordered by what blocks what. Items 1–3 decide whether the subject is usable at
    `pkg:pypi` ids. A Maven subject needs a Maven variant (e.g. from `mvn dependency:list`) or Trivy on
    the tree. This is a harness change for T4, not done here.
 7. **Subject file.** `subjects/dolphinscheduler.toml` from the draft: `ecosystem = "maven"`,
-   `outgoing = ["com.alibaba.fastjson"]`, scope = the seven modules, `target_cve = "CVE-2022-25845"`,
+   `outgoing = ["com.alibaba.fastjson"]`, scope = common + api (§5.2), `target_cve = "CVE-2022-25845"`,
    `test_edit_policy = "harness_only"` (16 test files import fastjson; #2960 edited 44),
    `real_migration_commit` = `8f8ddae03` and `11c4c5832`.
 8. **Target.** Candidate retrieval (above); the user picks. The developers picked Jackson.
 9. **Pipeline on Java.** The pipeline has never run a Maven subject end to end. A smoke run (S1
    pipeline, S2 Gemini CLI, like T2's) on this subject comes before any measured run.
+
+### 5.2 Narrowed scope: common + api (added 2026-10-17, user's choice)
+
+A full test run of the seven modules is too slow to repeat inside every pipeline round, so the scope
+was narrowed to the two modules that hold the HTTP-reachable parses and the `JSONUtils` wrapper.
+
+**Size** (harness count, `tpl_v3/dolphinscheduler.draft.toml` with
+`scope = ["dolphinscheduler-common","dolphinscheduler-api"]`): **|R| = 98 in 10 files**, 3.4x dspy.
+`ProcessDefinitionService` 27, `DependentParam` 23, `DataSourceService` 18, `JSONUtils` 8,
+`DataSourceParam` 8, `HadoopUtils` 6, `ProcessInstanceService` 4, `ResourcesService` 2,
+`ParameterUtils` 1, `TaskNode` 1. The whole-repository count is kept as
+`dolphinscheduler.fullrepo.R_pre.csv` / `.measured.json`.
+
+**Test services.** The API's Spring tests need ZooKeeper on `localhost:2181` and PostgreSQL on
+`localhost:5432` with DolphinScheduler's schema. For the measurement they ran as two containers on a
+Docker network created with `--internal` (no route out): `postgres:11` with `sql/dolphinscheduler-postgre.sql`
+loaded at start (37 tables) and `zookeeper:3.5.10` (3.4.14 has no arm64 image; the project's 3.4
+client works with it), sharing one network namespace; the Maven container joined it with
+`--network container:<postgres>` (`OFFLINE_NET` in `run_cov_maven.sh`). A subject image would install
+both and start them in `run_tests.sh`, because the harness runs tests in one container.
+
+**Time.** The scoped suite runs offline in **3 min 55 s** (common 3:35, api 0:20): 73 test classes,
+340 tests, 3 failures in 2 classes. Three common tests account for over 3 minutes of sleeping
+(`ThreadUtilsTest` 110 s, `RetryerUtilsTest` 45 s, `ThreadPoolExecutorsTest` 40 s) and run no
+call site; deselecting them would bring a round to about 1 minute (not measured).
+
+**Coverage** (`coverage/dolphinscheduler_score.txt`, uncovered sites in
+`coverage/dolphinscheduler_uncovered.csv`):
+
+| Tests counted | Sites run (of 98) |
+|---|---|
+| passing classes that do not import fastjson (66) | **11 (11%)** |
+| all classes | **52 (53%)** |
+| no test at all | 46: `DataSourceService` 18 (all, including the reachable parse at line 529), `ProcessDefinitionService` 13, `HadoopUtils` 5, `DependentParam` 5, `DataSourceParam` 2, 3 others |
+
+The gap between 11% and 53% is seven test classes that import fastjson: `ProcessDefinitionServiceTest`,
+`DependentParamTest`, `DataSourceParamTest`, `ResourcesControllerTest` (api) and `JSONUtilsTest`,
+`ParameterUtilsTest`, `HttpUtilsTest` (common). Most hold results in `JSONObject`/`JSONArray`
+variables and assert on them. The developers rewrote all seven in #2850/#2960. Under the
+harness-only test-edit rule the migration may change their setup but not their assertions, so they
+cannot judge it unchanged.
+
+**What reaching 80% takes** (both before any measured run, and frozen like dspy's oracle):
+1. Rewrite the seven classes' fastjson usage so they assert on strings, maps or the project's own
+   types instead of `JSONObject` (same assertions, no fastjson import): about 41 more sites, 53%.
+2. New tests for `DataSourceService` (18 sites: build, update and check-connection parameters,
+   including `other` parsing at line 529) and the 13 untested `ProcessDefinitionService` sites
+   (export/import of process definitions): up to about 85%.

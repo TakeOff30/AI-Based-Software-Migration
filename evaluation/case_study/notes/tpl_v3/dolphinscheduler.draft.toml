@@ -1,4 +1,4 @@
-# T1c draft for measuring only: fastjson 1.2.61 (CVE-2022-25845 covers 1.2.25-1.2.82). Parent of 8f8ddae03 (#2850, 2020-05-31), the developers' move to Jackson; #2960 (2020-06-13) finished it.
+# T1c draft, scope narrowed to common + api: fastjson 1.2.61 (CVE-2022-25845 covers 1.2.25-1.2.82). Parent of 8f8ddae03 (#2850, 2020-05-31), the developers' move to Jackson; #2960 (2020-06-13) finished it.
 id = "dolphinscheduler"
 repo_url = "https://github.com/apache/dolphinscheduler"
 base_commit = "c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89"
@@ -7,7 +7,7 @@ ecosystem = "maven"
 migration_type = "substitution"
 migration_kind = "substitution"
 outgoing = ["com.alibaba.fastjson"]
-scope = []
+scope = ["dolphinscheduler-common","dolphinscheduler-api"]
 sbom_source = "../../subjects/nanobot/sbom_source.json"
 sbom_target = "../../subjects/nanobot/sbom_target.json"
 source_libraries = ["com.alibaba:fastjson"]

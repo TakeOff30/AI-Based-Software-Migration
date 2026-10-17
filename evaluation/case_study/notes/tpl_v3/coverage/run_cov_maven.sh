@@ -12,6 +12,8 @@
 # 4. jacococli report for both -> all.xml, eligible.xml (score them with score_jacoco.py)
 #
 # SKIP_NETWORK=1 skips step 1 when an earlier run already did it; REPORT_ONLY=1 runs step 4 alone.
+# OFFLINE_NET replaces --network none in steps 2-4, e.g. container:<db> to reach test services on
+# localhost from a container that sits on an --internal network (no internet).
 # DOCKER_ARGS adds docker run options, e.g. "-e TZ=Asia/Shanghai" for tests that assume a time zone.
 # The agent goes in through JAVA_TOOL_OPTIONS, not argLine, because many poms set their own
 # surefire argLine and would drop it. Maven Central blocked this host on 2026-10-17, so
@@ -37,13 +39,13 @@ if [ -z "${REPORT_ONLY:-}" ]; then
 [ -n "${SKIP_NETWORK:-}" ] || run bridge "$MVN -DskipTests install ${INSTALL_ARGS:-$*} && $MVN test $*" > "$OUT/1_network.log" 2>&1 || true
 rm -f "$OUT/all.exec" "$OUT/eligible.exec"
 find "$CHECKOUT" -path '*/target/surefire-reports' -type d -prune -exec rm -rf {} +
-run none "export JAVA_TOOL_OPTIONS='$(agent all)'; $MVN -o test $*" > "$OUT/2_offline_all.log" 2>&1 || true
+run "${OFFLINE_NET:-none}" "export JAVA_TOOL_OPTIONS='$(agent all)'; $MVN -o test $*" > "$OUT/2_offline_all.log" 2>&1 || true
 rm -rf "$OUT/reports"; mkdir -p "$OUT/reports"
 find "$CHECKOUT" -path '*/target/surefire-reports/TEST-*.xml' -exec cp {} "$OUT/reports/" \;
 
 python3 "$HERE/eligible_tests.py" "$CHECKOUT" "$OUT/reports" "$TPL" "$OUT/eligible.txt" > "$OUT/eligible_summary.txt"
 TESTS=$(paste -sd, "$OUT/eligible.txt")
-run none "export JAVA_TOOL_OPTIONS='$(agent eligible)'; $MVN -o test -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dtest='$TESTS' $*" > "$OUT/3_offline_eligible.log" 2>&1 || true
+run "${OFFLINE_NET:-none}" "export JAVA_TOOL_OPTIONS='$(agent eligible)'; $MVN -o test -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dtest='$TESTS' $*" > "$OUT/3_offline_eligible.log" 2>&1 || true
 
 fi
 
@@ -51,5 +53,5 @@ fi
 CLASSES=$(for p in $(echo "$PREFIX" | tr : ' '); do (cd "$CHECKOUT" && find . -path "*/target/classes/$(echo "$p" | tr . /)" -type d); done | sed 's#^\./#--classfiles /src/#' | tr '\n' ' ')
 SOURCES=$(cd "$CHECKOUT" && find . -path '*/src/main/java' -type d | sed 's#^\./#--sourcefiles /src/#' | tr '\n' ' ')
 for name in all eligible; do
-  [ -f "$OUT/$name.exec" ] && run none "java -jar /out/tools/jacococli.jar report /out/$name.exec $CLASSES $SOURCES --xml /out/$name.xml" > "$OUT/4_report_$name.log" 2>&1 || true
+  [ -f "$OUT/$name.exec" ] && run "${OFFLINE_NET:-none}" "java -jar /out/tools/jacococli.jar report /out/$name.exec $CLASSES $SOURCES --xml /out/$name.xml" > "$OUT/4_report_$name.log" 2>&1 || true
 done
