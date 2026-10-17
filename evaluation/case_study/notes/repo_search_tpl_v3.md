@@ -447,3 +447,25 @@ run that reproduces these two mistakes fails the judge, which is the intended re
 the last test edit (the `@After` that restores the static registry; no assertion changed);
 `ResourcesService` lines 1131–1132 only build log messages, so the test executes them but cannot judge
 their output.
+
+### 5.4 Subject files (added 2026-10-17)
+
+`subjects/dolphinscheduler.toml` and `subjects/dolphinscheduler/` (details in the harness README).
+Changes against §5.2/§5.3:
+
+- **Scope widened to six modules** (common, api, alert, dao, remote, service): `api` is built on the
+  other four, and the developers' dependency change removes fastjson from them too, so they stop
+  compiling without a migration. |R| = 113 in 16 files (harness count on the untouched tree).
+- **Oracle extended to 113 of 113.** Two more classes in `api`: `DependencyModulesOracleTest`
+  (dao's `ProcessDefinition` global params, `ProcessService` command dedup and sub-process lookup,
+  the remote command body and `LogClientService` reading a response, alert HTML and DingTalk JSON,
+  and two helpers nothing in this build calls any more, checked only while they exist) and
+  `EnterpriseWeChatTokenOracleTest` (token read from a local HTTP server on 127.0.0.1; PowerMock would
+  hide the class from JaCoCo). 42 tests, all pass on the base; on the developers' migration 39 of 42
+  pass, the same 3 failures as in §5.3.
+- **Checks run:** untouched environment (base + oracle patch) 373 tests, 0 failures, as root and as
+  a non-root user; target environment (both patches) fails to compile, exit 1; `--measure-only` on
+  the subject file; the pipeline's baseline step replayed with the harness's own checkout, image build
+  and test command (fails as expected). A full harness repetition was started and stopped after 56
+  Gemini calls: the profile forces a 500-call budget, and a stale unpatched checkout of the draft
+  (same id at the time) made its baseline pass; the draft's id is now `dolphinscheduler_draft`.

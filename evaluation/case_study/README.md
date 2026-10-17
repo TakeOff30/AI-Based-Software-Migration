@@ -195,6 +195,51 @@ CLI, 10 turns, canary `AGENTS.md`) passed every check of `smoke_check.py` on bot
 stopped on their cap before editing code; the pipeline's manifest recall was 1.0 (dspy) and 0.94
 (PraisonAI).
 
+### Candidate v2 subject: dolphinscheduler, fastjson → Jackson (T1c, cs/T1c)
+
+Apache DolphinScheduler moved off fastjson to Jackson by hand in 2020 (#2850, #2960). The base is the
+parent of #2850, on fastjson 1.2.61, which CVE-2022-25845 covers (untrusted data deserialized past the
+AutoType block). It is reachable over HTTP: `DataSourceController.java:100` hands the `other` request
+parameter to `JSON.parseObject` at `DataSourceService.java:529`. How it was found and measured:
+`notes/repo_search_tpl_v3.md` §5.
+
+| Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
+| ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
+| dolphinscheduler | `c8ab27ac` (2020-05-31, parent of #2850) | common, api, alert, dao, remote, service | 480 | 113 | 16 | 373 run, 0 failed (1 skipped) | compilation fails: 18 × `package com.alibaba.fastjson does not exist` |
+
+**Scope.** `common` and `api` hold the HTTP-reachable parses and the `JSONUtils` wrapper; `alert`,
+`dao`, `remote` and `service` are the modules `api` is built on and stop compiling once fastjson is
+gone. The server modules (about 80 more call sites) are not built.
+
+**The oracle is added.** The project's own tests run 11% of the call sites without importing
+fastjson. `dolphinscheduler/oracle_tests.patch` adds 42 tests in `org.apache.dolphinscheduler.oracle`
+(Mockito/PowerMock, no Spring context, no services) and the root-pom `<include>` line the project's
+Surefire allowlist needs. They run all 113 call sites and use no JSON library except Jackson, to
+compare JSON by structure. On the developers' own migration (`11c4c5832`) 39 of 42 pass; the 3
+failures are two behaviour changes in that migration (notes §5.3).
+
+**The image.** `maven:3.9.9-eclipse-temurin-8` plus PostgreSQL (with DolphinScheduler's schema) and
+ZooKeeper 3.5.10, started by `run_tests.sh`; PostgreSQL runs as `postgres` when the runner is root.
+Dependencies of the base commit are pre-fetched into `/opt/m2` (the build restores the base files
+from the checkout's `.git`, because the build context already has fastjson removed). The script
+builds the six modules, runs the `common` and `api` tests (about 4 minutes), and prints one summed
+`Tests run:` line, because the harness reads only the last Surefire summary. `HttpUtilsTest` (fetches
+github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central blocked this
+host on 2026-10-17, so the image uses Google's mirror of it.
+
+**The migration.** `dolphinscheduler/setup.patch` is the developers' dependency change: fastjson out
+of the root, common, api, alert, dao and remote poms, jackson-databind into remote. SBOMs (runtime
+dependencies of `dolphinscheduler-api`): 209 → 208, only fastjson removed.
+
+**Harness limits found on the way.** `--measure-only` runs CodeQL on the checkout with the setup
+patches applied; with fastjson gone from the poms CodeQL cannot resolve the calls, so
+`dolphinscheduler.R_pre.csv` and `.measured.json` were measured on the untouched tree and placed next
+to the subject file, which the harness reads instead. The same holds for the residual count after a
+run: leftover fastjson calls do not resolve, but they also do not compile. `sbom_command` output is
+parsed as `pip list`, so this subject sets none (Trivy fallback). Every repetition runs the full
+profile (500 LLM calls; `MAX_LLM_CALLS` in the environment is overwritten), so there is no cheap
+baseline-only run.
+
 ## 3. What is measured
 
 | Group | Metrics | Defined in |
