@@ -104,6 +104,9 @@ def _apply_patch(
             error="Refused to write outside target repository.",
         )
 
+    if stand_in := _java_stand_in(resolved_path.relative_to(target_root), patch.unified_diff, spec):
+        return PatchResult(file_path=effective_file_path, status="rejected", error=stand_in)
+
     write_tools.ensure_directory(str(resolved_path.parent))
 
     if not patch.unified_diff:
@@ -135,6 +138,22 @@ def _apply_patch(
         status="failed",
         error=tool_result.get("message", "Unknown apply_diff error."),
     )
+
+
+def _java_stand_in(relative: Path, unified_diff: str, spec: MigrationSpec) -> str | None:
+    """Why a Maven patch re-creates a removed library (a class in its package), or None."""
+    if spec.ecosystem != "maven" or spec.migration_type != "substitution" or relative.suffix != ".java":
+        return None
+    path = "/" + relative.as_posix()
+    added = [line[1:] for line in unified_diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    for root in spec.scan_prefixes:
+        declared = re.compile(rf"^\s*package\s+{re.escape(root)}(\.|\s*;)")
+        if f"/{root.replace('.', '/')}/" in path or any(declared.match(line) for line in added):
+            return (
+                f"library stand-in: {relative.as_posix()} puts a class in {root}, the package of a library this "
+                "migration removes. Migrate the callers to the target library instead; a copy of the old API is no fix."
+            )
+    return None
 
 
 def _creates_file(unified_diff: str) -> bool:
