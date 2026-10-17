@@ -106,7 +106,8 @@ def read_junit(path: Path, test_files: Iterable[str]) -> TestOutcomes | None:
         kinds = {child.tag for child in case}
         outcome = "error" if "error" in kinds else "failed" if "failure" in kinds else "skipped" if "skipped" in kinds else "passed"
         if not classname:
-            result.collection_errors.append(name)
+            if outcome in ("error", "failed"):  # a module-level skip is written the same way
+                result.collection_errors.append(name)
             continue
         node_id = "::".join([*_file_and_classes(classname, modules), name])
         previous = result.outcomes.get(node_id)

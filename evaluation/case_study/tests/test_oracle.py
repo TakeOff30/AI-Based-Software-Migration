@@ -19,6 +19,7 @@ JUNIT = """<?xml version="1.0" encoding="utf-8"?>
   <testcase classname="tests.clients.test_lm.TestLM" name="test_stream[True]"><error message="teardown" /></testcase>
   <testcase classname="tests.utils.test_misc" name="test_skip"><skipped message="s" /></testcase>
   <testcase classname="" name="tests.adapters.test_json"><error message="collection failure" /></testcase>
+  <testcase classname="" name="tests.unit.test_optional"><skipped message="module-level skip" /></testcase>
 </testsuite></testsuites>
 """
 FILES = ["tests/clients/test_lm.py", "tests/utils/test_misc.py", "tests/adapters/test_json.py"]
