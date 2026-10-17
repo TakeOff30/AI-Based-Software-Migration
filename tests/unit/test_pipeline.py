@@ -402,7 +402,8 @@ def test_build_test_run_tool_response_collection_failure():
     assert response["collection_errors"] == 3
     assert response["next_action"] == "run_fixer"
     assert "0 tests executed" in response["summary"]
-    assert "ModuleNotFoundError" in response["output_tail"]
+    assert "ModuleNotFoundError" in response["top_failures"][0]
+    assert "Interrupted: 3 errors during collection" in response["output_tail"]
 
 
 def test_parse_collection_failures_from_raw_extracts_import_error():
@@ -482,9 +483,10 @@ def test_summarize_test_snapshot_caps_failures_messages_and_tail():
             "file_path": "tests/test_a.py",
             "line_number": 5,
             "tests": 1,
+            "traceback": "E       TypeError: load() missing 1 required positional argument: 'Loader'",
         }
     ]
-    assert summary["output_tail"] == snap.raw_output_tail[-50:]
+    assert summary["output_tail"] == snap.feedback_tail[-50:]
 
 
 def test_summarize_test_snapshot_of_a_passing_run_has_no_output():

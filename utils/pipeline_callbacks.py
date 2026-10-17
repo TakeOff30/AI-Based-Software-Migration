@@ -299,8 +299,8 @@ def build_pipeline_callbacks(
     return handlers
 
 
-def emit_test_run(snapshot: TestRunSnapshot) -> None:
-    """Report a test run to the callbacks of the current run; outside a run nobody listens."""
+def emit_test_run(snapshot: TestRunSnapshot, raw_output: str) -> None:
+    """Report a test run, with its whole output, to the callbacks of the current run; outside a run nobody listens."""
     if var_child_runnable_config.get() is None:
         return
-    dispatch_custom_event(TEST_RUN_EVENT, {"raw_output": snapshot.raw_output_tail, "passed": snapshot.passed})
+    dispatch_custom_event(TEST_RUN_EVENT, {"raw_output": raw_output, "passed": snapshot.passed})

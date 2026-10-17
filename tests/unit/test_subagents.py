@@ -49,10 +49,10 @@ def test_build_fixer_task_carries_a_compact_failing_baseline():
 
     baseline = payload["baseline"]
     assert baseline["passed"] is False
-    assert len(baseline["output_tail"]) == 4000
-    assert baseline["output_tail"].endswith(PYTEST_TEST_FAILURE_OUTPUT)
+    assert baseline["output_tail"].startswith("FAILED tests/test_a.py::test_load")
+    assert "x" * 100 not in baseline["output_tail"]
     assert baseline["failures"][0]["test_id"] == "test_load"
-    assert all("traceback" not in failure for failure in baseline["failures"])
+    assert baseline["failures"][0]["traceback"] == "E       TypeError: load() missing 1 required positional argument: 'Loader'"
     assert payload["last_test"] is None
 
 

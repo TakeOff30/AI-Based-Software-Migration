@@ -238,11 +238,12 @@ def _render_manifest(state: FixerGraphState) -> str:
     spec = state.get("migration_spec") or {}
     root = Path(str(spec.get("target_repo_path") or "."))
     run = _failing_test_run(state) or {}
+    failures = [*((run.get("oracle") or {}).get("failures") or []), *(run.get("failures") or [])]
     error_text = "\n".join(
         part for part in (
             str(state.get("fixer_directives") or ""),
             str(run.get("output_tail") or ""),
-            *(str(failure.get("error_message") or "") for failure in run.get("failures") or []),
+            *(str(failure.get("error_message") or "") for failure in failures),
         ) if part
     )
     return ManifestPromptRenderer(root).render(manifest, error_text=error_text or None)
