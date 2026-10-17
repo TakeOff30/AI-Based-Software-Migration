@@ -121,6 +121,16 @@ one of eight files). The call cap is hard: the call that would exceed it stops t
 middle of its round and the run ends `llm_budget`. The resulting limits are frozen in `study.json`
 as `agent_limits` and `budget_limits`.
 
+**Fixer rounds have a call cap, a review reserve and a no-progress stop.** The first dspy run spent
+~120 calls per fixer round and started its fifth round with 47 of 500 calls left; the round ended
+with nothing to review. Now each fixer round may make at most `FIXER_ROUND_MAX_CALLS=60` model calls,
+less when the budget is lower; at the cap the fixer is asked for its edits (6 calls are held back for
+that turn). `run_fixer` is refused once only the reserve is left: the dearest patch review so far
+(else `REVIEWER_ESTIMATE_CALLS=15`) plus `LLM_RESERVE_MARGIN_CALLS=10`. The run stops as
+`no_progress` after `NO_PROGRESS_ROUNDS=3` test rounds in a row without a new oracle pass (the
+baseline counts as the start). The orchestrator sees all of it as `budget` in its first message,
+in `read_blackboard_status` and in every fixer and review result.
+
 **Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yahoo,duckduckgo` (asked one at a time
 until one answers) and `WEB_SEARCH_MIN_INTERVAL_S=4`, because engines block a host that sends a
 burst of queries. The list is checked against the engines the installed ddgs offers: ddgs 9.16
@@ -399,40 +409,82 @@ through `RunnerSettings.pipeline`; the harness value and CLI version are frozen 
 
 ```
 baseline tests in the subject image             -> baseline_tests.txt, as for the pipeline
-image = subject image + node + the pinned CLI     (gemini_cli/Dockerfile, node image pinned by digest)
-gemini -p <task> -m <model> --yolo -o stream-json  target mounted at the workdir, run unattended
-trace: one llm_call per telemetry api_response, one tool_call per tool_use/tool_result pair
-test edits: each changed test file is restored, then re-applied through TestEditGate
+image = the study's subject image + the pinned CLI  (gemini_cli/Dockerfile; tag <subject image>_gemini_cli)
+gemini -p <task> -m <model> --yolo --sandbox=false -o stream-json
+                                                  named container, target mounted at the workdir
+    test command = harness wrapper: the test-edit verdicts first, then the suite under `timeout 900`
+timeout -> docker kill the container               termination `cli_timeout` (not rerun)
+finally: trace, test rounds, test edits through TestEditGate
+declared tools must not include invoke_agent, activate_skill, enter_plan_mode, else harness_error
 exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastructure (rerun)
 ```
 
 - **What it is told.** `render_task`: the replacement as the orchestrator gets it
-  (`_substitution_task`), the scope, the test command, the end of the baseline output and the
+  (`_substitution_task`: replaced and replacing libraries, their versions, the packages that become
+  direct dependencies), the scope, the wrapper test command, the end of the baseline output and the
   test-edit rule. Not the CodeQL manifest or the web research: those are the pipeline parts the
   comparison tests.
-- **Settings** (`gemini_cli/settings.json` in the run folder): `model.maxSessionTurns` = 500. In
-  headless mode one session turn is one model request, so this matches the pipeline's 500 LLM
-  calls. `experimental.enableAgents` off (a single agent). Auto-update and usage statistics off.
-  Local telemetry on, prompts not logged.
+- **Settings** (`gemini_cli/settings.json` in the run folder), checked against 0.63.0's source and a
+  3-turn smoke run on a toy repository:
+  - `model.maxSessionTurns` = 500. In headless mode one session turn is one model request, so this
+    matches the pipeline's 500 LLM calls.
+  - A single agent: `tools.exclude` = `invoke_agent`, `activate_skill`, `enter_plan_mode`.
+    `experimental.enableAgents: false` and `skills.enabled: false` leave those tools declared, so
+    they alone are not enough. 0.63.0 warns that `tools.exclude` is deprecated (policy deny rules
+    replace it in 1.0); it still removes the tools. After each run the harness reads the declared
+    tools from the telemetry span attribute `gen_ai.tool.definitions` and fails the run as
+    `harness_error` when an excluded tool is there or none is recorded. Google search, `web_fetch`
+    and the shell stay (the user's decision).
+  - Sampling as the pipeline's: `modelConfigs.customOverrides` matching the model sets
+    `generateContentConfig.temperature: 0` and `maxOutputTokens: 32768` (`run.RUNAWAY_OUTPUT_TOKENS`).
+    It also wins over the built-in override that sets temperature 1 on retries. top_p stays the
+    model's default (0.95), as for the pipeline, which sets none. The values each request really
+    used are read from the telemetry records `gen_ai.client.inference.operation.details` and saved
+    as `sampling` in `harness_metadata.json` and `run.json`.
+  - `security.environmentVariableRedaction.enabled`: the shell's child processes do not see
+    `GEMINI_API_KEY`.
+  - Auto-update and usage statistics off; local telemetry on, prompts not logged.
+- **Shell commands.** 0.63.0's yolo policy already allows every shell command with redirection; the
+  run's `gemini_cli/policies/case_study.toml` (hash in `harness_metadata.json`) only freezes that.
+  What refused piped commands on the smoke run is a check inside the shell tool that no setting turns
+  off: every shell output is marked untrusted, and a later command is denied ("Tool execution denied
+  by policy.") when one of its flags, a flag's value or a path-like token appeared in an earlier
+  output (`| tail -n 50` after a "50", `pytest tests/x.py` after pytest printed that path). Command
+  substitution (`$()`, backticks) is always blocked. These limits are part of the CLI as shipped.
+- **Sandbox.** `--sandbox=false`. The telemetry field `sandbox_enabled` still reads true: it reports
+  whether a sandbox configuration object exists, not whether one ran.
 - **Instruction files.** The CLI loads every `GEMINI.md` it finds, searching up from the working
   directory and down through the tree; no 0.63.0 setting stops that (`context.fileName` only adds
   names). Smoke run S2 showed it: a canary `GEMINI.md` was obeyed before any file was read, while
   a canary `AGENTS.md` was not. So a subject's setup patch removes agent instruction files, as for
   every subject, and the harness refuses to start the CLI while a `GEMINI.md` is in the target.
-- **Tokens.** Read per call from the telemetry file's `api_response` records. Thinking tokens count
-  as output, as the pipeline's Gemini client counts them. The final `result` event carries the
-  CLI's own totals: when they exceed the telemetry (S2: 175,296 vs 153,474 input tokens, the call
-  cut off by the turn cap was never written), the difference becomes one `unlogged` record, so the
-  run's totals match the CLI's. If a version writes no telemetry at all, the totals become one
+- **LLM calls and tokens.** Main-agent calls come from the session log
+  (`gemini_cli/tmp/<project>/chats/session-*.jsonl`): one record per model response, deduplicated by
+  message id because a message is appended again when its tool calls complete, thinking counted as
+  output as the pipeline's Gemini client counts it. Latency comes from the telemetry's `api_response`
+  records with `role: main`, in order. Helper calls (loop detection, chat compression, web search and
+  fetch summaries) appear only in the telemetry; each becomes a record with its `role` and served
+  model (0.63.0 sends several of them to `gemini-3-flash-preview`). The final `result` event carries
+  the CLI's own totals; when they exceed the records (a call cut off at exit is never written), the
+  difference becomes one `unlogged` record. Without session log and telemetry the totals become one
   `aggregate` record.
-- **Test edits.** The CLI can edit any file. After it exits, every changed test file goes through
-  the same `TestEditGate` as the pipeline's patches: oracle-safe harness edits stay, the rest are
-  restored, a deleted test file is restored and recorded as rejected.
+- **Test edits.** The CLI can edit any file. The test command it is given is a wrapper
+  (`/opt/case_study_cli/run_tests.sh`, mounted read-only): it asks the harness, through a folder
+  mounted at `/tmp/case_study_checks`, to check every changed test file with the same `TestEditGate`
+  without applying anything, prints the verdicts, then runs the suite under `timeout 900`. After the
+  run, every test file changed since the baseline commit (also when the CLI committed it) goes
+  through the gate: oracle-safe harness edits stay, the rest are restored, a deleted test file is
+  restored and recorded as rejected, and a changed binary test file is compared as bytes and restored.
+  Each run of the wrapper is a test round (`test_round<k>.txt`, `test_rounds` in `run.json`).
 - **What does not apply.** No manifest, so manifest recall and the manifest/migrator attribution
   are pipeline-only. The CLI makes no test claim, so `pipeline_tests_passed` is always false; the
   oracle run decides "tests pass" for both arms.
-- **Run folder extras:** `gemini_cli/` holds the task, settings, `stream.jsonl`, `stderr.txt`, the
-  telemetry file and the CLI's session logs.
+- **Open parity item.** The oracle is baked into the image at `/opt/case_study/oracle`, so the CLI's
+  shell can read its source; the pipeline's agents see only its failure output.
+- **Run folder extras:** `gemini_cli/` holds the task, settings, policy, the test wrapper, `checks/`,
+  `stream.jsonl`, `stderr.txt`, the telemetry file, the session logs and `harness_metadata.json`
+  (CLI version from `gemini --version`, image id, baseline commit, declared tools, observed sampling,
+  policy hash, number of in-run test-edit checks).
 
 ### Smoke tests
 
@@ -489,9 +541,12 @@ evaluation/results/case_study/<study>/
 ```
 
 `termination_reason` is one of `success`, `pipeline_abort` (the orchestrator stopped on its own),
-`max_retries` (fixer budget used up), `llm_budget` (LLM-call budget used up), `recursion_limit`,
-`test_timeout`, `llm_timeout`, `llm_unavailable` (the model provider kept failing or refused the call,
-e.g. a used-up quota), `harness_error`, `infra_fail`. The first five are pipeline outcomes.
+`max_retries` (fixer budget used up), `llm_budget` (LLM-call budget used up, or only the reserve for
+one patch review left), `no_progress` (the oracle passed no new test for `NO_PROGRESS_ROUNDS` test
+rounds in a row), `cli_timeout` (the Gemini CLI ran past its wall-clock limit and was killed),
+`recursion_limit`, `test_timeout`, `llm_timeout`, `llm_unavailable` (the model provider kept failing
+or refused the call, e.g. a used-up quota), `harness_error`, `infra_fail`. The first seven are
+outcomes of the arm.
 The last five are infrastructure (`runner.INFRA_REASONS`), are rerun, and never enter a rate. An
 `oracle_timeout` in the journal means one of the harness's final test runs hit `test_timeout_s`; the
 run is `infra_fail`. A failed preflight is `infra_fail` with `infra_reason` and no LLM call.

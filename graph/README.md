@@ -32,6 +32,59 @@ LangGraph orchestrator workflow and Deep Agents subagents.
 - **Final answers through an unforced answer tool.** The web-search and patch-reviewer agents get an ordinary tool named after their schema (`_answer_tool(ResearchDigest)` / `_answer_tool(PatchReview)`); calling it validates the arguments, an invalid call goes back to the model as a tool error, and a valid one is kept as the tool result's artifact, which `_structured_from_agent_result` prefers over any later text. The run does not end on the call (`return_direct` ended it on a validation error too: gpt-oss gave a `new_api` list and the handoff was lost). No `response_format`: LangChain's provider-native output came back from gpt-oss as Markdown (44 of 100 OpenRouter task logs), and its `ToolStrategy` forces a tool call on every turn (`tool_choice="any"`), which gpt-oss's fp4 OpenRouter providers answer with an empty error. An agent that writes its answer as JSON text instead is still read by the lenient parser.
 - **`orchestrator_delegate._invoke_agent_with_structured_repair`** — shared by web search and patch reviewer. When the agent hits its recursion limit without an answer, the dangling tool calls are closed and one repair turn (`recursion_limit` 6) asks for its final answer with what it has (worded for both structured-output strategies: LangChain uses a schema-named output tool for some models and provider-native JSON output, with no such tool, for others such as ChatOllama), plus an agent-specific hint (web search: empty notes are acceptable; patch reviewer: a partial review must be `revise`, never `approve`). Under provider-native output a final reply that does not parse raises `StructuredOutputValidationError` inside the run; `stream_agent_to_completion` keeps the snapshot and the error; the rejected reply is first read leniently (JSON inside prose or a code fence, `_parse_run_answer`), and only when that fails does the repair turn show the model its reply and the validation error. When the provider cannot parse a tool call of the last reply (Ollama's `error parsing tool call`), the run also ends with its snapshot (`keep_tool_call_errors=True`, `AgentRun.tool_call_error`) and the repair turn quotes the error; the fixer, which retries its whole pass instead, leaves the flag off. Only a second failure is a `SubagentOutputError`.
 
+## Round control and feedback
+
+Changed after the first full dspy run (`notes/e2e_audit.md` on `cs/T1b`, items H1-H3, H5, H7-H9):
+452 of its 500 calls went to five fixer rounds of ~120 calls, the last round started with 47 calls
+left and produced nothing, and the agents saw truncated, warning-filled test output.
+
+```
+run_fixer:
+    budget spent / fixer rounds spent        -> BudgetExceeded
+    K test rounds without a new oracle pass  -> NoProgress (outcome stop_reason "no_progress")
+    remaining - reserve < 5                  -> refused, error_code budget_reserve (board.stop_reason "llm_reserve")
+    else the fixer round runs with round_call_cap = min(FIXER_ROUND_MAX_CALLS, remaining - reserve)
+        ModelCallCap ends its loop at the cap minus 6; the step-cap repair turn then asks for edits
+    result: patches, fixer_summary, api_mappings, patch_files, budget
+run_patch_reviewer -> review, apply, rescan, test round
+    result: oracle {passed, failed, failing_ids} first, then the suite, summary (with an early stop),
+            top_failures, reviewer_summary, revise_reasons, accepted_test_edits, budget
+```
+
+- **Budget** (`utils/budget_tracker.py`): `BudgetTracker.status()` is what the orchestrator is shown:
+  calls used, limit, remaining, average calls per fixer round and per review, the reserve, the next
+  round's cap and the test rounds without an oracle gain. The orchestrator's tools measure each round
+  and review (`board.fixer_round_calls`, `board.reviewer_pass_calls`) and mark the subagent running
+  (`board.running_subagent`, kept on a budget abort). The abort outcome keeps the last 8,000
+  characters of the test output.
+- **Test output** (`test_feedback.py`, `utils.build_test_run_snapshot`): a case-study round prints the
+  oracle between `=== oracle: ... ===` and `=== project test suite ===` (`oracle_support/run_tests.sh`).
+  The oracle is counted apart (`TestRunSnapshot.oracle`, appended to `board.oracle_passes`); counts,
+  failures, collection errors (over the whole output, a conftest `ImportError` counted as one) and
+  the early stop come from the suite part. A failure's location is its last frame outside the
+  interpreter and site-packages. Agents get the suite's short test summary as the tail, never the
+  warnings, and the first three distinct failures carry a short repository-only traceback. Directives
+  list the oracle failures first and no tail (the fixer reads it once, in `last_test`). Rescan
+  directives and test directives are joined, not overwritten. The whole output reaches the trace
+  (`test_round<k>.txt`).
+- **Test companions** (`test_companions.py`): for a substitution only the replaced libraries and the
+  removed packages the test environment really lacks (`board.installed_distributions`, from the
+  target inspection) count; test runners and protected paths are never read, and a companion row
+  reached through a parameter (`monkeypatch.setattr` in a fixture) is no harness site. On dspy,
+  `packaging` (gone from the runtime SBOM, still installed for pytest) had made pytest a companion
+  with 404 rows. The manifest prints the repository root once and repo-relative headings.
+- **Reviewer** (`subagents/patch_reviewer.py`): the fast path never approves a `conftest.py` or a
+  protected path; the reviewer receives the last round's failing node ids (`last_test`); an
+  approval of a test file needs a `rationale`, else the answer is refused and asked again. Both the
+  reviewer's and the fixer's prompts forbid library stand-ins and no longer say the gate reverts them.
+- **Fixer** (`subgraphs/fixer_graph.py`, `subagents/fixer.py`): the task carries `edited_windows`, the
+  lines around each hunk the last round applied as the files are now (10 lines around, 12,000
+  characters in all); they count as read. The prompt asks for independent calls in one turn.
+- **Orchestrator** (`deep_orchestrator.py`): `OwnSystemPrompt` sends only `orchestrator.md`, without
+  the Deep Agents sections for `write_todos`, the filesystem and `task`. The first message shows the
+  budget instead of `max_retries`, and for a substitution only the replaced and replacing libraries,
+  their versions and the packages that become direct dependencies.
+
 ## Model provider
 
 Every agent builds its model through `utils.agent_utils.make_chat_model`, configured by `utils/llm_config.load_llm_settings` from `pipeline.toml` `[llm]` with environment overrides (`LLM_PROVIDER` ollama / vllm / openrouter, `MODEL`, `OPENAI_API_BASE`, `OLLAMA_BASE_URL`). Two retry layers sit on the orchestrator invoke: `utils.agent_utils.invoke_with_provider_retry` re-invokes up to three times on transient provider rejections (OpenRouter's relayed 400 "Provider returned error", 502/504), and `_invoke_orchestrator_with_tool_call_repair` appends a repair turn when the provider rejects the model's tool-call JSON (`ORCHESTRATOR_TOOL_CALL_REPAIR_ATTEMPTS`, default 2).

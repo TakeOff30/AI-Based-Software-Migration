@@ -155,7 +155,7 @@ The fixer's toolset is `staged_workspace.StagedWorkspace`, a `RepoScopedFileTool
 ## Fixer working copy (`staged_workspace.py`)
 
 `StagedWorkspace(root)` (a `RepoScopedFileTools`) is created once per fixer round and gives the
-fixer `list_files`, `read_file` and `compute_diff`, confined to the target repository, plus the
+fixer `list_files`, `read_file`, `grep_files` and `compute_diff`, confined to the target repository, plus the
 read-only installed-package tools when the run registered a view for the repository. Edits are
 kept in memory; disk is not touched.
 
@@ -165,7 +165,9 @@ compute_diff(file, old, new):
     check old occurs exactly once in content        # diff_tools.replace_once
     refuse if a .py file parsed before and not after  # reason: syntax_error
     staged[file] = content with old replaced by new
-read_file(file)  -> a window of staged[file] or of the disk content, within the read budget
+read_file(file)  -> a window of staged[file] or of the disk content, within the read budget;
+                    lines already returned since the file last changed get a note instead
+grep_files(re)   -> matching lines of the working copy, staged edits included (at most 100)
 changed_files()  -> {file: staged content} for files that now differ from disk
 ```
 
@@ -184,12 +186,20 @@ fixer graph calls it when the round ends, not per edit, because a migration chan
 before its uses; the names travel on the batch and open the next round's task.
 
 `read_file` returns at most `MAX_READ_LINES` (400) lines per call, with a note to read other
-parts by range, and answers a repeated read of an unchanged window with a short note instead of
-the content again: whole reads of a 4,000-line module cost ~34k tokens each and stay in the
+parts by range, and answers a read that lies inside lines already returned (and not edited since)
+with a short note naming those ranges instead of the content again; `mark_read` counts the windows
+the task already shows (the last round's edited lines) as read. The dspy run re-read `test_lm.py`
+36 times and `lm.py` 27 times in five rounds: whole reads of a 4,000-line module cost ~34k tokens each and stay in the
 agent's context. Reads are limited to `FIXER_MAX_READS` (default 40) per round; past it
 `read_file` answers `budget_exhausted` and tells the fixer to propose edits (Flash's fixer read
 80-92 times on five tasks without an edit, 46 of 87 reads on one of them guessing paths that
 `list_files` now shows).
+
+`grep_files(pattern, directory)` searches the working copy with a Python regular expression and
+does not count against the read budget: the fixer finds what an edit left behind (`litellm\.`)
+without reading files to look for it. `compute_diff` with an empty `old_string` on a path that does
+not exist creates that file; the batch carries it as a diff against an empty file, which
+`graph.utils` applies by creating the file first.
 
 The full-file form of `compute_diff` (`original_content` / `modified_content`) is applied as an
 ordinary edit of that text, so an excerpt lands at its real line. When an `old_string` of more
