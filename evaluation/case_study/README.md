@@ -274,6 +274,18 @@ error_prone_annotations 2.48.0 added.
 | Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none; the Gemini CLI has no manifest stage, so its failures are `migrator` | §4.4 |
 | Test edits | per arm: accepted, rejected, forbidden, restored by the harness after the run, reasons, one line per verdict | §5B |
 
+**Call-site recall misses edits made by a type change.** A site counts as edited only when the agent's
+diff touches its lines. A call on a variable of the library's type stays valid when the variable's
+declaration moves to the target type, so its line is migrated without being edited: `jsonArray.size()`
+and `jsonObject.toString()` compile against Jackson's `ArrayNode` and `ObjectNode` unchanged. In
+dolphinscheduler pilot 3 (success, no residual reference) all 7 "missed" sites are such lines, so
+call-site recall reads 0.938 for a migration that left nothing behind. Read call-site recall together
+with `residual_refs`. A rule that would close the gap (not applied: it changes the metric's definition
+for every subject, a study-design decision): count an untouched site of R_direct as edited when its
+line, mapped through the diff to the migrated file, holds no row of R_post and the migrated module
+compiles. On pilot 3 that gives 113/113. On the failed pilots nearly every untouched line still resolves into
+fastjson (R_post holds 102 and 79 sites against 105 and 82 missed in pilots 1 and 2), so little changes.
+
 ## 4. How a run works
 
 ```
@@ -367,6 +379,24 @@ code, under the test-edit gate) for any regression-free result. Of the developer
 dolphinscheduler's 9 fastjson test files, the gate accepts 7; it rejects `JSONUtilsTest` (a removed
 test, changed inputs: Jackson refuses the trailing comma fastjson accepted) and `HttpUtilsTest` (a
 changed assert), which are oracle changes.
+
+**R counts calls only (open; the change belongs to candidate retrieval).** The Java query
+(`candidate_retrieval/ecosystems/maven.py`, used by `measure.py` for R_pre/R_post and by
+`graph/codeql_code_reviewer.py` for the manifest) selects `Call`s into the library's packages. It leaves
+out annotations (`@JSONField`, `@JSONType`), type uses (`JSONObject` in a declaration or signature) and
+static fields (`SerializerFeature.SortField`). Each of those lines stops compiling once the dependency
+leaves the pom, so it is a required edit; `@JSONType(orders = ...)` also sets the JSON field order. Run in
+the case-study image on dolphinscheduler's untouched tree (2026-10-18), a query that adds
+`Annotation`, `TypeAccess` (not as the qualifier of a call or field access) and `FieldAccess` rows gives
+135 sites in 18 files instead of 113 in 16: +10 annotation sites, all in `ResourceComponent.java`, which
+has no call and so was in neither R nor the manifest (the fixer met it as 24 compile errors in pilot 3's
+round 2), and +12 type uses, two of them the only lines of `ProcessAddTaskParam.java`. The gap also
+reaches `outgoing_removed`: a tree that keeps only annotations and types of the library (with the
+dependency declared again) has no residual call and scores as removed. The proposed query, its member
+names and the follow-ups (the measurement key must include the query, or R_pre is not recomputed;
+type rows should not count toward `api_breadth`, which went from 13 to 21) are in
+`notes/t1c_r_annotations.md`. Until candidate retrieval changes, dolphinscheduler's |R| = 113 understates
+the edit by 22 of 135 sites.
 
 The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
 located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`
