@@ -2,11 +2,14 @@
 
 tree-sitter parses in-process and needs no classpath: the oracle check is
 syntactic, and exception types are resolved through the file's own imports.
+An assert's inputs are found by following the method's locals lexically
+(nearest earlier declaration in an enclosing scope) back to literals and fields.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 
 import tree_sitter_java
 from tree_sitter import Language, Node, Parser
@@ -35,6 +38,8 @@ _LITERALS = frozenset(
         "text_block", "true", "false", "null_literal",
     }
 )
+#: `true`/`false`/`null` are as often library flags that a substitution drops as they are test data.
+_DATA_LITERALS = _LITERALS - {"true", "false", "null_literal"}
 
 
 def _text(node: Node) -> str:
@@ -79,6 +84,80 @@ def _imports(root: Node) -> dict[str, str]:
         qualified = _text(name)
         bound[qualified.rsplit(".", 1)[-1]] = qualified
     return bound
+
+
+@dataclass(eq=False)
+class _Local:
+    name: Node
+    scope: Node
+    values: list[Node] = field(default_factory=list)
+
+
+def _declared(node: Node) -> Iterator[tuple[Node, Node, Node | None]]:
+    """(name, scope, initial value) of each local or parameter that ``node`` declares."""
+    kind, parent = node.type, node.parent
+    if kind == "variable_declarator" and parent is not None and parent.type == "local_variable_declaration":
+        yield node.child_by_field_name("name"), parent.parent, node.child_by_field_name("value")
+    elif kind in ("enhanced_for_statement", "resource") and node.child_by_field_name("name") is not None:
+        scope = parent.parent if kind == "resource" else node
+        yield node.child_by_field_name("name"), scope, node.child_by_field_name("value")
+    elif kind in ("formal_parameter", "catch_formal_parameter"):
+        yield node.child_by_field_name("name"), parent if kind == "catch_formal_parameter" else parent.parent, None
+    elif kind == "inferred_parameters":
+        yield from ((c, parent, None) for c in node.named_children)
+    elif kind == "lambda_expression" and node.child_by_field_name("parameters").type == "identifier":
+        yield node.child_by_field_name("parameters"), node, None
+
+
+class _Dataflow:
+    """The literals and fields that reach an expression through one method's locals."""
+
+    def __init__(self, method: Node) -> None:
+        self._locals: dict[str, list[_Local]] = {}
+        self._names: set[tuple[int, int]] = set()
+        for node in _descendants(method):
+            for name, scope, value in _declared(node):
+                self._locals.setdefault(_text(name), []).append(_Local(name, scope, [value] if value else []))
+                self._names.add((name.start_byte, name.end_byte))
+        for node in _descendants(method):
+            left = node.child_by_field_name("left") if node.type == "assignment_expression" else None
+            if left is not None and left.type == "identifier" and (local := self._resolve(left)) is not None:
+                local.values.append(node.child_by_field_name("right"))
+
+    def inputs(self, node: Node) -> frozenset[str]:
+        found: set[str] = set()
+        followed: set[int] = set()
+        pending = [node]
+        while pending:
+            for child in _descendants(pending.pop()):
+                if child.type in _DATA_LITERALS:
+                    found.add(_text(child))
+                elif child.type == "identifier" and self._is_use(child):
+                    local = self._resolve(child)
+                    if local is None:
+                        if child.parent.type == "argument_list":
+                            found.add(f"⟨field {_text(child)}⟩")
+                    elif id(local) not in followed:
+                        followed.add(id(local))
+                        pending.extend(local.values)
+        return frozenset(found)
+
+    def _is_use(self, identifier: Node) -> bool:
+        parent = identifier.parent
+        if (identifier.start_byte, identifier.end_byte) in self._names:
+            return False
+        return not (
+            (parent.type == "method_invocation" and parent.child_by_field_name("name") == identifier)
+            or (parent.type == "field_access" and parent.child_by_field_name("field") == identifier)
+        )
+
+    def _resolve(self, use: Node) -> _Local | None:
+        visible = [
+            local
+            for local in self._locals.get(_text(use), ())
+            if _inside(use, local.scope) and local.name.start_byte < use.start_byte
+        ]
+        return max(visible, key=lambda local: local.name.start_byte, default=None)
 
 
 class _Fingerprinter:
@@ -194,7 +273,7 @@ def _test_oracle(method: Node, fingerprinter: _Fingerprinter) -> TestOracle:
         for value in _data_values(annotation)
     ]
     skips = [name for name, _ in annotations if _is_skip_annotation(name)]
-    asserts = [f"expected({fingerprinter.type_ref(t)})" for t in _junit4_expected(annotations)]
+    asserts = [(f"expected({fingerprinter.type_ref(t)})", frozenset()) for t in _junit4_expected(annotations)]
     body = method.child_by_field_name("body")
     if body is not None:
         skips += [
@@ -202,9 +281,13 @@ def _test_oracle(method: Node, fingerprinter: _Fingerprinter) -> TestOracle:
             for n in _descendants(body)
             if n.type == "method_invocation" and _text(n.child_by_field_name("name")).startswith("assume")
         ]
-        asserts += _assert_fingerprints(body, fingerprinter)
+        asserts += _assert_fingerprints(body, fingerprinter, _Dataflow(method))
     return TestOracle(
-        asserts=tuple(asserts), cases=tuple(cases), case_groups=(tuple(cases),) if cases else (), skips=tuple(skips)
+        asserts=tuple(fingerprint for fingerprint, _ in asserts),
+        assert_inputs=tuple(inputs for _, inputs in asserts),
+        cases=tuple(cases),
+        case_groups=(tuple(cases),) if cases else (),
+        skips=tuple(skips),
     )
 
 
@@ -230,10 +313,12 @@ def _junit4_expected(annotations: list[tuple[str, Node]]) -> list[Node]:
     ]
 
 
-def _assert_fingerprints(body: Node, fingerprinter: _Fingerprinter) -> list[str]:
+def _assert_fingerprints(
+    body: Node, fingerprinter: _Fingerprinter, dataflow: _Dataflow
+) -> list[tuple[str, frozenset[str]]]:
     bindings = _literal_bindings(body, fingerprinter)
     guards = _try_guards(body, fingerprinter)
-    fingerprints: list[str] = []
+    fingerprints: list[tuple[str, frozenset[str]]] = []
     for node in _descendants(body):
         found = fingerprinter.assertion(node)
         if found is None:
@@ -247,7 +332,7 @@ def _assert_fingerprints(body: Node, fingerprinter: _Fingerprinter) -> list[str]
         fingerprint += "".join(
             f" ⟨inside try catch {handlers}⟩" for block, handlers in guards if _inside(node, block)
         )
-        fingerprints.append(fingerprint)
+        fingerprints.append((fingerprint, dataflow.inputs(outer)))
     return fingerprints
 
 

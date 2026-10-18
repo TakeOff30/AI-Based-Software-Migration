@@ -6,6 +6,11 @@ an assert's operators, literals, assertion form and exception types, and folds
 every other subtree into a hole, so an accessor change such as
 ``r.get_json()`` -> ``r.json()`` is invisible while a changed expected value is not.
 
+Where a checker can follow the test's locals, an assert also carries its inputs: the
+literals and fields that reach it through those locals. An edited assert must keep
+every old input, so passing a different object to the call that computes the actual
+value is caught even though the assert's own text did not change.
+
 An exception type from the outgoing library may only become an allowed replacement:
 a type from a replacement prefix (the target library or the project's own package),
 or, where the language checker allows it, a specific builtin. A class the test file
@@ -17,9 +22,12 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from itertools import product
+from typing import TypeVar
+
+_Item = TypeVar("_Item", bound=Hashable)
 
 HOLE = "·"
 #: An exception type from the outgoing library; it may become an allowed replacement type.
@@ -44,6 +52,8 @@ class TestOracle:
     __test__ = False
 
     asserts: tuple[str, ...] = ()
+    #: Per assert, the inputs that reach it through the test's locals; empty when the checker follows none.
+    assert_inputs: tuple[frozenset[str], ...] = ()
     #: One fingerprint per parametrized case; empty for a plain test.
     cases: tuple[str, ...] = ()
     #: The case fingerprints per parametrize decorator; the runner collects their product.
@@ -68,6 +78,11 @@ class TestFileOracle:
 
     def node_ids(self) -> list[str]:
         return [node_id for name, test in self.tests.items() for node_id in test.node_ids(name)]
+
+
+def _with_inputs(test: TestOracle) -> list[tuple[str, frozenset[str]]]:
+    inputs = test.assert_inputs or (frozenset(),) * len(test.asserts)
+    return list(zip(test.asserts, inputs, strict=True))
 
 
 @dataclass(frozen=True)
@@ -99,26 +114,24 @@ def _fingerprint_matches(old: str, new: str, replacement_pattern: str) -> bool:
 
 
 def unmatched(old: Sequence[str], new: Sequence[str], replacement_pattern: str = TARGET_ONLY_PATTERN) -> list[str]:
-    """Old fingerprints with no counterpart in ``new`` (multiset inclusion).
+    """Old fingerprints with no counterpart in ``new`` (multiset inclusion)."""
+    return _unmatched(old, new, lambda o, n: _fingerprint_matches(o, n, replacement_pattern))
 
-    Exact matches are taken first so a library wildcard never steals the
-    counterpart of an identical fingerprint.
-    """
+
+def _unmatched(old: Sequence[_Item], new: Sequence[_Item], matches: Callable[[_Item, _Item], bool]) -> list[_Item]:
+    """Exact matches are taken first so a looser match never steals the counterpart of an identical item."""
     available = Counter(new)
-    pending: list[str] = []
-    for fingerprint in old:
-        if available[fingerprint] > 0:
-            available[fingerprint] -= 1
+    pending: list[_Item] = []
+    for item in old:
+        if available[item] > 0:
+            available[item] -= 1
         else:
-            pending.append(fingerprint)
-    missing: list[str] = []
-    for fingerprint in pending:
-        match = next(
-            (c for c, n in available.items() if n > 0 and _fingerprint_matches(fingerprint, c, replacement_pattern)),
-            None,
-        )
+            pending.append(item)
+    missing: list[_Item] = []
+    for item in pending:
+        match = next((c for c, n in available.items() if n > 0 and matches(item, c)), None)
         if match is None:
-            missing.append(fingerprint)
+            missing.append(item)
         else:
             available[match] -= 1
     return missing
@@ -192,13 +205,44 @@ class OracleChecker(ABC):
                 OracleViolation("test_data_changed", f"missing case(s) {', '.join(missing_cases)}", name)
             )
         reason = "assert_removed" if len(new.asserts) < len(old.asserts) else "assert_changed"
-        for fingerprint in unmatched(old.asserts, new.asserts, self.replacement_pattern):
+        reshaped = unmatched(old.asserts, new.asserts, self.replacement_pattern)
+        for fingerprint in reshaped:
             violations.append(
                 OracleViolation(reason, f"`{fingerprint}` is gone; new asserts: {list(new.asserts)}", name)
             )
+        violations.extend(self._changed_inputs(name, old, new, reshaped))
         added = _added_markers(old.skips, new.skips)
         if added:
             violations.append(OracleViolation("skip_added", ", ".join(added), name))
+        return violations
+
+    def _changed_inputs(
+        self, name: str, old: TestOracle, new: TestOracle, reshaped: list[str]
+    ) -> list[OracleViolation]:
+        """Asserts whose shape survived but whose every counterpart lost one of the old inputs."""
+        old_asserts, new_asserts = _with_inputs(old), _with_inputs(new)
+        lost = _unmatched(
+            old_asserts,
+            new_asserts,
+            lambda o, n: _fingerprint_matches(o[0], n[0], self.replacement_pattern) and o[1] <= n[1],
+        )
+        already = Counter(reshaped)
+        violations: list[OracleViolation] = []
+        for fingerprint, inputs in lost:
+            if already[fingerprint] > 0:
+                already[fingerprint] -= 1
+                continue
+            # The k-th assert of a shape is compared with the k-th new one of that shape, as written.
+            ordinal = [a for a in old_asserts if a[0] == fingerprint].index((fingerprint, inputs))
+            same_shape = [n for f, n in new_asserts if _fingerprint_matches(fingerprint, f, self.replacement_pattern)]
+            counterpart = same_shape[ordinal] if ordinal < len(same_shape) else min(same_shape, key=len)
+            violations.append(
+                OracleViolation(
+                    "assert_input_changed",
+                    f"`{fingerprint}` no longer reads {sorted(inputs - counterpart)}",
+                    name,
+                )
+            )
         return violations
 
 

@@ -240,3 +240,73 @@ def test_accepts_assert_moved_into_try_finally_or_try_with_resources():
         "        try (var c = open()) { assertTrue(item.getPrice() > 2); }\n",
     )
     assert _reasons(BEFORE, after) == []
+
+
+SWAP_BEFORE = """
+class DependentParamTest {
+    @Test void addsSpecialParam() {
+        String full = "{\\"type\\":\\"DEPENDENT\\",\\"dependence\\":{}}";
+        JSONObject taskNode = JSONUtils.parseObject(full);
+        if (taskNode.getString("type") != null) {
+            JSONObject dependent = factory.get(taskNode.getString("type")).addImportSpecialParam(taskNode);
+            JSONAssert.assertEquals(taskNode.toString(), dependent.toString(), false);
+        }
+        String empty = "{\\"type\\":\\"DEPENDENT\\"}";
+        JSONObject taskNodeEmpty = JSONUtils.parseObject(empty);
+        if (taskNodeEmpty.getString("type") != null) {
+            JSONObject dependent = factory.get(taskNodeEmpty.getString("type")).addImportSpecialParam(taskNode);
+            JSONAssert.assertEquals(taskNodeEmpty.toString(), dependent.toString(), false);
+        }
+    }
+}
+"""
+
+
+def test_rejects_changed_argument_of_a_call_that_feeds_the_actual_side():
+    after = SWAP_BEFORE.replace(
+        "addImportSpecialParam(taskNode);\n            JSONAssert.assertEquals(taskNodeEmpty",
+        "addImportSpecialParam(taskNodeEmpty);\n            JSONAssert.assertEquals(taskNodeEmpty",
+    )
+    assert _reasons(SWAP_BEFORE, after, ("com.alibaba.fastjson",)) == ["assert_input_changed"]
+
+
+def test_accepts_api_substitution_in_the_calls_that_feed_the_actual_side():
+    after = (
+        SWAP_BEFORE.replace("JSONObject ", "JsonObject ")
+        .replace("JSONUtils.parseObject(full)", "JsonParser.parseString(full).getAsJsonObject()")
+        .replace("JSONUtils.parseObject(empty)", "JsonParser.parseString(empty).getAsJsonObject()")
+        .replace('.getString("type")', '.get("type").getAsString()')
+    )
+    assert _reasons(SWAP_BEFORE, after, ("com.alibaba.fastjson",), ("com.google.gson",)) == []
+
+
+def test_accepts_inlined_local_and_added_target_object():
+    before = """
+    class T {
+        @Test void parses() {
+            String json = "{\\"a\\":1}";
+            JSONObject parsed = JSON.parseObject(json);
+            Item item = parsed.toJavaObject(Item.class);
+            assertEquals(1, item.getA());
+        }
+    }
+    """
+    after = before.replace(
+        "            JSONObject parsed = JSON.parseObject(json);\n            Item item = parsed.toJavaObject(Item.class);",
+        '            Gson gson = new GsonBuilder().setDateFormat("yyyy-MM-dd").create();\n'
+        "            Item item = gson.fromJson(json, Item.class);",
+    )
+    assert _reasons(before, after, ("com.alibaba.fastjson",), ("com.google.gson",)) == []
+
+
+def test_rejects_swapped_field_passed_to_a_call_that_feeds_the_actual_side():
+    before = """
+    class T {
+        @Test void serializes() {
+            String out = JSON.toJSONString(fullUser);
+            assertEquals(expectedJson, out);
+        }
+    }
+    """
+    after = before.replace("JSON.toJSONString(fullUser)", "gson.toJson(emptyUser)")
+    assert _reasons(before, after, ("com.alibaba.fastjson",), ("com.google.gson",)) == ["assert_input_changed"]
