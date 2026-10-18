@@ -176,6 +176,7 @@ yet. Keep all repetitions of a subject on one provider: `run.json` records `prov
 | Security | vuln count, CVSS sum, EPSS sum, KEV hits, component count for source and twin; introduced, eliminated, shared; realised gain gated on `landed` | §6 |
 | Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none; the Gemini CLI has no manifest stage, so its failures are `migrator` | §4.4 |
 | Test edits | per arm: accepted, rejected, forbidden, restored by the harness after the run, reasons, one line per verdict | §5B |
+| Target-library patches | per arm, a flag that does not enter success: writes onto the target library's module that the migrated production code added (`measure.target_library_patches`): an assignment to an attribute reached through a name bound by importing the library (`any_llm.completion = wrapped`), a `setattr` on such a name, or a `sys.modules` entry under its import roots; writes the untouched tree already had, test files and files outside the scope are left out. `outcome.json`: `target_library_patches` (file, line, target, kind) and `target_library_patched`; `runs.csv` and `summary.json` count them. The Gemini CLI pilot passed every oracle test through a shim that patched `any_llm` 41 times; the pipeline pilot patched it 0 times | `measure.py` |
 
 ## 4. How a run works
 
@@ -529,7 +530,8 @@ evaluation/results/case_study/<study>/
                              wall_time_s, iterations (fixer rounds), test_rounds, termination_reason,
                              infra_reason, abort_reason, budget_exceeded, llm_calls,
                              pipeline_tests_passed, test_edits, success, landed, oracle_passed /
-                             oracle_total, regressions, full_suite_pass, outgoing_removed, timings
+                             oracle_total, regressions, full_suite_pass, outgoing_removed,
+                             target_library_patched, timings
                              and timeouts of the final runs, error
     trace.jsonl              llm_call / tool_call / node_span / test_round records
     messages/<call_id>.json  prompt (with tool calls and tool call ids, so it replays), response,

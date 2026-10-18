@@ -41,7 +41,7 @@ def test_cost_bills_cached_tokens_separately():
 
 
 def _write_run(study: Path, subject: str, rep: int, *, success: bool, landed: bool, tokens: int, tier="easy",
-               harness: str = "pipeline", reason: str = "success") -> None:
+               harness: str = "pipeline", reason: str = "success", patched: bool = False) -> None:
     run_dir = study / subject / f"rep{rep}"
     run_dir.mkdir(parents=True)
     (run_dir / "run.json").write_text(json.dumps({
@@ -55,6 +55,8 @@ def _write_run(study: Path, subject: str, rep: int, *, success: bool, landed: bo
         "full_suite_pass": success, "oracle_passed": 19 if success else 3, "oracle_total": 19, "regressions": [],
         "landed": landed, "attribution": "none" if landed else "incomplete_weak_suite",
         "test_edits": {"accepted": 1, "rejected": 2, "restored_by_harness": 0},
+        "target_library_patched": patched,
+        "target_library_patches": [{"file": "pkg/compat.py", "line": 3, "target": "lib.f", "kind": "attribute"}] if patched else [],
     }))
     trace = [
         {"kind": "node_span", "node": "deep_orchestrator", "latency_ms": 50, "iteration": 1},
@@ -74,7 +76,7 @@ def test_tables_summary_and_figures_from_a_synthetic_study(tmp_path: Path) -> No
     _write_run(study, "cs1", 2, success=True, landed=False, tokens=300)
     _write_run(study, "cs1", 3, success=False, landed=False, tokens=200)
     _write_run(study, "cs1", 4, success=False, landed=False, tokens=50, reason="infra_fail")
-    _write_run(study, "cs2", 1, success=True, landed=True, tokens=1000, tier="hard", harness="gemini-cli")
+    _write_run(study, "cs2", 1, success=True, landed=True, tokens=1000, tier="hard", harness="gemini-cli", patched=True)
 
     runs = load_runs(study)
     assert len(runs) == 5
@@ -94,6 +96,9 @@ def test_tables_summary_and_figures_from_a_synthetic_study(tmp_path: Path) -> No
     assert cs1["landed"]["pass_pow_k_estimate"] == pytest.approx((1 / 3) ** 3)
     assert cs1["attributions"] == {"none": 1, "incomplete_weak_suite": 2}
     assert cs1["median_tokens_total"] == 210
+    cli = next(r for r in runs if r["run_id"] == "cs2-1")
+    assert cli["target_library_patched"] is True and cli["target_library_patches"] == 1
+    assert summary["gemini-cli"]["cs2"]["target_library_patched"] == 1 and cs1["target_library_patched"] == 0
 
     write_tables(study)
     assert (study / "runs.csv").exists() and (study / "llm_calls.csv").exists() and (study / "summary.json").exists()

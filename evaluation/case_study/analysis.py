@@ -194,6 +194,8 @@ def load_runs(study_dir: Path) -> list[dict[str, Any]]:
                 "regressions": None if outcome.get("regressions") is None else len(outcome["regressions"]),
                 "full_suite_pass": outcome.get("full_suite_pass"),
                 "outgoing_removed": outcome.get("outgoing_removed"),
+                "target_library_patched": outcome.get("target_library_patched"),
+                "target_library_patches": len(outcome.get("target_library_patches") or []),
                 "landed": outcome.get("landed"),
                 "attribution": outcome.get("attribution"),
                 "test_edits_accepted": test_edits.get("accepted"),
@@ -265,6 +267,8 @@ def summarize(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "median_cost_usd": _median_or_none([r.get("cost_usd") for r in rows]),
             "median_iterations": _median_or_none([r.get("iterations") for r in rows]),
             "attributions": dict(attributions),
+            #: Runs whose production code wrote onto the target library's module (a flag, not part of success).
+            "target_library_patched": sum(1 for r in rows if r.get("target_library_patched")),
         }
     return summary
 

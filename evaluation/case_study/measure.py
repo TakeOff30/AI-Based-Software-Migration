@@ -16,7 +16,7 @@ from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosys
 from utils.code_retrieval import PrefixSelector
 from utils.source_paths import is_production_source_file
 
-from .scoring import UsageRow, required_sites, rows_from_codeql
+from .scoring import LibraryPatch, UsageRow, required_sites, rows_from_codeql
 from .subject import Subject, SubjectMeasurement
 
 _ROW_FIELDS = ("file", "line_start", "line_end", "member", "direct")
@@ -117,6 +117,91 @@ def dangling_uses(source_root: Path, target_root: Path, files: Iterable[str], pr
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in dangling:
                 rows.append(UsageRow(file=file, line_start=node.lineno, line_end=node.lineno, member=node.id))
     return sorted(rows, key=lambda r: (r.file, r.line_start, r.member))
+
+
+def target_library_patches(
+    source_root: Path, target_root: Path, scope: Iterable[str], roots: Iterable[str]
+) -> list[LibraryPatch]:
+    """Writes onto the target library's module that the migrated production code added.
+
+    A write is an assignment (plain or augmented) to an attribute reached through a name the file
+    bound by importing the library, a `setattr` on such a name, or a `sys.modules` entry under one of
+    `roots`. Writes the untouched tree already had are left out, as are test files and files outside
+    `scope`. A flag for the analysis: the Gemini CLI pilot passed every oracle test through a shim
+    that assigned litellm's names onto `any_llm` at import, which no other score records.
+    """
+    roots = tuple(roots)
+    if not roots:
+        return []
+    before = {(p.file, p.target, p.kind) for p in _library_patches_in_tree(source_root, scope, roots)}
+    return [p for p in _library_patches_in_tree(target_root, scope, roots) if (p.file, p.target, p.kind) not in before]
+
+
+def _library_patches_in_tree(root: Path, scope: Iterable[str], roots: tuple[str, ...]) -> list[LibraryPatch]:
+    root = root.resolve()
+    patches: list[LibraryPatch] = []
+    for folder in list(scope) or ["."]:
+        base = root / folder
+        paths = [base] if base.is_file() else sorted(base.rglob("*.py")) if base.is_dir() else []
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            if not is_production_source_file(Path(relative)):
+                continue
+            tree = _parse(path)
+            if tree is not None:
+                patches.extend(_library_patches_in_file(relative, tree, roots))
+    return sorted(patches, key=lambda p: (p.file, p.line, p.target))
+
+
+def _library_patches_in_file(file: str, tree: ast.AST, roots: tuple[str, ...]) -> list[LibraryPatch]:
+    def in_library(module: str) -> bool:
+        return any(module == r or module.startswith(r + ".") for r in roots)
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if in_library(alias.name):
+                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0 and in_library(node.module):
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def library_path(node: ast.expr) -> str | None:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if isinstance(node, ast.Name) and node.id in aliases:
+            return ".".join([aliases[node.id], *reversed(parts)])
+        return None
+
+    patches: list[LibraryPatch] = []
+    for node in ast.walk(tree):
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        for target in targets:
+            if isinstance(target, ast.Attribute) and (path := library_path(target)):
+                patches.append(LibraryPatch(file=file, line=target.lineno, target=path, kind="attribute"))
+            elif (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Attribute) and target.value.attr == "modules"
+                and isinstance(target.value.value, ast.Name) and target.value.value.id == "sys"
+                and isinstance(target.slice, ast.Constant) and isinstance(target.slice.value, str)
+                and in_library(target.slice.value)
+            ):
+                patches.append(LibraryPatch(
+                    file=file, line=target.lineno, target=f"sys.modules['{target.slice.value}']", kind="sys_modules"))
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "setattr"
+            and len(node.args) >= 2 and (path := library_path(node.args[0]))
+        ):
+            name = node.args[1].value if isinstance(node.args[1], ast.Constant) else "?"
+            patches.append(LibraryPatch(file=file, line=node.lineno, target=f"{path}.{name}", kind="setattr"))
+    return patches
 
 
 def mark_direct(rows: Iterable[UsageRow], repo_root: Path, prefixes: Iterable[str]) -> list[UsageRow]:
