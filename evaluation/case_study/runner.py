@@ -67,6 +67,7 @@ from .oracle import (
 from .preflight import EnvironmentCheck, check_environment, probe_search
 from .scoring import RunScores, UsageRow, score_run, test_edit_summary
 from .security import RiskScorer, generate_sbom, sbom_components, security_delta, write_maven_sbom, write_pip_sbom
+from .source_reach import source_touching_tests
 from .study import Journal
 from .subject import Subject, SubjectMeasurement, Tier, TierThresholds, assign_tier
 from .trace import TraceCallbackHandler, TraceRecorder
@@ -346,13 +347,15 @@ class CaseStudyRunner:
         outcomes = read_junit(junit / SUITE_JUNIT, files)
         if outcomes is None:
             raise RuntimeError(f"the reference run of {subject.id} wrote no junit file; see {workspace.root / 'reference'}")
+        passed = sorted(node for node, outcome in outcomes.outcomes.items() if outcome == "passed")
         reference = ReferenceTests(
             subject_id=subject.id,
             inputs_sha256=key,
             counts={kind: outcomes.count(kind) for kind in ("passed", "failed", "error", "skipped")}
             | {"collection_errors": len(outcomes.collection_errors)},
             source_touching_files=files_referencing(test_root, files, subject.migration.outgoing),
-            passed=sorted(node for node, outcome in outcomes.outcomes.items() if outcome == "passed"),
+            source_touching_tests=source_touching_tests(test_root, passed, subject.migration.outgoing, subject.ecosystem),
+            passed=passed,
         )
         reference.write(path)
         self._journal.log("reference_tests", subject=subject.id, inputs_sha256=key, **reference.counts,

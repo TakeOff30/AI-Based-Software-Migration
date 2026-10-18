@@ -60,14 +60,16 @@ def test_the_oracle_passes_only_with_exactly_its_node_ids_all_passing():
     assert not score_oracle(_outcomes(), []).all_passed
 
 
-def test_regressions_ignore_tests_that_touched_the_outgoing_library():
+def test_regressions_ignore_tests_that_touched_the_outgoing_library_but_not_their_neighbours():
     reference = ReferenceTests(
         subject_id="s", inputs_sha256="k", source_touching_files=["tests/test_lm.py"],
-        passed=["tests/test_lm.py::test_mocked_litellm", "tests/test_utils.py::test_parse", "tests/test_utils.py::test_gone"],
+        source_touching_tests=["tests/test_lm.py::test_mocked_litellm"],
+        passed=["tests/test_lm.py::test_mocked_litellm", "tests/test_lm.py::test_trailing_comma",
+                "tests/test_utils.py::test_parse", "tests/test_utils.py::test_gone"],
     )
     final = _outcomes(**{"tests/test_lm.py__test_mocked_litellm": "failed", "tests/test_utils.py__test_parse": "passed"})
 
-    assert regressions(reference, final) == ["tests/test_utils.py::test_gone"]
+    assert regressions(reference, final) == ["tests/test_lm.py::test_trailing_comma", "tests/test_utils.py::test_gone"]
     assert regressions(None, final) is None and regressions(reference, None) is None
 
 

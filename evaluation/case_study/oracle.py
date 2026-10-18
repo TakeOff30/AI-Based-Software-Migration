@@ -206,12 +206,14 @@ class ReferenceTests(BaseModel):
     counts: dict[str, int] = Field(default_factory=dict)
     #: Test files (relative to `build.test_root`) that reference a source library on the untouched tree.
     source_touching_files: list[str] = Field(default_factory=list)
+    #: Passed node ids whose test reaches a source library on the untouched tree (`source_reach`).
+    source_touching_tests: list[str]
     passed: list[str] = Field(default_factory=list)
 
     def regression_set(self) -> list[str]:
-        """Passed node ids outside the source-touching files: the tests that must still pass."""
-        touching = set(self.source_touching_files)
-        return [node for node in self.passed if node.split("::", 1)[0] not in touching]
+        """Passed node ids that do not reach a source library: the tests that must still pass."""
+        touching = set(self.source_touching_tests)
+        return [node for node in self.passed if node not in touching]
 
     def write(self, path: Path) -> None:
         path.write_text(self.model_dump_json(indent=1), encoding="utf-8")
