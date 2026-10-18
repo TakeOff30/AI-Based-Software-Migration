@@ -401,7 +401,9 @@ the edit by 22 of 135 sites.
 The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
 located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`
 for that), and its target-library node reads a Maven target in the image: version from the dependency
-tree, public surface from `javap`, the sources jar as the read-only package view.
+tree, public surface from `javap`, and as the read-only package view the sources jars of the target and
+of the other artifacts of its groupId on the classpath (jackson-core and jackson-annotations for
+jackson-databind; nothing more for gson).
 
 ### Success and regressions
 

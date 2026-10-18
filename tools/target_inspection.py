@@ -135,7 +135,7 @@ class DockerImage:
 
 _MAVEN_SCRIPT = r'''
 # inspect_maven.sh MODULES COORD=VERSION...: in the subject image, the tree read-only at the working directory.
-out=/inspect modules=$1; shift
+out=$(dirname "$0") modules=$1; shift
 mvn -q dependency:tree -DoutputType=text -DoutputFile=$out/tree.txt -DappendOutput=true ${modules:+-pl $modules -am} >$out/tree.log 2>&1
 for pair in "$@"; do
   coord=${pair%%=*} version=${pair#*=} name=$(echo "${pair%%=*}" | tr : _)
@@ -145,6 +145,12 @@ for pair in "$@"; do
     echo "$coord" >> $out/missing.txt; continue
   fi
   mvn -q dependency:copy -Dartifact="$coord:$version:jar:sources" -DoutputDirectory=$out/sources/$name >>$out/copy.log 2>&1
+  # The target's API spreads over the artifacts of its own group (jackson-databind -> jackson-core, -annotations).
+  grep -E "[ -]${coord%%:*}:[^:]+:jar:[^:]+:(compile|runtime)" $out/tree.txt 2>/dev/null | sed 's/^[ |+\\-]*//' | cut -d: -f1,2,4 | sort -u |
+  while IFS=: read -r group artifact sibling; do
+    [ "$group:$artifact" = "$coord" ] ||
+      mvn -q dependency:copy -Dartifact="$group:$artifact:$sibling:jar:sources" -DoutputDirectory=$out/sources/$name >>$out/copy.log 2>&1
+  done
   jar=$(ls $out/jars/$name/*.jar | head -1)
   mkdir -p $out/packages && (cd $out/packages && for s in $out/sources/$name/*.jar; do [ -f "$s" ] && jar xf "$s"; done; rm -rf META-INF)
   jar tf "$jar" | grep '\.class$' | grep -v -e '\$' -e 'module-info' -e 'package-info' | sed 's/\.class$//' | tr / . > $out/classes_$name.txt

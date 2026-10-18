@@ -73,11 +73,11 @@ class InstalledPackageView(RepoScopedFileTools):
 
     @tool_guard
     def grep_installed_packages(self, pattern: str, directory: str = "", max_results: int = 50) -> dict:
-        """Regex search in the Python files of the installed target libraries, with 2 lines of context."""
+        """Regex search in the source files (.py, .pyi, .java) of the installed target libraries, with 2 lines of context."""
         resolved = self.resolve(directory or ".")
         if resolved is None:
             return self._outside(directory)
-        return filesystem.grep_pattern(pattern, str(resolved), [".py", ".pyi"], 2, max_results)
+        return filesystem.grep_pattern(pattern, str(resolved), [".py", ".pyi", ".java"], 2, max_results)
 
     def tools(self, *names: str) -> list[StructuredTool]:
         top_level = ", ".join(sorted(f"{p.name}/" for p in self.root.iterdir() if p.is_dir()))

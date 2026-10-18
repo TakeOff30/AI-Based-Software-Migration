@@ -39,6 +39,17 @@ def test_the_view_lists_reads_and_greps_the_installed_files(view_root):
     assert found["status"] == "success" and found["total_matches"] == 1
 
 
+def test_grep_searches_the_java_sources_of_a_maven_target(view_root):
+    # dolphinscheduler pilot 3: grep for ALLOW_TRAILING_COMMA searched only .py files and found nothing.
+    feature = view_root / "com" / "fasterxml" / "jackson" / "core" / "json" / "JsonReadFeature.java"
+    feature.parent.mkdir(parents=True)
+    feature.write_text("public enum JsonReadFeature {\n    ALLOW_TRAILING_COMMA(false, JsonParser.Feature.ALLOW_TRAILING_COMMA),\n}\n")
+
+    found = InstalledPackageView(view_root).grep_installed_packages("ALLOW_TRAILING_COMMA")
+
+    assert found["total_matches"] == 1
+
+
 def test_a_read_returns_a_bounded_window(view_root):
     read = InstalledPackageView(view_root).read_installed_package_file("any_llm/api.py")
 

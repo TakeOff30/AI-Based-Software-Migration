@@ -126,9 +126,20 @@ where it is defined), signatures cut at 160 characters, and without private modu
 module only imports (`typing.Callable`), and methods inherited from outside the library or present
 on more than four classes.
 
+A Maven target is read by `MavenImage(image, tree, modules)` instead (`inspect_maven.sh` in the subject
+image, the tree mounted read-only, network on): the version from `mvn dependency:tree` of the scope
+modules, the public surface from `javap` on the jar, and as the package view the unpacked sources jars of
+the target and of every other compile or runtime artifact of the target's groupId in that tree. A library's
+API often spans the artifacts of its group: jackson-databind's `ObjectMapper` takes
+`JsonParser.Feature.ALLOW_TRAILING_COMMA` and `TypeReference` from jackson-core and `@JsonProperty` from
+jackson-annotations. Other compile dependencies stay out: gson 2.14.0's only one is error_prone_annotations
+(static-analysis markers, no API the code calls), and a target like okhttp would bring all of
+kotlin-stdlib. The surface (`javap`) still lists only the requested artifact.
+
 `InstalledPackageView(root)` is the read-only view of the copied files: `list_installed_package`,
 `read_installed_package_file` (at most 400 lines, rendered as plain text like `read_file`) and
-`grep_installed_packages` (`.py`/`.pyi`), each refusing paths outside the view
+`grep_installed_packages` (`.py`/`.pyi`/`.java`; before 2026-10-18 `.py`/`.pyi` only, so every grep in a
+Maven target's sources found nothing), each refusing paths outside the view
 (`outside_installed_packages`). `register_installed_packages(repo_root, view_root)` offers it to
 the agents of that repository; `installed_package_tools(repo_root)` returns its tools or none.
 `StagedWorkspace.tools()` appends them to the fixer's tools, and `invoke_patch_reviewer` to the
