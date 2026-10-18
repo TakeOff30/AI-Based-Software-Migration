@@ -1306,13 +1306,15 @@ def test_invoke_fixer_tells_the_orchestrator_that_the_round_hit_its_call_cap(mon
             self.capped = capped
 
         def invoke(self, *_args, **_kwargs):
+            board.llm_calls += 54  # 6 of the 60 are held back for a repair turn that did not run
             batch = ProposedPatchBatch(patches=[patch], wave_id=1, fixer_summary="Migrated 1 file(s)")
             return {"structured_response": batch, "round_cap_hit": self.capped}
 
     monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(True))
-    capped = invoke_fixer(board, tracker, round_call_cap=54)
+    capped = invoke_fixer(board, tracker, round_call_cap=60)
     assert capped["round_capped"] is True
-    assert "54" in capped["round_cap_note"] and "run_fixer" in capped["round_cap_note"]
+    assert "used 54 of its 60 model calls" in capped["round_cap_note"]
+    assert "run_fixer" in capped["round_cap_note"]
 
     monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(False))
     assert invoke_fixer(board, tracker, round_call_cap=54)["round_capped"] is False

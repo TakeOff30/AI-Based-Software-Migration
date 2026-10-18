@@ -400,6 +400,7 @@ def invoke_fixer(
     `round_call_cap` bounds the round's model calls; the fixer is told the number and ends with edits.
     """
     graph = compile_fixer_graph(tracker)
+    calls_before = board.llm_calls
     config = _invoke_config(
         tracker,
         recursion_limit=_recursion_limit("CODE_MIGRATOR_RECURSION_LIMIT", 40),
@@ -433,8 +434,9 @@ def invoke_fixer(
     }
     if response["round_capped"]:
         response["round_cap_note"] = (
-            f"The round used all {round_call_cap} model calls it was allowed and stopped, possibly in the "
-            "middle of its edits: files it had still to change are not in this batch. Review this batch, "
+            f"The round used {board.llm_calls - calls_before} of its {round_call_cap} model calls and was "
+            "stopped by the cap, possibly in the middle of its edits: files it had still to change are not "
+            "in this batch. Review this batch, "
             "then run_fixer again for the rest."
         )
     if not merged.patches:

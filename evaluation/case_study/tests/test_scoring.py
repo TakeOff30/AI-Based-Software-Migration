@@ -91,6 +91,14 @@ def test_manifest_sites_expand_ranges() -> None:
     assert manifest_sites([{"file": "a.py", "line_start": 3, "line_end": 5}]) == {("a.py", 3), ("a.py", 4), ("a.py", 5)}
 
 
+def test_parse_test_counts_reads_the_suite_not_the_oracle_before_it() -> None:
+    """dspy's baseline: the oracle errors, then the suite stops loading conftest and prints no summary."""
+    output = ("=== oracle: its own test process ===\n1 error in 0.28s\n=== project test suite ===\n"
+              "ImportError while loading conftest '/app/tests/conftest.py'.\n")
+
+    assert parse_test_counts(output, "pypi").model_dump() == {"total": 0, "passed": 0, "failed": 0}
+
+
 def test_parse_test_counts_pytest_and_surefire() -> None:
     assert parse_test_counts("=== 12 passed, 2 failed in 1.2s ===", "pypi").model_dump() == {"total": 14, "passed": 12, "failed": 2}
     surefire = "Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\nResults:\nTests run: 40, Failures: 1, Errors: 2, Skipped: 3"

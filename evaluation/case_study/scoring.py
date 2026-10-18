@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from unidiff import PatchSet
 
 from evaluation.metrics import _extract_edits
+from graph.test_feedback import SUITE_SECTION_START
 from models.testing import TestEditRecord
 from utils.source_paths import is_production_source_file, is_test_path
 
@@ -239,7 +240,10 @@ def parse_test_counts(raw_output: str, ecosystem: str) -> TestCounts:
     the last match is that summary, which is what MigrationBench's invariance
     check compares.
     """
-    tail = (raw_output or "")[-32_000:]
+    text = raw_output or ""
+    if SUITE_SECTION_START in text:
+        text = text.rsplit(SUITE_SECTION_START, 1)[1]
+    tail = text[-32_000:]
     if ecosystem == "maven":
         matches = _SUREFIRE.findall(tail)
         if not matches:
