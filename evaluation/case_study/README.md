@@ -412,7 +412,9 @@ baseline tests in the subject image             -> baseline_tests.txt, as for th
 image = the study's subject image + the pinned CLI  (gemini_cli/Dockerfile; tag <subject image>_gemini_cli)
 gemini -p <task> -m <model> --yolo --sandbox=false -o stream-json
                                                   named container, target mounted at the workdir
-    test command = harness wrapper: the test-edit verdicts first, then the suite under `timeout 900`
+    test command = harness wrapper: no test runs in the CLI's container; the harness runs the pipeline's
+    round test command on the host (fresh subject container, oracle included) and returns the
+    test-edit verdicts and the output; the CLI image has no /opt/case_study/oracle
 timeout -> docker kill the container               termination `cli_timeout` (not rerun)
 finally: trace, test rounds, test edits through TestEditGate
 declared tools must not include invoke_agent, activate_skill, enter_plan_mode, else harness_error
@@ -450,7 +452,10 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
   off: every shell output is marked untrusted, and a later command is denied ("Tool execution denied
   by policy.") when one of its flags, a flag's value or a path-like token appeared in an earlier
   output (`| tail -n 50` after a "50", `pytest tests/x.py` after pytest printed that path). Command
-  substitution (`$()`, backticks) is always blocked. These limits are part of the CLI as shipped.
+  substitution (`$()`, backticks) is always blocked. These limits are part of the CLI as shipped (decided
+  2026-10-18: no patch of the CLI). A smoke run reproduced it: `echo 50`, then `seq 1 100 | tail -n 50`
+  was denied. Each run records how often it happened (`shell_refusals` in `harness_metadata.json`:
+  count, per kind, the first 20 commands).
 - **Sandbox.** `--sandbox=false`. The telemetry field `sandbox_enabled` still reads true: it reports
   whether a sandbox configuration object exists, not whether one ran.
 - **Instruction files.** The CLI loads every `GEMINI.md` it finds, searching up from the working
@@ -468,23 +473,28 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
   the CLI's own totals; when they exceed the records (a call cut off at exit is never written), the
   difference becomes one `unlogged` record. Without session log and telemetry the totals become one
   `aggregate` record.
-- **Test edits.** The CLI can edit any file. The test command it is given is a wrapper
-  (`/opt/case_study_cli/run_tests.sh`, mounted read-only): it asks the harness, through a folder
-  mounted at `/tmp/case_study_checks`, to check every changed test file with the same `TestEditGate`
-  without applying anything, prints the verdicts, then runs the suite under `timeout 900`. After the
+- **Tests and the oracle.** The CLI's image has no `/opt/case_study/oracle`: with it, the CLI's shell
+  could read the source of the tests that decide success, which the pipeline's agents never see. The
+  test command the CLI is given is a wrapper (`/opt/case_study_cli/run_tests.sh`, mounted read-only)
+  that runs no test itself. Through a folder mounted at `/tmp/case_study_checks` it asks the harness
+  (`TestRequestService`), which checks every changed test file with the same `TestEditGate` without
+  applying anything and runs the pipeline's round test command on the host: a fresh subject container
+  on the current tree, oracle included, under the subject's `test_timeout_s`. The wrapper prints the
+  verdicts and the output and exits with the tests' exit code. Both arms therefore see the same test
+  output from the same command, and a package the CLI installs in its own shell does not reach the
+  tests, as it does not for the pipeline (the task says so). Each test run is a test round
+  (`test_round<k>.txt` holds its whole output, `test_rounds` in `run.json`).
+- **Test edits.** The CLI can edit any file. After the
   run, every test file changed since the baseline commit (also when the CLI committed it) goes
   through the gate: oracle-safe harness edits stay, the rest are restored, a deleted test file is
   restored and recorded as rejected, and a changed binary test file is compared as bytes and restored.
-  Each run of the wrapper is a test round (`test_round<k>.txt`, `test_rounds` in `run.json`).
 - **What does not apply.** No manifest, so manifest recall and the manifest/migrator attribution
   are pipeline-only. The CLI makes no test claim, so `pipeline_tests_passed` is always false; the
   oracle run decides "tests pass" for both arms.
-- **Open parity item.** The oracle is baked into the image at `/opt/case_study/oracle`, so the CLI's
-  shell can read its source; the pipeline's agents see only its failure output.
 - **Run folder extras:** `gemini_cli/` holds the task, settings, policy, the test wrapper, `checks/`,
   `stream.jsonl`, `stderr.txt`, the telemetry file, the session logs and `harness_metadata.json`
   (CLI version from `gemini --version`, image id, baseline commit, declared tools, observed sampling,
-  policy hash, number of in-run test-edit checks).
+  policy hash, test runs, shell refusals).
 
 ### Smoke tests
 

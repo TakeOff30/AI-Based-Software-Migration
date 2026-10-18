@@ -10,3 +10,6 @@ FROM ${BASE}
 COPY --from=cli /usr/local/bin/node /usr/local/bin/node
 COPY --from=cli /usr/local/lib/node_modules/@google/gemini-cli /opt/gemini-cli
 RUN ln -s /opt/gemini-cli/bundle/gemini.js /usr/local/bin/gemini && chmod -R a+rX /opt/gemini-cli
+# The CLI's tests run on the host in the subject image (gemini_cli.TestRequestService); here the oracle
+# source would only let the agent read the tests that decide success, which the pipeline cannot.
+RUN rm -rf /opt/case_study/oracle

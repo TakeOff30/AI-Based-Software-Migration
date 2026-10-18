@@ -7,9 +7,11 @@ plugged in through `RunnerSettings.pipeline`:
 baseline tests in the subject image                -> on_update("baseline_tests", ...)
 image = the study's subject image + pinned CLI       (gemini_cli/Dockerfile), its version and image id recorded
 gemini -p <task> --yolo --sandbox=false -o stream-json   in a named container, settings and policy below
-    the task names a wrapper test command: it first asks the harness to check the changed test files
-    (the same TestEditGate, without applying anything) and prints the verdicts, then runs the suite
-    under `timeout 900`
+    the task names a wrapper test command that runs no test in the CLI's container: it asks the harness,
+    which checks the changed test files (the same TestEditGate, without applying anything) and runs the
+    pipeline's round test command on the host, in a fresh subject container on the current tree; the
+    wrapper prints the verdicts and the output and exits with the tests' exit code
+the CLI image has no /opt/case_study/oracle: the CLI sees the oracle's output, never its source
 timeout -> docker kill the container; the run ends as `cli_timeout`
 finally: trace records, test rounds, test edits through TestEditGate (whatever the exit)
 llm_call records: main-agent calls from the session log (deduplicated by message id, thinking counted
@@ -35,7 +37,7 @@ import os
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 from uuid import uuid4
@@ -69,12 +71,15 @@ TOOL_DEFINITIONS_ATTRIBUTE = "gen_ai.tool.definitions"
 GEMINI_HOME = "/tmp/.gemini"
 #: Tools 0.63.0 declares although subagents and skills are off: a subagent, a skill loader, plan mode.
 EXCLUDED_TOOLS = ("invoke_agent", "activate_skill", "enter_plan_mode")
-#: Read-only harness scripts inside the container, and the folder they exchange test-edit checks through.
+#: Read-only harness scripts inside the container, and the folder the test wrapper exchanges requests through.
 HARNESS_DIR = "/opt/case_study_cli"
 CHECKS_DIR = "/tmp/case_study_checks"
 TEST_WRAPPER = f"{HARNESS_DIR}/run_tests.sh"
-#: Seconds one test run of the CLI may take, as the pipeline's test rounds (`test_timeout_s` of dspy).
-TEST_RUN_TIMEOUT_S = 900
+#: Seconds the wrapper waits on top of the test timeout (the install before the tests).
+WRAPPER_WAIT_MARGIN_S = 300
+#: Messages of a shell command the CLI refused: its taint check, and its command-substitution block.
+DENIED_BY_POLICY = "Tool execution denied by policy"
+COMMAND_SUBSTITUTION = "Command injection detected"
 POLICY_FILE = "case_study.toml"
 POLICY = """# Frozen for the case study: shell commands, redirection included, run without asking under yolo.
 [[rule]]
@@ -86,16 +91,17 @@ allowRedirection = true
 """
 
 
-def test_wrapper_script(test_command: str, timeout_s: int = TEST_RUN_TIMEOUT_S) -> str:
-    """The test command the CLI is given: the harness's test-edit verdicts first, then the suite, time-capped."""
-    return f"""# Case-study harness: checks your changed test files, then runs the tests.
-id=$(date +%s%N)
+def test_wrapper_script(*, wait_s: int) -> str:
+    """The test command the CLI is given: the harness runs the tests outside the CLI's container."""
+    return f"""# Case-study harness: the tests run in a fresh container on this tree, not in this shell.
+id=$(date +%s%N)-$$
 mkdir -p {CHECKS_DIR}/requests {CHECKS_DIR}/responses
 touch {CHECKS_DIR}/requests/$id
 i=0
-while [ ! -f {CHECKS_DIR}/responses/$id ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
-cat {CHECKS_DIR}/responses/$id 2>/dev/null
-timeout {timeout_s} {test_command} "$@"
+while [ ! -f {CHECKS_DIR}/responses/$id.exit ] && [ $i -lt {wait_s * 2} ]; do sleep 0.5; i=$((i+1)); done
+if [ ! -f {CHECKS_DIR}/responses/$id.exit ]; then echo "the harness did not answer within {wait_s}s"; exit 3; fi
+cat {CHECKS_DIR}/responses/$id.out
+exit $(cat {CHECKS_DIR}/responses/$id.exit)
 """
 
 
@@ -116,9 +122,11 @@ def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str)
         "ask a question; stop when the migration is done or you cannot make further progress.",
         f"{statement} The project's dependencies have already been changed:\n{json.dumps(facts, indent=2)}",
         f"Change production code under: {scope}.",
-        f"Run the test suite with: {test_command}\nIt currently fails; the end of its output:\n{baseline_tail}",
+        f"Run the test suite with: {test_command}\nIt runs the tests in a fresh container on your working tree, so "
+        "packages you install in your own shell do not reach them. It currently fails; the end of its output:\n"
+        f"{baseline_tail}",
         f"Test files: {test_rule} Test-file edits that break this rule are reverted after the run; the test "
-        "command prints the harness's verdict on each changed test file before the tests run.",
+        "command prints the harness's verdict on each changed test file before the test output.",
         "The migration is done when no use of the replaced libraries remains in that code and the test suite passes.",
     ])
 
@@ -182,18 +190,29 @@ def trace_records(stream_lines: Iterable[str], telemetry_text: str, session_text
     return calls + records
 
 
-def test_rounds(events: list[dict[str, Any]]) -> list[tuple[str | None, str]]:
-    """(started_at, output) of every shell call that ran the test wrapper, in order."""
-    uses = {
-        e.get("tool_id"): e for e in events
-        if e.get("type") == "tool_use" and e.get("tool_name") == "run_shell_command"
-        and TEST_WRAPPER in str((e.get("parameters") or {}).get("command") or "")
+def shell_refusals(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shell commands the CLI itself refused: its taint check ("denied by policy") and its command-substitution block."""
+    commands = {
+        e.get("tool_id"): str((e.get("parameters") or {}).get("command") or "")
+        for e in events if e.get("type") == "tool_use" and e.get("tool_name") == "run_shell_command"
     }
-    return [
-        (uses[e.get("tool_id")].get("timestamp"), str(e.get("output") or ""))
-        for e in events
-        if e.get("type") == "tool_result" and e.get("tool_id") in uses
-    ]
+    denied: list[str] = []
+    substitution: list[str] = []
+    for event in events:
+        if event.get("type") != "tool_result" or event.get("tool_id") not in commands or event.get("status") != "error":
+            continue
+        message = str((event.get("error") or {}).get("message") or "")
+        if DENIED_BY_POLICY in message:
+            denied.append(commands[event["tool_id"]])
+        elif COMMAND_SUBSTITUTION in message:
+            substitution.append(commands[event["tool_id"]])
+    refused = [c for c in commands.values() if c in denied or c in substitution]
+    return {
+        "count": len(denied) + len(substitution),
+        "denied_by_policy": len(denied),
+        "command_substitution": len(substitution),
+        "commands": refused[:20],
+    }
 
 
 def declared_tools(telemetry_text: str) -> set[str]:
@@ -289,19 +308,24 @@ def check_test_edits(spec: MigrationSpec, baseline: str) -> str:
     )
 
 
-class TestEditCheckService:
-    """Answers the test wrapper's requests from inside the container with `check_test_edits`."""
+class TestRequestService:
+    """Answers the test wrapper from inside the CLI's container: the test-edit verdicts, then the round's tests.
+
+    The tests run here, on the host, with the pipeline's round test command, so they run in a fresh subject
+    container that holds the oracle while the CLI's own container does not.
+    """
 
     __test__ = False
 
-    def __init__(self, spec: MigrationSpec, baseline: str, exchange: Path, *, interval_s: float = 0.2) -> None:
+    def __init__(self, spec: MigrationSpec, baseline: str, exchange: Path, *, interval_s: float = 0.5) -> None:
         self._spec, self._baseline, self._interval = spec, baseline, interval_s
         self._requests, self._responses = exchange / "requests", exchange / "responses"
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
-        self.checks = 0
+        #: (started_at, whole test output) of every test run, in order.
+        self.rounds: list[tuple[str, str]] = []
 
-    def __enter__(self) -> "TestEditCheckService":
+    def __enter__(self) -> "TestRequestService":
         self._requests.mkdir(parents=True, exist_ok=True)
         self._responses.mkdir(parents=True, exist_ok=True)
         self._thread.start()
@@ -309,18 +333,32 @@ class TestEditCheckService:
 
     def __exit__(self, *exc: Any) -> None:
         self._stop.set()
-        self._thread.join(timeout=10)
+        self._thread.join(timeout=self._spec.test_timeout_s + WRAPPER_WAIT_MARGIN_S)
 
     def _serve(self) -> None:
         while not self._stop.wait(self._interval):
             for request in sorted(self._requests.iterdir()):
-                try:
-                    report = check_test_edits(self._spec, self._baseline)
-                except Exception as exc:  # a failed check must not hang the CLI's test run
-                    report = f"=== test-edit check failed: {type(exc).__name__}: {exc} ===\n"
-                (self._responses / request.name).write_text(report, encoding="utf-8")
+                output, exit_code = self._answer()
+                (self._responses / f"{request.name}.out").write_text(output, encoding="utf-8")
+                # Written last: the wrapper waits for this file.
+                (self._responses / f"{request.name}.exit").write_text(str(exit_code), encoding="utf-8")
                 request.unlink(missing_ok=True)
-                self.checks += 1
+
+    def _answer(self) -> tuple[str, int]:
+        try:
+            report = check_test_edits(self._spec, self._baseline)
+        except Exception as exc:  # a failed check must not stop the CLI's test run
+            report = f"=== test-edit check failed: {type(exc).__name__}: {exc} ===\n"
+        started_at = datetime.now(timezone.utc).isoformat()
+        result = execution.run_tests(
+            self._spec.round_test_command or self._spec.test_command, str(self._spec.target_repo_path),
+            timeout_seconds=self._spec.test_timeout_s, truncate_tail_lines=None,
+        )
+        output = str(result.get("raw_output") or result.get("message") or "")
+        self.rounds.append((started_at, output))
+        code = int(result.get("exit_code") or 1)
+        # A timed-out run reports -1, which `exit` in sh cannot take.
+        return report + output, 0 if result.get("passed") else (code if 1 <= code <= 255 else 1)
 
 
 class GeminiCliHarness:
@@ -354,21 +392,22 @@ class GeminiCliHarness:
         image = self._build_image(spec.environment_image)
         metadata = {"cli_version": self._cli_version(image), "image_id": _image_id(image), "baseline_sha": baseline_sha}
         exit_code, stream, timed_out, test_edits = None, [], False, []
+        service = TestRequestService(spec, baseline_sha, artifacts / "checks")
         try:
             task = render_task(spec, test_command=f"sh {TEST_WRAPPER}", baseline_output=baseline_output)
-            with TestEditCheckService(spec, baseline_sha, artifacts / "checks") as checks:
+            with service:
                 exit_code, stream, timed_out = self._run_cli(spec, artifacts, image, task)
-            metadata["in_run_test_edit_checks"] = checks.checks
         finally:
             subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
             telemetry = _read(artifacts / "telemetry.log")
             records = trace_records(stream, telemetry, _session_log(artifacts))
             for record in records:
                 recorder.record({"iteration": 0, "step": None, **record})
-            self._record_test_rounds(recorder, _stream_events(stream))
+            self._record_test_rounds(recorder, service.rounds)
             test_edits = keep_oracle_safe_test_edits(spec, baseline_sha)
             metadata.update(declared_tools=sorted(declared_tools(telemetry)), sampling=observed_sampling(telemetry),
-                            policy_sha256=_sha256(artifacts / "policies" / POLICY_FILE))
+                            policy_sha256=_sha256(artifacts / "policies" / POLICY_FILE), test_runs=len(service.rounds),
+                            shell_refusals=shell_refusals(_stream_events(stream)))
             (artifacts / "harness_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         check_declared_tools(set(metadata["declared_tools"]))
         calls = [r for r in records if r["kind"] == "llm_call"]
@@ -408,7 +447,8 @@ class GeminiCliHarness:
         (artifacts / "task.txt").write_text(task, encoding="utf-8")
         harness = artifacts / "harness"
         harness.mkdir(exist_ok=True)
-        (harness / "run_tests.sh").write_text(test_wrapper_script(self._subject.build.test_command), encoding="utf-8")
+        wait_s = self._subject.build.test_timeout_s + WRAPPER_WAIT_MARGIN_S
+        (harness / "run_tests.sh").write_text(test_wrapper_script(wait_s=wait_s), encoding="utf-8")
         return harness
 
     def _run_cli(self, spec: MigrationSpec, artifacts: Path, image: str, task: str) -> tuple[int | None, list[str], bool]:
@@ -437,8 +477,8 @@ class GeminiCliHarness:
         return (None if timed_out else process.returncode), stdout.splitlines(), timed_out
 
     @staticmethod
-    def _record_test_rounds(recorder: TraceRecorder, events: list[dict[str, Any]]) -> None:
-        for number, (started_at, output) in enumerate(test_rounds(events), start=1):
+    def _record_test_rounds(recorder: TraceRecorder, rounds: list[tuple[str, str]]) -> None:
+        for number, (started_at, output) in enumerate(rounds, start=1):
             recorder.write_test_round(number, output)
             recorder.record({"kind": "test_round", "iteration": 0, "started_at": started_at,
                              "output_tail": output[-1500:]})

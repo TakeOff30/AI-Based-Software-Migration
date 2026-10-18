@@ -245,20 +245,66 @@ def test_llm_calls_come_from_the_session_log_deduplicated_with_latency_from_tele
     assert helper["tokens_in"] == 500
 
 
-def test_each_run_of_the_test_wrapper_is_a_test_round():
-    from evaluation.case_study.gemini_cli import TEST_WRAPPER, test_rounds
+def _request(exchange: Path, request_id: str) -> tuple[str, str]:
+    """What the wrapper does inside the container: drop a request, wait for the output and the exit code."""
+    import time
+
+    (exchange / "requests" / request_id).touch()
+    for _ in range(100):
+        if (exchange / "responses" / f"{request_id}.exit").is_file():
+            return ((exchange / "responses" / f"{request_id}.out").read_text(),
+                    (exchange / "responses" / f"{request_id}.exit").read_text().strip())
+        time.sleep(0.05)
+    raise AssertionError("no response")
+
+
+def test_the_cli_tests_run_on_the_host_with_the_pipelines_round_command(repos: tuple[Path, Path], tmp_path: Path):
+    from evaluation.case_study.gemini_cli import TestRequestService
+
+    source, target = repos
+    baseline = subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True).stdout.strip()
+    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(update={
+        "test_edit_policy": "harness_only",
+        "test_command": "echo whole-suite",
+        "round_test_command": "echo round-suite; echo '1 failed, 3 passed in 1s'; exit 1",
+    })
+    (target / "tests" / "test_oracle.py").write_text(ORACLE_EDIT)
+
+    with TestRequestService(spec, baseline, tmp_path / "exchange", interval_s=0.01) as service:
+        output, exit_code = _request(tmp_path / "exchange", "r1")
+
+    assert "tests/test_oracle.py: refused" in output and "round-suite" in output and "whole-suite" not in output
+    assert exit_code == "1"
+    [(started_at, recorded)] = service.rounds
+    assert started_at and "1 failed, 3 passed" in recorded and "test-edit check" not in recorded
+
+
+def test_the_cli_image_holds_no_oracle_and_the_wrapper_runs_no_test_itself():
+    from evaluation.case_study.gemini_cli import DOCKERFILE, test_wrapper_script
+
+    assert "rm -rf /opt/case_study/oracle" in DOCKERFILE.read_text()
+    wrapper = test_wrapper_script(wait_s=1020)
+    assert "run_tests.sh" not in wrapper and "pytest" not in wrapper and "exit $(cat" in wrapper
+
+
+def test_shell_commands_the_cli_refused_are_counted():
+    from evaluation.case_study.gemini_cli import shell_refusals
 
     events = [
-        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "a", "timestamp": "2026-10-17T10:00:00Z",
-         "parameters": {"command": f"sh {TEST_WRAPPER} 2>&1 | tail -n 40"}},
-        {"type": "tool_result", "tool_id": "a", "status": "success", "output": "3 failed, 10 passed in 2s"},
-        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "b", "parameters": {"command": "ls"}},
-        {"type": "tool_result", "tool_id": "b", "status": "success", "output": "a b"},
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "a", "parameters": {"command": "seq 100 | tail -n 50"}},
+        {"type": "tool_result", "tool_id": "a", "status": "error",
+         "error": {"type": "policy", "message": "Tool execution denied by policy."}},
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "b", "parameters": {"command": "echo $(id)"}},
+        {"type": "tool_result", "tool_id": "b", "status": "error",
+         "error": {"message": "Command injection detected: command substitution syntax ($(), backticks, <() or >()) found"}},
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "c", "parameters": {"command": "false"}},
+        {"type": "tool_result", "tool_id": "c", "status": "error", "error": {"message": "Exit code 1"}},
     ]
 
-    [(started, output)] = test_rounds(events)
-
-    assert started == "2026-10-17T10:00:00Z" and output == "3 failed, 10 passed in 2s"
+    assert shell_refusals(events) == {
+        "count": 2, "denied_by_policy": 1, "command_substitution": 1,
+        "commands": ["seq 100 | tail -n 50", "echo $(id)"],
+    }
 
 
 def test_a_changed_binary_test_file_is_compared_as_bytes_and_restored(repos: tuple[Path, Path]):
