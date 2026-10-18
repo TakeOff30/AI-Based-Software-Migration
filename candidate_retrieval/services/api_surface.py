@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -233,7 +234,7 @@ def _javap_surface(jar_path: Path, class_names: list[str], timeout: float) -> di
 
 
 def parse_javap(output: str) -> dict[str, dict]:
-    """Turn `javap -public` output into `{dotted.Type.member: {...}}`."""
+    """Turn `javap -public` output into `{dotted.Type.member: {...}}`, methods and fields."""
     surface: dict[str, dict] = {}
     current_type: str | None = None
 
@@ -259,6 +260,8 @@ def parse_javap(output: str) -> dict[str, dict]:
                 "kind": "method",
                 "parameters": parameters,
             }
+        elif field := _field_name(line):
+            surface[f"{current_type}.{field}"] = {"kind": "attribute", "parameters": []}
     return surface
 
 
@@ -268,6 +271,17 @@ def _type_name(line: str) -> str | None:
         declaration = declaration.split(separator)[0]
     tokens = declaration.split()
     return tokens[-1].split("<")[0] if tokens else None
+
+
+_JAVA_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+
+
+def _field_name(line: str) -> str | None:
+    """`public static final int DEFAULT_TIMEOUT` declares a field; `static {}` declares none."""
+    if "(" in line:
+        return None
+    name = line.split()[-1]
+    return name if _JAVA_IDENTIFIER.fullmatch(name) else None
 
 
 def _member_signature(line: str, current_type: str) -> tuple[str | None, list[str]]:

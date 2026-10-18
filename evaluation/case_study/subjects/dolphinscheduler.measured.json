@@ -1,10 +1,10 @@
 {
   "subject_id": "dolphinscheduler",
   "files_total": 480,
-  "r_size": 113,
-  "files_in_r": 16,
-  "api_breadth": 13,
-  "r_direct": 113,
-  "inputs_sha256": "5aaefed75cfc494c392dd0f2b2d4ce09cbb671634f1027e8dea6b4e1663961e2",
-  "measured_at": "2026-10-18T07:36:06.968083+00:00"
+  "r_size": 135,
+  "files_in_r": 18,
+  "api_breadth": 19,
+  "r_direct": 135,
+  "inputs_sha256": "65c3908cee81b1097374c27868a920936830f769115891d155757503358d1db6",
+  "measured_at": "2026-10-18T09:17:57.892675+00:00"
 }

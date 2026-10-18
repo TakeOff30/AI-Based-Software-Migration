@@ -12,18 +12,13 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
-from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
 from utils.code_retrieval import PrefixSelector
 from utils.source_paths import is_production_source_file
 
 from .scoring import UsageRow, required_sites, rows_from_codeql
-from .subject import Subject, SubjectMeasurement
+from .subject import Subject, SubjectMeasurement, ecosystem_object
 
 _ROW_FIELDS = ("file", "line_start", "line_end", "member", "direct")
-
-
-def ecosystem_object(name: str) -> Ecosystem:
-    return MavenEcosystem() if name == "maven" else PyPIEcosystem()
 
 
 def count_source_files(repo_root: Path, ecosystem: str) -> int:

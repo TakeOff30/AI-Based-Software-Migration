@@ -292,7 +292,7 @@ fastjson (R_post holds 102 and 79 sites against 105 and 82 missed in pilots 1 an
 subject  = load(subjects/<id>.toml)
 untouched = git archive of base_commit from a full clone           # cached by hash(repo, commit)
 source    = untouched + setup patches, one commit                  # cached by hash(repo, commit, patches)
-R_pre, measured   = codeql(source), recomputed when hash(source, outgoing, scope) changes
+R_pre, measured   = codeql(source), recomputed when hash(source, outgoing, scope, query) changes
 reference_tests   = suite on the untouched environment, by node id  # recomputed when its inputs change
 tier     = assign_tier(files_total(source), |R_pre|, study.tier_thresholds)
 
@@ -380,23 +380,21 @@ dolphinscheduler's 9 fastjson test files, the gate accepts 7; it rejects `JSONUt
 test, changed inputs: Jackson refuses the trailing comma fastjson accepted) and `HttpUtilsTest` (a
 changed assert), which are oracle changes.
 
-**R counts calls only (open; the change belongs to candidate retrieval).** The Java query
+**R counts annotations, type uses and field accesses, not only calls.** The Java query
 (`candidate_retrieval/ecosystems/maven.py`, used by `measure.py` for R_pre/R_post and by
-`graph/codeql_code_reviewer.py` for the manifest) selects `Call`s into the library's packages. It leaves
-out annotations (`@JSONField`, `@JSONType`), type uses (`JSONObject` in a declaration or signature) and
-static fields (`SerializerFeature.SortField`). Each of those lines stops compiling once the dependency
-leaves the pom, so it is a required edit; `@JSONType(orders = ...)` also sets the JSON field order. Run in
-the case-study image on dolphinscheduler's untouched tree (2026-10-18), a query that adds
-`Annotation`, `TypeAccess` (not as the qualifier of a call or field access) and `FieldAccess` rows gives
-135 sites in 18 files instead of 113 in 16: +10 annotation sites, all in `ResourceComponent.java`, which
-has no call and so was in neither R nor the manifest (the fixer met it as 24 compile errors in pilot 3's
-round 2), and +12 type uses, two of them the only lines of `ProcessAddTaskParam.java`. The gap also
-reaches `outgoing_removed`: a tree that keeps only annotations and types of the library (with the
-dependency declared again) has no residual call and scores as removed. The proposed query, its member
-names and the follow-ups (the measurement key must include the query, or R_pre is not recomputed;
-type rows should not count toward `api_breadth`, which went from 13 to 21) are in
-`notes/t1c_r_annotations.md`. Until candidate retrieval changes, dolphinscheduler's |R| = 113 understates
-the edit by 22 of 135 sites.
+`graph/codeql_code_reviewer.py` for the manifest) selected only `Call`s into the library's packages until
+2026-10-18. It left out annotations (`@JSONField`, `@JSONType`), type uses (`JSONObject` in a declaration
+or signature) and static fields (`SerializerFeature.SortField`). Each of those lines stops compiling once
+the dependency leaves the pom, so it is a required edit; `@JSONType(orders = ...)` also sets the JSON
+field order. The query now also selects `Annotation`s, `TypeAccess`es that do not qualify a call or field
+access, and `FieldAccess`es, names types by their source declaration (one `TypeReference`, not one per
+type argument), and keeps only rows in `.java` files. Re-measured (study `t1c-ds-measure-r135`), R_pre
+went from 113 sites in 16 files to 135 in 18: +10 annotation sites, all in `ResourceComponent.java`,
+which has no call and so was in neither R nor the manifest (the fixer met it as 24 compile errors in
+pilot 3's round 2), and +12 type uses, two of them the only lines of `ProcessAddTaskParam.java`. The tier
+stays medium. Pilots 1-3 ran against the old R and manifest. `api_breadth` went from 13 to 19 because it
+counts every member; the query reports each row's kind (`useKind`), but `R_pre.csv` does not keep it yet,
+so call members alone are not counted. Details in `notes/t1c_r_annotations.md`.
 
 The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
 located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`

@@ -13,7 +13,7 @@ from candidate_retrieval.ecosystems.base import (
 
 _QUERY_TEMPLATE = """/**
  * @name Extract Java Library Usage Dynamically
- * @description Finds all calls into types declared in dynamically injected packages.
+ * @description Finds all calls, annotations, type uses and field accesses into types declared in dynamically injected packages.
  * @kind table
  * @id java/extract-dynamic-library-api
  */
@@ -29,18 +29,47 @@ predicate targetPackage(string pkg) {{
   {package_conditions}
 }}
 
-from Call call, Callable callee, RefType declaring, string member, Location loc
+// Source declarations, so `TypeReference<Map<String, X>>` is named `TypeReference` as javap names it.
+from Top use, RefType declaring, string member, string kind, Location loc
 where
-  callee = call.getCallee() and
-  declaring = callee.getDeclaringType() and
+  (
+    exists(Callable callee |
+      kind = "call" and
+      callee = use.(Call).getCallee().getSourceDeclaration() and
+      declaring = callee.getDeclaringType() and
+      member = declaring.getName() + "." + callee.getName())
+    or
+    exists(Annotation annotation |
+      kind = "annotation" and
+      use = annotation and
+      declaring = annotation.getType().getSourceDeclaration() and
+      member = declaring.getName())
+    or
+    exists(TypeAccess access |
+      kind = "type" and
+      use = access and
+      declaring = access.getType().(RefType).getSourceDeclaration() and
+      member = declaring.getName() and
+      not exists(MethodCall c | c.getQualifier() = access) and
+      not exists(FieldAccess f | f.getQualifier() = access))
+    or
+    exists(FieldAccess access, Field field |
+      kind = "field" and
+      use = access and
+      field = access.getField() and
+      declaring = field.getDeclaringType().getSourceDeclaration() and
+      member = declaring.getName() + "." + field.getName())
+  ) and
   targetPackage(declaring.getPackage().getName()) and
-  member = declaring.getName() + "." + callee.getName() and
-  loc = call.getLocation()
+  loc = use.getLocation() and
+  // Buildless extraction puts a constant inside an annotation in a phantom `.class` file at line 0.
+  loc.getFile().isJavaSourceFile()
 
 select loc.getFile().getAbsolutePath() as filePath,
        loc.getStartLine() as startLine,
        loc.getEndLine() as endLine,
-       member as memberName
+       member as memberName,
+       kind as useKind
 """
 
 

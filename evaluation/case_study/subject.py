@@ -17,11 +17,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from candidate_retrieval import ecosystems
 from models import SBOM, SBOMDiff
 
 Ecosystem = Literal["pypi", "maven"]
 MigrationKind = Literal["version_minimal", "version_maximal", "substitution"]
 Tier = Literal["easy", "medium", "hard"]
+
+
+def ecosystem_object(name: str) -> ecosystems.Ecosystem:
+    return ecosystems.MavenEcosystem() if name == "maven" else ecosystems.PyPIEcosystem()
 
 
 class MigrationSection(BaseModel):
@@ -175,6 +180,7 @@ class Subject(BaseModel):
         return _digest({
             "source": self.source_key(), "ecosystem": self.ecosystem,
             "outgoing": self.migration.outgoing, "scope": self.migration.scope,
+            "query": ecosystem_object(self.ecosystem).codeql_query(self.migration.outgoing),
         })
 
     def reference_key(self) -> str:
