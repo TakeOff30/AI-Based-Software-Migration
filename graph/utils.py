@@ -15,7 +15,7 @@ from graph.test_feedback import (
     stopped_early,
     summary_ids,
 )
-from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch
+from models import Blackboard, ExecutionReport, PatchResult, ProposedPatch, RoundProgress
 from models.testing import OracleRun, TestFailure, TestRunSnapshot
 from models.input_layer import MigrationSpec
 from tools import diff_tools, execution, write_tools
@@ -686,6 +686,14 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     board.last_test = snapshot
     if snapshot.oracle is not None:
         board.oracle_passes.append(snapshot.oracle.passed)
+    board.round_progress.append(
+        RoundProgress(
+            oracle_passed=snapshot.oracle.passed if snapshot.oracle else 0,
+            suite_passed=snapshot.passed_tests,
+            collection_errors=snapshot.collection_errors,
+            remaining_removed=board.remaining_removed,
+        )
+    )
     emit_test_run(snapshot, raw)
     return snapshot
 

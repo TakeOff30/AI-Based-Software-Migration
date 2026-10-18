@@ -59,7 +59,7 @@ run_patch_reviewer -> review, apply, rescan, test round
   characters of the test output.
 - **Test output** (`test_feedback.py`, `utils.build_test_run_snapshot`): a case-study round prints the
   oracle between `=== oracle: ... ===` and `=== project test suite ===` (`oracle_support/run_tests.sh`).
-  The oracle is counted apart (`TestRunSnapshot.oracle`, appended to `board.oracle_passes`); counts,
+  The oracle is counted apart (`TestRunSnapshot.oracle`, appended to `board.oracle_passes`; each round's oracle and project passes, collection errors and remaining outgoing uses go to `board.round_progress` for the no-progress stop); counts,
   failures, collection errors (over the whole output, a conftest `ImportError` counted as one) and
   the early stop come from the suite part. A failure's location is its last frame outside the
   interpreter and site-packages. Agents get the suite's short test summary as the tail, never the
