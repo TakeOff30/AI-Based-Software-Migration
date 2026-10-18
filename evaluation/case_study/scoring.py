@@ -319,9 +319,10 @@ class LibraryPatch(BaseModel):
 
     file: str
     line: int
-    #: The dotted name written (`any_llm.completion`), or the `sys.modules` key.
+    #: The dotted name written (`any_llm.completion`), the `sys.modules` key, or the Java class put in
+    #: the library's package (`com.google.gson.internal.Foo`).
     target: str
-    kind: Literal["attribute", "setattr", "sys_modules"]
+    kind: Literal["attribute", "setattr", "sys_modules", "package"]
 
 
 class RunScores(BaseModel):

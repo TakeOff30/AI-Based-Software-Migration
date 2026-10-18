@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import ast
 import csv
+import re
 from pathlib import Path
 from typing import Iterable, Mapping
 
 from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
 from utils.code_retrieval import PrefixSelector
-from utils.source_paths import is_production_source_file
+from utils.source_paths import SOURCE_SUFFIX, is_production_source_file
 
 from .scoring import LibraryPatch, UsageRow, required_sites, rows_from_codeql
 from .subject import Subject, SubjectMeasurement, ecosystem_object
@@ -116,37 +117,65 @@ def dangling_uses(source_root: Path, target_root: Path, files: Iterable[str], pr
 
 
 def target_library_patches(
-    source_root: Path, target_root: Path, scope: Iterable[str], roots: Iterable[str]
+    source_root: Path, target_root: Path, scope: Iterable[str], roots: Iterable[str], *, ecosystem: str = "pypi"
 ) -> list[LibraryPatch]:
-    """Writes onto the target library's module that the migrated production code added.
+    """Writes onto the target library's namespace that the migrated production code added.
 
-    A write is an assignment (plain or augmented) to an attribute reached through a name the file
-    bound by importing the library, a `setattr` on such a name, or a `sys.modules` entry under one of
-    `roots`. Writes the untouched tree already had are left out, as are test files and files outside
-    `scope`. A flag for the analysis: the Gemini CLI pilot passed every oracle test through a shim
-    that assigned litellm's names onto `any_llm` at import, which no other score records.
+    Python: an assignment (plain or augmented) to an attribute reached through a name the file bound by
+    importing the library, a `setattr` on such a name, or a `sys.modules` entry under one of `roots`.
+    Java cannot reassign a library's members; its counterpart is a class declared in the library's own
+    package (`package com.google.gson.internal;`), which joins or shadows the library on the classpath.
+    Writes the untouched tree already had are left out, as are test files and files outside `scope`.
+    A flag for the analysis: the Gemini CLI pilot on dspy passed every oracle test through a shim that
+    assigned litellm's names onto `any_llm` at import, which no other score records.
     """
     roots = tuple(roots)
     if not roots:
         return []
-    before = {(p.file, p.target, p.kind) for p in _library_patches_in_tree(source_root, scope, roots)}
-    return [p for p in _library_patches_in_tree(target_root, scope, roots) if (p.file, p.target, p.kind) not in before]
+    before = {(p.file, p.target, p.kind) for p in _library_patches_in_tree(source_root, scope, roots, ecosystem)}
+    return [
+        p for p in _library_patches_in_tree(target_root, scope, roots, ecosystem)
+        if (p.file, p.target, p.kind) not in before
+    ]
 
 
-def _library_patches_in_tree(root: Path, scope: Iterable[str], roots: tuple[str, ...]) -> list[LibraryPatch]:
+def _library_patches_in_tree(root: Path, scope: Iterable[str], roots: tuple[str, ...], ecosystem: str) -> list[LibraryPatch]:
     root = root.resolve()
+    suffix = SOURCE_SUFFIX[ecosystem]
     patches: list[LibraryPatch] = []
     for folder in list(scope) or ["."]:
         base = root / folder
-        paths = [base] if base.is_file() else sorted(base.rglob("*.py")) if base.is_dir() else []
+        paths = [base] if base.is_file() else sorted(base.rglob(f"*{suffix}")) if base.is_dir() else []
         for path in paths:
             relative = path.relative_to(root).as_posix()
-            if not is_production_source_file(Path(relative)):
+            if not is_production_source_file(Path(relative), ecosystem):
                 continue
-            tree = _parse(path)
-            if tree is not None:
+            if ecosystem == "maven":
+                patches.extend(_java_classes_in_library_package(relative, path, roots))
+            elif (tree := _parse(path)) is not None:
                 patches.extend(_library_patches_in_file(relative, tree, roots))
     return sorted(patches, key=lambda p: (p.file, p.line, p.target))
+
+
+_JAVA_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+_JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.M)
+
+
+def _java_classes_in_library_package(file: str, path: Path, roots: tuple[str, ...]) -> list[LibraryPatch]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    # Comments are blanked line for line, so the package declaration keeps its line number.
+    code = _JAVA_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    match = _JAVA_PACKAGE.search(code)
+    if match is None:
+        return []
+    package = match.group(1)
+    if not any(package == r or package.startswith(r + ".") for r in roots):
+        return []
+    line = code.count("\n", 0, match.start(1)) + 1
+    return [LibraryPatch(file=file, line=line, target=f"{package}.{path.stem}", kind="package")]
 
 
 def _library_patches_in_file(file: str, tree: ast.AST, roots: tuple[str, ...]) -> list[LibraryPatch]:

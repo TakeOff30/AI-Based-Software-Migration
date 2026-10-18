@@ -672,8 +672,8 @@ class CaseStudyRunner:
             test_edits=test_edits,
             restored=restored,
             harness=self._s.harness,
-            target_library_patches=target_library_patches(source, target, subject.migration.scope, target_roots)
-            if subject.ecosystem == "pypi" else (),
+            target_library_patches=target_library_patches(
+                source, target, subject.migration.scope, target_roots, ecosystem=subject.ecosystem),
         )
         outcome_payload = scores.model_dump(mode="json")
         outcome_payload["security"] = self._security(subject, run_dir, scores, record)

@@ -109,3 +109,27 @@ def test_patches_are_reported_without_changing_success():
     assert clean.target_library_patched is False and clean.target_library_patches == []
     assert patched.target_library_patched is True and patched.target_library_patches == [patch]
     assert patched.success == clean.success and patched.landed == clean.landed
+
+
+def test_a_java_class_put_in_the_target_library_package_is_listed(tmp_path):
+    """Java cannot reassign a library's members; it can add or shadow classes in the library's package."""
+    shadow = "/* gson */\npackage com.google.gson.internal;\n\npublic final class $Gson$Types {}\n"
+    own = "package org.apache.dolphinscheduler.common.utils;\n\nimport com.google.gson.Gson;\npublic class JSONUtils {}\n"
+    source, target = _trees(tmp_path, {
+        "dolphinscheduler-common/src/main/java/com/google/gson/internal/$Gson$Types.java": shadow,
+        "dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java": own,
+        "dolphinscheduler-common/src/test/java/com/google/gson/FakeGson.java": "package com.google.gson;\nclass FakeGson {}\n",
+    })
+
+    patches = target_library_patches(source, target, ["dolphinscheduler-common"], ["com.google.gson"], ecosystem="maven")
+
+    assert _targets(patches) == [(
+        "dolphinscheduler-common/src/main/java/com/google/gson/internal/$Gson$Types.java", 2,
+        "com.google.gson.internal.$Gson$Types", "package",
+    )]
+
+
+def test_a_java_package_that_only_shares_a_prefix_is_not_the_library(tmp_path):
+    source, target = _trees(tmp_path, {"m/src/main/java/com/google/gsonx/A.java": "package com.google.gsonx;\nclass A {}\n"})
+
+    assert target_library_patches(source, target, ["m"], ["com.google.gson"], ecosystem="maven") == []
