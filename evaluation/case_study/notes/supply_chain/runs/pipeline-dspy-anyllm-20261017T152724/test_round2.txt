@@ -1,0 +1,150 @@
+dspy/clients/lm.py:369: AttributeError
+___________________ test_zero_temperature_rollout_warns_once ___________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0xffff75160800>
+
+    def test_zero_temperature_rollout_warns_once(monkeypatch):
+        def fake_completion(*, cache, num_retries, retry_strategy, **request):
+            return ModelResponse(
+                choices=[Choices(message=Message(role="assistant", content="Hi!"))],
+                usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                model="openai/dspy-test-model",
+            )
+    
+        monkeypatch.setattr(litellm, "completion", fake_completion)
+    
+        lm = dspy.LM(model="openai/dspy-test-model", model_type="chat", temperature=0)
+        with pytest.warns(UserWarning, match="rollout_id has no effect"):
+>           lm("Query", rollout_id=1)
+
+tests/clients/test_lm.py:248: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+dspy/clients/lm.py:165: in forward
+    results = completion(
+dspy/clients/cache.py:253: in sync_wrapper
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+request = {'max_tokens': None, 'messages': [{'content': 'Query', 'role': 'user'}], 'model': 'openai/dspy-test-model', 'temperature': 0}
+num_retries = 3, cache = {'no-cache': True, 'no-store': True}
+
+    def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+        cache = cache or {"no-cache": True, "no-store": True}
+        request = dict(request)
+        request.pop("rollout_id", None)
+        headers = _add_dspy_identifier_to_headers(request.pop("headers", None))
+        stream_completion = _get_stream_completion_fn(request, cache, sync=True, headers=headers)
+        if stream_completion is None:
+>           return any_llm.completion(
+                   ^^^^^^^^^^^^^^^^^^
+                cache=cache,
+                num_retries=num_retries,
+                retry_strategy="exponential_backoff_retry",
+                headers=headers,
+                **request,
+            )
+E           AttributeError: 'NoneType' object has no attribute 'completion'
+
+dspy/clients/lm.py:369: AttributeError
+____________ test_rollout_id_with_default_temperature_does_not_warn ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0xffff75163530>
+
+    def test_rollout_id_with_default_temperature_does_not_warn(monkeypatch):
+        def fake_completion(*, cache, num_retries, retry_strategy, **request):
+            return ModelResponse(
+                choices=[Choices(message=Message(role="assistant", content="Hi!"))],
+                usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                model="openai/gpt-5-nano",
+            )
+    
+        monkeypatch.setattr(litellm, "completion", fake_completion)
+    
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            lm = dspy.LM(model="openai/gpt-5-nano", model_type="chat", rollout_id=1)
+>           lm("Query")
+
+tests/clients/test_lm.py:268: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+dspy/clients/lm.py:165: in forward
+    results = completion(
+dspy/clients/cache.py:253: in sync_wrapper
+    result = fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+request = {'max_completion_tokens': None, 'messages': [{'content': 'Query', 'role': 'user'}], 'model': 'openai/gpt-5-nano', 'temperature': None}
+num_retries = 3, cache = {'no-cache': True, 'no-store': True}
+
+    def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+        cache = cache or {"no-cache": True, "no-store": True}
+        request = dict(request)
+        request.pop("rollout_id", None)
+        headers = _add_dspy_identifier_to_headers(request.pop("headers", None))
+        stream_completion = _get_stream_completion_fn(request, cache, sync=True, headers=headers)
+        if stream_completion is None:
+>           return any_llm.completion(
+                   ^^^^^^^^^^^^^^^^^^
+                cache=cache,
+                num_retries=num_retries,
+                retry_strategy="exponential_backoff_retry",
+                headers=headers,
+                **request,
+            )
+E           AttributeError: 'NoneType' object has no attribute 'completion'
+
+dspy/clients/lm.py:369: AttributeError
+=== warnings summary (condensed) ===
+1x /app/dspy/predict/avatar/signatures.py:12: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/predict/avatar/signatures.py:16: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/predict/avatar/signatures.py:20: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:30: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:34: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:38: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:42: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:46: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:61: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:65: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+1x /app/dspy/teleprompt/avatar_optimizer.py:69: DeprecationWarning: The 'prefix' argument in InputField/OutputField is deprecated and has no effect in DSPy. It will be removed in a future version.
+=========================== short test summary info ============================
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_quotes_literals_as_expected[Literal-Literal-two-Literal['one', 'two', 'three"']-Literal['four', 'five', 'six"']]
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_quotes_literals_as_expected[Literal-Literal-she's here-Literal["she's here", 'okay', 'test']-Literal['done', "maybe'soon", 'later']]
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_quotes_literals_as_expected[Literal-Literal-another-Literal['both"and\\'', 'another']-Literal['yet"another\\'', 'plain']]
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_quotes_literals_as_expected[Literal-Literal-foo-Literal['foo', 'bar']-Literal['baz', 'qux']]
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_quotes_literals_as_expected[Literal-Literal-bar-Literal[1, 'bar']-Literal[True, 3, 'foo']]
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_with_pydantic_models
+FAILED tests/adapters/test_chat_adapter.py::test_chat_adapter_signature_information
+FAILED tests/adapters/test_json_adapter.py::test_json_adapter_passes_structured_output_when_supported_by_model
+FAILED tests/adapters/test_json_adapter.py::test_json_adapter_falls_back_when_structured_outputs_fails
+FAILED tests/adapters/test_json_adapter.py::test_json_adapter_with_structured_outputs_does_not_mutate_original_signature
+FAILED tests/adapters/test_json_adapter.py::test_json_adapter_with_tool - Att...
+FAILED tests/adapters/test_json_adapter.py::test_error_message_on_json_adapter_failure
+FAILED tests/adapters/test_json_adapter.py::test_error_message_on_json_adapter_failure_async
+FAILED tests/adapters/test_json_adapter.py::test_json_adapter_with_responses_api
+FAILED tests/clients/test_embedding.py::test_litellm_embedding - AttributeErr...
+FAILED tests/clients/test_embedding.py::test_async_embedding - AttributeError...
+FAILED tests/clients/test_lm.py::test_disabled_cache_skips_cache_key - Attrib...
+FAILED tests/clients/test_lm.py::test_rollout_id_bypasses_cache - AttributeEr...
+FAILED tests/clients/test_lm.py::test_zero_temperature_rollout_warns_once - A...
+FAILED tests/clients/test_lm.py::test_rollout_id_with_default_temperature_does_not_warn
+ERROR tests/clients/test_lm.py::test_chat_lms_can_be_queried - FileNotFoundEr...
+ERROR tests/clients/test_lm.py::test_dspy_cache - FileNotFoundError: [Errno 2...
+ERROR tests/clients/test_lm.py::test_text_lms_can_be_queried - FileNotFoundEr...
+ERROR tests/clients/test_lm.py::test_lm_calls_support_callables - FileNotFoun...
+ERROR tests/clients/test_lm.py::test_lm_calls_support_pydantic_models - FileN...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 25 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+20 failed, 155 passed, 3 skipped, 47 deselected, 11 warnings, 5 errors in 4.42s

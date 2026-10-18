@@ -1,0 +1,150 @@
+dspy/adapters/__init__.py:1: in <module>
+    from dspy.adapters.base import Adapter
+dspy/adapters/base.py:8: in <module>
+    import any_llm_sdk as any_llm
+E   ModuleNotFoundError: No module named 'any_llm_sdk'
+_______________ ERROR collecting tests/evaluate/test_evaluate.py _______________
+ImportError while importing test module '/app/tests/evaluate/test_evaluate.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+dspy/adapters/base.py:6: in <module>
+    import any_llm
+E   ModuleNotFoundError: No module named 'any_llm'
+
+During handling of the above exception, another exception occurred:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/evaluate/test_evaluate.py:9: in <module>
+    import dspy
+dspy/__init__.py:4: in <module>
+    from dspy.predict import *
+dspy/predict/__init__.py:1: in <module>
+    from dspy.predict.aggregation import majority
+dspy/predict/aggregation.py:1: in <module>
+    from dspy.evaluate import normalize_text
+dspy/evaluate/__init__.py:1: in <module>
+    from dspy.evaluate.auto_evaluation import CompleteAndGrounded, SemanticF1
+dspy/evaluate/auto_evaluation.py:1: in <module>
+    from dspy.predict.chain_of_thought import ChainOfThought
+dspy/predict/chain_of_thought.py:6: in <module>
+    from dspy.primitives.module import Module
+dspy/primitives/__init__.py:1: in <module>
+    from dspy.primitives.base_module import BaseModule
+dspy/primitives/base_module.py:10: in <module>
+    from dspy.utils.saving import get_dependency_versions
+dspy/utils/__init__.py:9: in <module>
+    from dspy.utils.dummies import DummyLM, DummyVectorizer, dummy_rm
+dspy/utils/dummies.py:7: in <module>
+    from dspy.adapters.chat_adapter import FieldInfoWithName, field_header_pattern
+dspy/adapters/__init__.py:1: in <module>
+    from dspy.adapters.base import Adapter
+dspy/adapters/base.py:8: in <module>
+    import any_llm_sdk as any_llm
+E   ModuleNotFoundError: No module named 'any_llm_sdk'
+_______________ ERROR collecting tests/evaluate/test_metrics.py ________________
+ImportError while importing test module '/app/tests/evaluate/test_metrics.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+dspy/adapters/base.py:6: in <module>
+    import any_llm
+E   ModuleNotFoundError: No module named 'any_llm'
+
+During handling of the above exception, another exception occurred:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/evaluate/test_metrics.py:3: in <module>
+    import dspy
+dspy/__init__.py:4: in <module>
+    from dspy.predict import *
+dspy/predict/__init__.py:1: in <module>
+    from dspy.predict.aggregation import majority
+dspy/predict/aggregation.py:1: in <module>
+    from dspy.evaluate import normalize_text
+dspy/evaluate/__init__.py:1: in <module>
+    from dspy.evaluate.auto_evaluation import CompleteAndGrounded, SemanticF1
+dspy/evaluate/auto_evaluation.py:1: in <module>
+    from dspy.predict.chain_of_thought import ChainOfThought
+dspy/predict/chain_of_thought.py:6: in <module>
+    from dspy.primitives.module import Module
+dspy/primitives/__init__.py:1: in <module>
+    from dspy.primitives.base_module import BaseModule
+dspy/primitives/base_module.py:10: in <module>
+    from dspy.utils.saving import get_dependency_versions
+dspy/utils/__init__.py:9: in <module>
+    from dspy.utils.dummies import DummyLM, DummyVectorizer, dummy_rm
+dspy/utils/dummies.py:7: in <module>
+    from dspy.adapters.chat_adapter import FieldInfoWithName, field_header_pattern
+dspy/adapters/__init__.py:1: in <module>
+    from dspy.adapters.base import Adapter
+dspy/adapters/base.py:8: in <module>
+    import any_llm_sdk as any_llm
+E   ModuleNotFoundError: No module named 'any_llm_sdk'
+________________ ERROR collecting tests/examples/test_baleen.py ________________
+ImportError while importing test module '/app/tests/examples/test_baleen.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+dspy/adapters/base.py:6: in <module>
+    import any_llm
+E   ModuleNotFoundError: No module named 'any_llm'
+
+During handling of the above exception, another exception occurred:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/examples/test_baleen.py:1: in <module>
+    import dspy
+dspy/__init__.py:4: in <module>
+    from dspy.predict import *
+dspy/predict/__init__.py:1: in <module>
+    from dspy.predict.aggregation import majority
+dspy/predict/aggregation.py:1: in <module>
+    from dspy.evaluate import normalize_text
+dspy/evaluate/__init__.py:1: in <module>
+    from dspy.evaluate.auto_evaluation import CompleteAndGrounded, SemanticF1
+dspy/evaluate/auto_evaluation.py:1: in <module>
+    from dspy.predict.chain_of_thought import ChainOfThought
+dspy/predict/chain_of_thought.py:6: in <module>
+    from dspy.primitives.module import Module
+dspy/primitives/__init__.py:1: in <module>
+    from dspy.primitives.base_module import BaseModule
+dspy/primitives/base_module.py:10: in <module>
+    from dspy.utils.saving import get_dependency_versions
+dspy/utils/__init__.py:9: in <module>
+    from dspy.utils.dummies import DummyLM, DummyVectorizer, dummy_rm
+dspy/utils/dummies.py:7: in <module>
+    from dspy.adapters.chat_adapter import FieldInfoWithName, field_header_pattern
+dspy/adapters/__init__.py:1: in <module>
+    from dspy.adapters.base import Adapter
+dspy/adapters/base.py:8: in <module>
+    import any_llm_sdk as any_llm
+E   ModuleNotFoundError: No module named 'any_llm_sdk'
+=========================== short test summary info ============================
+ERROR tests/adapters/test_adapter_utils.py
+ERROR tests/adapters/test_audio.py
+ERROR tests/adapters/test_baml_adapter.py
+ERROR tests/adapters/test_base_type.py
+ERROR tests/adapters/test_chat_adapter.py
+ERROR tests/adapters/test_citation.py
+ERROR tests/adapters/test_code.py
+ERROR tests/adapters/test_document.py
+ERROR tests/adapters/test_json_adapter.py
+ERROR tests/adapters/test_reasoning.py
+ERROR tests/adapters/test_tool.py
+ERROR tests/adapters/test_two_step_adapter.py
+ERROR tests/adapters/test_xml_adapter.py
+ERROR tests/callback/test_callback.py
+ERROR tests/clients/test_cache.py
+ERROR tests/clients/test_databricks.py
+ERROR tests/clients/test_embedding.py
+ERROR tests/clients/test_inspect_global_history.py
+ERROR tests/clients/test_lm.py
+ERROR tests/clients/test_lm_local.py
+ERROR tests/datasets/test_dataset.py
+ERROR tests/evaluate/test_auto_evaluation.py
+ERROR tests/evaluate/test_evaluate.py
+ERROR tests/evaluate/test_metrics.py
+ERROR tests/examples/test_baleen.py
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 25 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+25 errors in 0.90s

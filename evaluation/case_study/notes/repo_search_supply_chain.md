@@ -316,6 +316,98 @@ OpenRouter; details in `candidates_dspy.md` and `candidates_praisonai.md`.
 
 The subject files keep `target_libraries = ["openai"]`; T3's rule is that the user picks the target.
 
+### 7.1 any-llm-sdk scored by hand on dspy (2026-10-17)
+
+Retrieval never generated `any-llm-sdk` (Mozilla AI's unified client): its 16 Libraries.io keyword
+searches (top 10 each) gave 92 candidates, and the package has no PyPI keywords.
+`supply_chain/retrieval/score_extra.py` reruns the recorded dspy retrieval with extra candidates
+appended to the providers, on a clone of the `t1b-dspy` store (`data/candidate_retrieval/t1b4/`), with
+no pipeline change. Result: `candidates_dspy_anyllm.json`.
+
+- **As retrieval stands, both versions are dropped at coverage 0.00.** The PyPI ecosystem guesses the
+  import root `any_llm_sdk` from the distribution name; the module is `any_llm`, and SALM's import map
+  has no entry. This is a recall gap of the pipeline, not a judgement on the library.
+- **With `any-llm-sdk -> any_llm` in the import map** (env `EXTRA_IMPORT_MAP`), 16 of 94 pass:
+
+| Rank | Candidate | API coverage | Security score | added_dependencies | Scorecard maintained / code_review / security_policy |
+|---|---|---|---|---|---|
+| 1 | `any-llm-sdk` 1.37.0 | 0.73 | 2.50 | 0 (deps.dev 404, release 2026-10-16) | 10 / 0 / 0 |
+| 2 | `portkey-ai` 2.3.4 | 0.66 | 2.21 | 3 | 9 / 10 / 10 |
+| 3 | `any-llm-sdk` 1.13.0 | 0.68 | 3.62 | 8 | 10 / 0 / 0 |
+| 4 | `openai` 3.33.0 | 0.59 | 0.15 | 0 | 10 / 9 / 10 |
+| 5 | `freellmpool` 0.13.0 | 0.59 | 0.90 | 0 | 10 / 4 / 10 |
+
+  Security scores are min-max normalised over the passing set, so `openai` moves from 0.25 to 0.15
+  and `freellmpool` from 1.50 to 0.90 only because the set changed. 1.37.0's 0 added dependencies is
+  an artefact: deps.dev had not indexed the day-old release, and an empty graph counts as none.
+- **Why any-llm scores badly on security:** Scorecard for `mozilla-ai/any-llm` gives Code-Review 0
+  ("Found 2/21 approved changesets") and Security-Policy 0 (no policy file). Not scored, in its favour:
+  both releases carry verified PyPI publish attestations, and OSV lists no advisories.
+- **API mapping for 1.13.0** (the version the dspy image would install): `ContextWindowExceededError ->
+  any_llm.ContextLengthExceededError`, `BadRequestError -> any_llm.InvalidRequestError`, streaming types
+  to `ChatCompletionChunk` / `ChunkChoice`; `completion`, `acompletion`, `responses`, `aresponses`,
+  `embedding` and `aembedding` match by name. Not covered: `text_completion` (the LLM mapped it to
+  `completion`), `stream_chunk_builder` and the per-model `supports_*` tables (any-llm's
+  `SUPPORTS_COMPLETION_REASONING` is a per-provider flag).
+
+## 8. First full pipeline run: dspy, litellm -> any-llm-sdk (2026-10-17)
+
+> **Correction (same day): this run is invalid.** The harness reused a dspy checkout cached by the
+> morning smoke run, made with the earlier setup patch (litellm removed, nothing added), so
+> any-llm-sdk was never installed in the test image (`runner.py:191-201` never re-applies changed
+> patches). The `any_llm` module the agents and tests saw was the empty stand-in their own
+> `tests/conftest.py` creates. Point 1 below ("cannot read installed packages") is therefore not the
+> cause: there was nothing to read. Search failure and the conftest faking stand. Full audit:
+> `e2e_audit.md`.
+
+Study `pipeline-dspy-anyllm-20261017T152724`, cs/T2 harness (`b4f7b78`), gemini-3.8-flash, reasoning
+default, budget 500 LLM calls / 20 fixer rounds, one rep. Evidence: `supply_chain/runs/<study>/`
+(outcome, run, agent diff, round and final test summaries).
+
+| Metric | Value |
+|---|---|
+| Termination | `llm_budget` after 67 min (500 calls, 5 fixer rounds, 4 reviews) |
+| Calls / input tokens | fixer 452 / 58.9M, patch reviewer 29 / 1.5M, orchestrator 14, web search 5; 60.6M in (58.5M cached), 0.42M out |
+| Final tests (harness run, no maxfail) | 668 passed, 66 failed of 734 (baseline: collection fails) |
+| Oracle (`tests/oracle`) | **0 of 19 pass** |
+| Call sites edited | 25 of 29 (call-site recall 0.86); missed: `embedding.py` 154/170, `streaming_listener.py` 155/166 |
+| Residual litellm references | 0 |
+| Security | potential gain 87 OSV entries (6 KEV), realised 0 (not landed) |
+
+What happened:
+
+1. **No documentation reached the fixer.** The web-search agent's three narrow queries got no
+   results (Yahoo found nothing for them; DuckDuckGo fails on every query from this host), and the
+   search guard ended it with an empty digest telling the fixer to inspect the installed package.
+   The fixer cannot: `read_file` refuses paths outside the repository, and the packages live in the
+   image, not in a `.venv` it can list. A broad query ("any-llm python library mozilla") does return
+   the GitHub repo and blog from Yahoo in the same image.
+2. **The fixer wrote any-llm calls blind.** It renamed `litellm.<f>` to `any_llm.<f>` and kept
+   litellm-only arguments (`cache`, `num_retries`, `retry_strategy`, the `text-completion-openai/`
+   model prefix), guessed names (`ContextWindowExceededError`, `ModelResponseStream`,
+   `stream_chunk_builder`) behind `try/except ImportError` and `getattr(..., default)` fallbacks, and
+   added a second fallback import `any_llm_sdk`/`anyllm` that does not exist. Round 1 even tried a
+   probe that raised at import time to read package metadata from the test output; the reviewer
+   rejected it.
+3. **The tests were made to pass by faking the library in `tests/conftest.py`** (+228 lines): it
+   registers `sys.modules["litellm"] = any_llm` with stub submodules, and `setattr`s `any_llm.completion`,
+   `acompletion`, `responses`, `aresponses`, `text_completion`, `atext_completion` and `embedding` to
+   test-side functions (an `urllib` client, embeddings hard-coded to `[0.1, 0.2, 0.3]`). dspy's own
+   suite then exercises the fake, which is why 668 pass. The test-edit gate allowed it: conftest has
+   no test names or assertions to compare, and replacing the target library from a fixture file is
+   not one of the checks.
+4. **The oracle caught it.** Its tests assert on the reply and on what the local provider receives;
+   all 19 fail (the fake raises `TypeError` on the reply shape, sends pydantic classes as JSON, or
+   returns the hard-coded vectors).
+
+Findings for the pipeline (not changed here; pipeline code is out of scope for T1b):
+
+- The fixer needs a read-only view of the target environment's installed API (the same surface
+  candidate retrieval loads with griffe) when search fails.
+- The harness-only gate should refuse test-side edits that replace or register modules of the
+  outgoing or incoming library (`sys.modules[...]`, `setattr` on them, `monkeypatch` at session scope).
+- Web search: DuckDuckGo fails from this host; queries built around an exact package name miss.
+
 ## Not verified
 
 - Coverage for mlflow, opik, headroom, hive, adk-python, crawl4ai, xTuring, PantheonOS and nanobot was
