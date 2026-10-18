@@ -332,9 +332,21 @@ Splits for evaluation: `holdout(pairs)` makes named pairs cold-start,
 whole dataset.
 
 SALM also ships a mined distribution→import map (~9.3k entries), loaded
-automatically from `data/priors/salmc/`. Without it only the packages listed in
-`utils.code_retrieval.IMPORT_NAME_OVERRIDES` have overrides, and every other divergence makes the CodeQL query match nothing and
-report zero usage *with no error*.
+automatically from `data/priors/salmc/`. A distribution it does not list gets its
+import roots from its own wheel (`services/api_surface.PyPIWheelImportRoots`): the
+smallest wheel of the pinned release, preferring a pure-Python one, is downloaded and
+its `*.dist-info/top_level.txt` read; a wheel without that file (hatchling, flit) gives
+its top-level packages and modules from the archive's file list, the same list RECORD
+holds. `*.dist-info`, `*.data` and names starting with `_` are left out. The roots are
+recorded under `wheel_import_roots/` in the snapshot store, one entry per
+`pypi/<name>@<version>`; a release without a wheel is recorded as `[]`, and a network
+error is raised, not recorded. Only when the wheel gives nothing do the packages listed
+in `utils.code_retrieval.IMPORT_NAME_OVERRIDES` and then the distribution name apply.
+A wrong guess makes the CodeQL query match nothing and the griffe surface empty *with
+no error*: `any-llm-sdk` installs `any_llm`, and was dropped at coverage 0.00 under the
+name guess `any_llm_sdk`. Snapshots recorded before this lookup lack its entries, so
+replaying one raises `SnapshotMiss` where a library outside the map is pinned, and API
+surfaces recorded under a wrong root stay empty until re-recorded.
 
 ## Evaluation
 

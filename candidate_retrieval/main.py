@@ -47,6 +47,7 @@ from candidate_retrieval.services import (
     MavenJarClassLister,
     OSVService,
     PyPIApiSurface,
+    PyPIWheelImportRoots,
     RegistryService,
     ScorecardService,
 )
@@ -267,6 +268,7 @@ def main() -> int:
         args.ecosystem,
         import_map=load_import_map(args.data_dir),
         class_lister=MavenJarClassLister(store),
+        import_root_reader=PyPIWheelImportRoots(store),
     )
     ref = ecosystem.ref(args.library_name, args.library_version)
 

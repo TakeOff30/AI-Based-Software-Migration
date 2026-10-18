@@ -1,5 +1,6 @@
 from candidate_retrieval.ecosystems.base import (
     Ecosystem,
+    ImportRootReader,
     JarClassLister,
     PackageRef,
     package_roots,
@@ -20,6 +21,7 @@ def for_name(
     *,
     class_lister: JarClassLister | None = None,
     import_map: dict[str, str] | None = None,
+    import_root_reader: ImportRootReader | None = None,
 ) -> Ecosystem:
     """Build the ecosystem registered under `name` (case-insensitive)."""
     try:
@@ -31,12 +33,13 @@ def for_name(
 
     if ecosystem_cls is MavenEcosystem:
         return MavenEcosystem(class_lister=class_lister)
-    return PyPIEcosystem(import_map=import_map)
+    return PyPIEcosystem(import_map=import_map, import_root_reader=import_root_reader)
 
 
 __all__ = [
     "ECOSYSTEM_NAMES",
     "Ecosystem",
+    "ImportRootReader",
     "JarClassLister",
     "MavenEcosystem",
     "PackageRef",
