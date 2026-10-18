@@ -206,6 +206,20 @@ def test_crashing_pipeline_still_leaves_artifacts_and_a_reason(harness):
     assert events == ["measurement_recomputed", "measured", "run_started", "run_finished"]
 
 
+def test_a_test_environment_that_did_not_start_makes_the_run_an_infrastructure_failure(harness):
+    subject, subject_path, settings, journal = harness
+    settings.pipeline = _fake_pipeline_factory(edit=True)
+    down = subject.model_copy(update={"build": subject.build.model_copy(update={
+        "test_command": "echo '=== the test environment did not start ==='; exit 3"})})
+    runner = CaseStudyRunner(settings, journal)
+    measurement, rows, tier = runner.prepare(down, subject_path)
+
+    record = runner.run_once(down, 1, measurement=measurement, required_rows=rows, tier=tier)
+
+    assert record["termination_reason"] == "infra_fail"
+    assert "test environment did not start" in record["infra_reason"]
+
+
 def test_the_oracle_run_not_the_pipeline_decides_tests_pass(harness):
     subject, subject_path, settings, journal = harness
     failing = subject.build.model_copy(update={"test_command": "echo 1 failed; exit 1"})

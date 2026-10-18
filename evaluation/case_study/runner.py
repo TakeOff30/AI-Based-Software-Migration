@@ -89,6 +89,8 @@ TERMINATION_REASONS = (
 )
 #: Marker `tools.execution.run_tests` writes when the test command hit its timeout.
 _TEST_TIMEOUT_MARKER = "test run timed out after"
+#: Must match oracle_support/run_tests.sh: run_suite.sh could not start the tests (a test service did not come up).
+_ENVIRONMENT_DOWN_MARKER = "=== the test environment did not start ==="
 #: Environment variable the subject images read to stop a retry round after N failures.
 ROUND_MAXFAIL_ENV = "CASE_STUDY_MAXFAIL"
 SECURITY_ATTEMPTS = 3
@@ -129,6 +131,16 @@ def _provider_failure(error: BaseException) -> bool:
     from utils.agent_middleware import is_retryable_model_error
 
     return isinstance(error, Exception) and (is_retryable_model_error(error) or type(error).__name__ == "ResponseError")
+
+
+def _environment_down(run_dir: Path, baseline_output: str) -> str | None:
+    """Where the test environment failed to start during the run, if it did: that round's feedback was not a test result."""
+    if _ENVIRONMENT_DOWN_MARKER in baseline_output:
+        return "the test environment did not start in the baseline test run"
+    for path in sorted(run_dir.glob("test_round*.txt")):
+        if _ENVIRONMENT_DOWN_MARKER in path.read_text(encoding="utf-8", errors="replace"):
+            return f"the test environment did not start in {path.stem}"
+    return None
 
 
 def termination_reason(outcome: PipelineOutcome | None, error: BaseException | None, *, test_timed_out: bool) -> str:
@@ -227,6 +239,7 @@ class FinalTests:
     suite: TestOutcomes | None
     oracle: OracleScore | None
     timed_out: bool
+    oracle_output: str = ""
 
 
 # --- the runner ---------------------------------------------------------------------------
@@ -515,6 +528,7 @@ class CaseStudyRunner:
         round_timed_out = bool(rounds) and _TEST_TIMEOUT_MARKER in str(rounds[-1].get("output_tail") or "").lower()
         reason = termination_reason(outcome, error, test_timed_out=round_timed_out)
         infra_reason = refused or ("baseline test run timed out" if updates.baseline_timed_out else None)
+        infra_reason = infra_reason or _environment_down(run_dir, updates.baseline_output)
         result = outcome.outcome if outcome else None
         record["error"] = None if error is None else f"{type(error).__name__}: {error}"
         record["iterations"] = result.fixer_iterations if result else 0
@@ -535,6 +549,8 @@ class CaseStudyRunner:
             final = self._final_tests(subject, target, image, run_dir, record)
             if final.timed_out:
                 infra_reason = infra_reason or "the harness's final test run timed out"
+            if _ENVIRONMENT_DOWN_MARKER in final.suite_output + final.oracle_output:
+                infra_reason = infra_reason or "the test environment did not start in the harness's final test run"
             scores = self._write_post_run_artifacts(
                 subject, source, target, baseline_sha, image, run_dir, updates, required_rows, record, outcome, final,
                 test_edits, restored, target_roots,
@@ -585,6 +601,7 @@ class CaseStudyRunner:
         suite = read_junit(junit / SUITE_JUNIT, test_files(target / subject.build.test_root, subject.ecosystem))
 
         oracle: OracleScore | None = None
+        oracle_output = ""
         if subject.build.oracle_dir is not None:
             started = time.monotonic()
             oracle_run = execution.run_tests(
@@ -600,7 +617,7 @@ class CaseStudyRunner:
             oracle = score_oracle(read_junit(junit / ORACLE_JUNIT, {node.split("::", 1)[0] for node in expected}), expected)
         if timed_out:
             self._journal.log("oracle_timeout", run_id=record["run_id"])
-        return FinalTests(bool(suite_run.get("passed")), suite_output, suite, oracle, timed_out)
+        return FinalTests(bool(suite_run.get("passed")), suite_output, suite, oracle, timed_out, oracle_output)
 
     @staticmethod
     def _default_pipeline() -> Callable[..., PipelineOutcome]:

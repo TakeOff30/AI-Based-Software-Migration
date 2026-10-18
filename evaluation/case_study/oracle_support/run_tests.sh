@@ -15,4 +15,10 @@ if [ "${CASE_STUDY_SKIP_ORACLE:-0}" != "1" ]; then
 fi
 sh /opt/case_study/run_suite.sh
 suite=$?
+# run_suite.sh exits 3 when it cannot start the tests (no /app, PostgreSQL or ZooKeeper down); the harness
+# reads this line as an infrastructure failure (runner._ENVIRONMENT_DOWN_MARKER).
+if [ "$suite" -eq 3 ]; then
+  echo "=== the test environment did not start ==="
+  exit 3
+fi
 [ "$oracle" -eq 0 ] && [ "$suite" -eq 0 ]
