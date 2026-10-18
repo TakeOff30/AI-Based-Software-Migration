@@ -166,7 +166,9 @@ When no search of a handoff was answered and at least one was blocked, timed out
 `ok` with 0 notes, counts it in `board.research_unavailable`, and does not mark the request as
 researched. In the dspy run the outage came back as `ok, notes: 0` and the prompt told the
 orchestrator not to retry. Notes the agent still wrote (from a README or a documentation page) are
-merged as usual.
+merged as usual. A search an engine answered with no results counts in `empty_searches`, not
+`successful_searches` (the dspy pilot reported 6 successful searches when 5 had returned nothing);
+empty answers still never stop the search, since a refusal can look like one.
 
 **Deterministic documentation (substitutions).** The task carries `target_documentation`: per
 target library the version from the SBOM diff (`MigrationSpec.target_library_versions`), the

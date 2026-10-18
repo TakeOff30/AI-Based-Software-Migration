@@ -87,7 +87,7 @@ def test_empty_answers_never_stop_the_search(backend):
     statuses = [ctx.web_search(f"q{n}")["status"] for n in range(4)]
 
     assert statuses == ["success"] * 4
-    assert ctx.successful_searches == 4
+    assert (ctx.successful_searches, ctx.empty_searches) == (0, 4)
 
 
 def test_a_snapshot_miss_does_not_count_toward_the_stop(monkeypatch):

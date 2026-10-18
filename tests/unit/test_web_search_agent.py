@@ -186,7 +186,8 @@ def test_research_with_an_answered_search_is_ok_even_without_notes(monkeypatch):
 
     result = OrchestratorToolContext(board=board, tracker=BudgetTracker(board)).run_web_search(target_packages="httpx")
 
-    assert result["status"] == "ok" and result["notes"] == 0 and result["successful_searches"] == 1
+    assert result["status"] == "ok" and result["notes"] == 0
+    assert (result["successful_searches"], result["empty_searches"]) == (0, 1)
 
 
 def test_a_substitution_task_names_the_target_documentation(monkeypatch):

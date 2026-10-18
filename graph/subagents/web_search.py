@@ -72,8 +72,10 @@ class WebSearchToolContext:
     limits: WebSearchLimits = field(default_factory=WebSearchLimits.from_env)
     searches_used: int = 0
     pages_used: int = 0
-    #: Searches some engine answered, results or not.
+    #: Searches some engine answered with results.
     successful_searches: int = 0
+    #: Searches some engine answered with none: a refusal can look like this, so they never stop the search.
+    empty_searches: int = 0
     #: Searches no engine answered: blocked, timed out or unreachable.
     unavailable_searches: int = 0
     consecutive_unavailable: int = 0
@@ -136,7 +138,10 @@ class WebSearchToolContext:
                 self.unavailable_searches += 1
                 self.consecutive_unavailable += 1
             elif status == "success":
-                self.successful_searches += 1
+                if result.get("results"):
+                    self.successful_searches += 1
+                else:
+                    self.empty_searches += 1
                 self.consecutive_unavailable = 0
         return result
 

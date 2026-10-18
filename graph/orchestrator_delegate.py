@@ -372,7 +372,8 @@ def invoke_web_search(
         ),
     )
     apply_web_search_result(board, digest.model_dump_json())
-    unavailable = search.successful_searches == 0 and search.unavailable_searches > 0
+    answered = search.successful_searches + search.empty_searches
+    unavailable = answered == 0 and search.unavailable_searches > 0
     if unavailable:
         board.research_unavailable += 1
     return {
@@ -380,6 +381,7 @@ def invoke_web_search(
         "subagent": WEB_SEARCH_AGENT_NAME,
         "notes": len(digest.notes),
         "successful_searches": search.successful_searches,
+        "empty_searches": search.empty_searches,
         "failed_searches": search.unavailable_searches,
         "summary": digest.summary,
     }
