@@ -86,6 +86,7 @@ def run_tests(
         return {"status": "error", "message": f"Working directory not found: {working_directory}"}
 
     clear_test_caches(cwd)
+    untracked_before = _untracked_files(cwd)
     process = subprocess.Popen(
         test_command, shell=True, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
@@ -94,6 +95,7 @@ def run_tests(
         stdout, stderr = process.communicate(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
         stop_process_group(process)
+        _remove_new_untracked(cwd, untracked_before)
         return {
             "status": "success",
             "passed": False,
@@ -101,6 +103,7 @@ def run_tests(
             "exit_code": -1,
             "timed_out": True,
         }
+    _remove_new_untracked(cwd, untracked_before)
     timed_out = False
     result = subprocess.CompletedProcess(test_command, process.returncode, stdout, stderr)
 
@@ -121,6 +124,25 @@ def run_tests(
         "exit_code": result.returncode,
         "timed_out": timed_out,
     }
+
+
+def _untracked_files(root: Path) -> set[str] | None:
+    """Untracked files git does not ignore; None outside a git work tree."""
+    proc = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root,
+                          capture_output=True, text=True)
+    return set(filter(None, proc.stdout.split("\0"))) if proc.returncode == 0 else None
+
+
+def _remove_new_untracked(root: Path, before: set[str] | None) -> None:
+    """Delete the files the test run wrote outside ignored paths: a test's output is not part of the change.
+
+    DolphinScheduler's SchemaUtilsTest writes `dolphinscheduler-common/sql/soft_version`, which then showed
+    up in the migration's diff as an edit.
+    """
+    if before is None:
+        return
+    for relative in (_untracked_files(root) or set()) - before:
+        (root / relative).unlink(missing_ok=True)
 
 
 def stop_process_group(process: subprocess.Popen, grace_s: float = _STOP_GRACE_S) -> None:

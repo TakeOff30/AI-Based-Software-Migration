@@ -99,6 +99,13 @@ def test_extract_edits_strips_git_path_prefixes():
     assert set(_extract_edits(INSURAPY_GOLD)) == {"insurapy/mortality.py"}
 
 
+def test_extract_edits_names_a_new_file_by_its_new_path():
+    diff = ("diff --git a/pkg/compat.py b/pkg/compat.py\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/compat.py\n"
+            "@@ -0,0 +1,2 @@\n+import any_llm\n+any_llm.x = 1\n")
+
+    assert _extract_edits(diff) == {"pkg/compat.py": {0}}
+
+
 def test_extract_edits_records_the_removed_source_line():
     assert _extract_edits(INSURAPY_GOLD) == {"insurapy/mortality.py": {49}}
 
