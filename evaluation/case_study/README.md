@@ -244,8 +244,9 @@ budget (study `t1c-ds-pilot3`): success in 431 calls and 8 rounds (68 minutes): 
 regressions among 294, no fastjson use left, CVE-2022-25845 gone. The switch changes only the setup
 patch, the SBOMs, the guard's target class and a pre-fetched jar; R and the reference run are unchanged
 (measure-only, study `t1c-ds-measure-gson`), and the preflight resolves `com.google.gson`.
-A DolphinScheduler test writes `dolphinscheduler-common/sql/soft_version` into the tree during the suite,
-so that file appears in `agent.diff`; it is not source, so no metric counts it.
+A DolphinScheduler test writes `dolphinscheduler-common/sql/soft_version` into the tree during the suite;
+every test run deletes the untracked files it wrote outside ignored paths (`tools/execution.run_tests`), so
+it no longer appears in `agent.diff`.
 
 **The target.** Candidate retrieval (notes §5) passed 14 of 73 candidates. It ranks by API coverage:
 jsoniter 0.94, hutool 0.82, kotlinx-serialization 0.82, gson 0.76, ..., jackson-databind 0.53 (7th, the
@@ -314,7 +315,10 @@ for rep in 1..n:
     outcome.json = score(...); run.json = identity, preflight, termination_reason, test edits
 ```
 
-Oracle or suite timeout, failed preflight, or a timed-out baseline: `infra_fail`.
+Oracle or suite timeout, failed preflight, a timed-out baseline, or a test environment that did not start
+in the baseline, a round or the final runs (`run_tests.sh` prints `=== the test environment did not start
+===` when `run_suite.sh` exits 3: no `/app`, PostgreSQL or ZooKeeper down; for pytest subjects exit 3 is
+also pytest's internal error): `infra_fail`.
 
 ### The oracle
 
@@ -340,7 +344,8 @@ score: collected node ids == node_ids.txt (none missing, none added), and every 
 ```
 
 `run_tests.sh`, the test command the agents and the baseline use, installs the tree once, runs the
-oracle, then the project's suite (`run_suite.sh`, from the subject's Dockerfile), so every retry
+oracle (its header names no path: three of four pilot agents went looking under the one it printed),
+then the project's suite (`run_suite.sh`, from the subject's Dockerfile), so every retry
 round shows the oracle's failures and the suite's summary is the last line pytest prints. Both use
 `-p no:warnings -rfE --tb=short` and `COLUMNS=250`. The harness's scoring runs suite and oracle in
 separate containers, so nothing the suite does can reach the oracle process.
@@ -409,9 +414,18 @@ jackson-databind; nothing more for gson).
 ### Success and regressions
 
 `reference_tests.json` next to the subject file holds the suite's node ids that passed on the untouched
-environment (base commit, source library installed, built from the same Dockerfile), and the test files
-that reference a source library there (`files_referencing`: an import or a patch-target string). The
-regression set is the passed node ids outside those files. A run regresses when any of them does not
+environment (base commit, source library installed, built from the same Dockerfile), the test files
+that reference a source library there (`files_referencing`: an import or a patch-target string), and the
+passed tests that reach a source library (`source_reach.source_touching_tests`). A test reaches it when
+its own text names it (`_` counts as a word break, so `litellm_completion` does), when it uses a
+file-level name whose definition reaches it (an import, field, helper or fixture, followed
+transitively), or when setup that runs before it does (setup methods, autouse fixtures, class
+decorators, import-time code); in Python also through the conftest.py files above it and names imported
+from other test modules, never from production code. Java base classes are not followed; a file that
+does not parse, or a test not found in its file, counts as reaching. The regression set is the passed
+node ids outside that list: per test, not per file, since the per-file rule let the pipeline pilot
+break `JSONUtilsTest`'s trailing-comma tests and still succeed. dspy: 74 of 715 passed tests reach
+litellm (regression set 641, was 471); dolphinscheduler: 7 of 330 (323, was 294). A run regresses when any of them does not
 pass on the migrated tree (failed, error, skipped or not collected). Tests that mock the outgoing
 library may be rewritten under `harness_only`, but they do not count. Without a reference run,
 `success` is null, never true.
