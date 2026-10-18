@@ -17,3 +17,8 @@ class MigrationOutcome(BaseModel):
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
     test_summary: str | None = None
+    #: Why the run stopped before its budget ran out: "no_progress" (the oracle stopped improving),
+    #: "cli_timeout" (the Gemini CLI ran past its wall-clock limit and was killed).
+    stop_reason: Literal["no_progress", "cli_timeout"] | None = None
+    #: The subagent that was running when the budget ran out, if any.
+    running_subagent: str | None = None

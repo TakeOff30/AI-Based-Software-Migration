@@ -1,0 +1,19 @@
+# T1c draft for measuring only: fastjson 1.x (CVE-2026-16723). Parent of c87b0a6f3 (2026-07-22, switch to 1.2.83_noneautotype).
+id = "hsweb"
+repo_url = "https://github.com/hs-web/hsweb-framework"
+base_commit = "d927ec6452d5521628547750c277262ab7c27f9a"
+ecosystem = "maven"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["com.alibaba.fastjson"]
+scope = []
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["com.alibaba:fastjson"]
+# Placeholder: the user picks the target after candidate retrieval.
+target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "mvn -B -o test"
+setup_patches = []

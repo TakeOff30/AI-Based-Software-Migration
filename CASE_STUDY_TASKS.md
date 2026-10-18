@@ -7,9 +7,12 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | Task | Status | Branch | Outputs |
 |---|---|---|---|
 | T0 tasks file | done | case-study | `CASE_STUDY_TASKS.md` |
-| T1 repo search | todo | cs/T1 | |
-| T2 Gemini CLI arm + smoke tests | in progress | cs/T2 | |
-| T3 candidate retrieval | todo (after T1) | cs/T3 | |
+| T1 repo search | done | cs/T1 | `evaluation/case_study/notes/repo_search.md` (pair: chemprop + anomalib, Lightning CVE-2026-58659, deps at base-commit date) |
+| T1b supply-chain repo search | done: dspy + PraisonAI subjects, smoke-tested | cs/T1b | `evaluation/case_study/notes/repo_search_supply_chain.md`, `notes/supply_chain/`, `subjects/dspy*`, `subjects/praisonai*` |
+| T2 Gemini CLI arm + smoke tests | done (S1, S2 pass on gemini-3.8-flash) | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
+| T3 candidate retrieval | in progress | cs/T3 | |
+| T1b repo search v2 | in progress | cs/T1b | |
+| T1c TPL search v3 (Java) | done: dolphinscheduler subject on the merged harness (fastjson → Gson, retrieval's pick; 113 sites, Maven oracle 44 tests); full-budget pipeline pilot `t1c-ds-pilot3` ran end to end with the Jackson target (success, 431 calls) | cs/T1c | `evaluation/case_study/notes/repo_search_tpl_v3.md`, `notes/tpl_v3/`, `subjects/dolphinscheduler*`, README "Maven subjects" |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
 | T5 docs v2, drop nanobot | todo | cs/T5 | |
@@ -40,8 +43,9 @@ Decisions taken with the user (2026-10-11):
 | Migration target | Candidate retrieval (DeepSeek, one run per repo) proposes candidates; **the user picks the target library by hand** |
 | Single-agent arm | **Gemini CLI**, pinned version, run unattended |
 | Model, both arms | **gemini-3.8-flash** (lab key) |
-| Runs | **3 per cell**: {pipeline, Gemini CLI} x {smaller, bigger} = 12 measured runs |
+| Runs | **1 per cell** (2026-10-18; the evaluation is qualitative): {pipeline, Gemini CLI} x {smaller, bigger} = 4 measured runs |
 | Budget | Pipeline keeps 500 LLM calls / 20 fixer rounds; Gemini CLI gets the matching 500-turn cap |
+| Subjects, changed by T1 (2026-10-13) | **chemprop + anomalib migrating off Lightning**; priority CVE-2026-58659 (`lightning` < 2.6.6), trigger the `pytorch-lightning` 2.6.2/2.6.3 compromise; each subject resolves dependencies at its base-commit date. Replaces the litellm rows above; see `evaluation/case_study/notes/repo_search.md` |
 
 ## Shared context for every session (read first)
 
@@ -55,8 +59,8 @@ Decisions taken with the user (2026-10-11):
   CodeQL 2.27.0, Trivy 0.75.0, digest-checked). Start the frozen PyPI proxy first:
   `docker compose up -d pypi-timemachine`, then
   `docker compose run --rm --no-deps case-study --study <id> --subject <toml> ...`.
-  Dependencies resolve at the snapshot date 2026-10-01; a repo whose deps need later releases
-  will not build.
+  Each subject resolves its dependencies at its own base-commit date (T1 decision, 2026-10-13):
+  its Dockerfile sets `PIP_INDEX_URL=http://localhost:5000/snapshot/<date>`.
 - Secrets the user adds to `.env` (never written by a session): `GEMINI_API_KEY`,
   `OPENROUTER_API_KEY` (DeepSeek for retrieval), `LIBRARIES_IO_API_KEY` (present).
   Pipeline on Gemini: `LLM_PROVIDER=gemini`, `MODEL=gemini-3.8-flash`, run with
@@ -79,7 +83,7 @@ Decisions taken with the user (2026-10-11):
 T0 tasks file ─┬─> T1 repo search ──> [user approves pair] ──> T3 retrieval ──> [user picks targets] ──> T4a/T4b subjects
                ├─> T2 Gemini CLI arm + smoke tests (needs GEMINI_API_KEY for the smoke run)
                └─> T5 docs rewrite (skeleton now, numbers after T4)
-T2 + T4a + T4b ──> T6 pilots + freeze ──> T7 measured runs (12) ──> T8 analysis + walkthroughs
+T2 + T4a + T4b ──> T6 pilots + freeze ──> T7 measured runs (4) ──> T8 analysis + walkthroughs
 ```
 
 T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in parallel.
@@ -159,17 +163,23 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
   notes), branch pushed.
 
 ### T3 — Candidate retrieval per repository (one DeepSeek run each) → user picks the target
-- Depends on: T1 approved. Code: run `candidate_retrieval.main` from the `recon-pipeline`
-  worktree at its current head (record the SHA), with the CodeQL binary on PATH,
-  `--llm-discovery --mode record`, `--data-dir <main checkout>/data/priors`,
-  `LLM_PROVIDER` / `MODEL` for DeepSeek V4 Flash on OpenRouter, `GITHUB_AUTH_TOKEN=$(gh auth token)`
-  for Scorecard.
+- Depends on: T1 approved (chemprop + anomalib, see `evaluation/case_study/notes/repo_search.md`).
+- Code: run `candidate_retrieval.main` from the `recon-pipeline` worktree at its current head
+  (record the SHA), with the CodeQL binary on PATH:
+  `python -m candidate_retrieval.main pypi <checkout at base commit> lightning 2.6.1 --mode record
+  --snapshot-id <id> --data-dir <main checkout>/data/priors`. API mapping always runs (LLM
+  discovery was removed in 54a952f) and needs the model settings:
+  `LLM_PROVIDER=openai OPENAI_API_BASE=https://openrouter.ai/api/v1
+  MODEL=deepseek/deepseek-v4-flash:floor` (key from `.env`; `.env`'s `LLM_PROVIDER=openrouter` is not
+  a value this code accepts). `GITHUB_AUTH_TOKEN=$(gh auth token)` for Scorecard.
+- Inputs: chemprop at `673a87ca` and anomalib at `f19431f`, both on `lightning` 2.6.1.
 - Output per repo: `evaluation/case_study/notes/candidates_<repo>.md` — ranked candidates
   (kind, relation, coverage, security features, score) **and** every gate-dropped candidate with
   its drop reason (the gate still drops cross-API substitutes; the user may pick one anyway).
 - For the user's pick, record (Part B, one LLM, one pick):
-  - is CVE-2026-42208 fixed (litellm ≥ 1.83.7) or absent (other library)?
-  - advisories the pick introduces (OSV on the pick and its dependencies at the snapshot date);
+  - is CVE-2026-58659 fixed (`lightning` ≥ 2.6.6) or absent (other library)?
+  - advisories the pick introduces (OSV on the pick and its dependencies at the subject's
+    base-commit date);
   - reachability of those advisories from the repo's code;
   - expected breaking changes and API coverage.
 - Done when: the user's choice of target library per repo is written in the notes file.
@@ -178,18 +188,21 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 - Depends on: T3 choice for that repo. T4a and T4b run in parallel.
 - Using nanobot's files as the template: `subjects/<id>.toml` (migration_type and libraries from
   the pick, `outgoing` prefixes, `scope`, `test_edit_policy`, `sbom_command`, `reference_tests`),
-  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change), SBOM pair.
+  `subjects/<id>/Dockerfile`, `setup.patch` (the developer's dependency change, and removal of
+  agent instruction files: `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.claude/`, `.agents/`
+  — Gemini CLI auto-loads every `GEMINI.md` and the harness refuses to start it while one exists),
+  SBOM pair.
 - Verify: tests green on the untouched environment (record `reference_tests`, deselect only
   environment-drift failures with a one-line reason); baseline fails in the target environment;
-  `--measure-only` gives `files_total`, `|R|`; CodeQL rows show uses under `litellm.proxy`
-  (reachability evidence for the priority CVE); the SBOM command lists the affected litellm.
+  `--measure-only` gives `files_total`, `|R|`; CodeQL rows include the repo's `load_from_checkpoint`
+  call (reachability evidence for CVE-2026-58659); the SBOM command lists `lightning` 2.6.1.
 - Done when: `--measure-only` and one baseline run succeed in the container; branch pushed.
 
 ### T5 — Rewrite the plan and harness README for v2; drop nanobot
 - Skeleton can start after T0 (parallel with T1/T2); numbers filled after T4.
 - `CASE_STUDY_PLAN.md`: embedded single case; CVE-2026-42208 as priority and why not the
   compromise advisory (GHSA-5mg7 covers 1.82.7/1.82.8 only); research questions incl. the
-  single-vs-multi hypothesis stated before the runs; the 12-run matrix; Part B (one pick);
+  single-vs-multi hypothesis stated before the runs; the 4-run matrix and why one run per cell (qualitative; each result is one sample); Part B (one pick);
   Gemini CLI as the single-agent harness and why (native model, no proxy; Claude Code would need an
   unsupported translation proxy); related work (SWE-Chain, SWE Refactor Bench, DEPBENCH, FreshBrew)
   and the narrowed novelty claim (dependency *substitution*); threats (one model; Gemini CLI tuned
@@ -208,10 +221,10 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 
 ### T7 — Measured runs
 - Depends on: T6. Two study ids, one per arm (e.g. `v2-pipeline`, `v2-geminicli`), each with both
-  subjects, `--reps 3`, `--snapshot-mode replay --snapshot-id <the pilot's snapshot id>` so the
+  subjects, `--reps 1`, `--snapshot-mode replay --snapshot-id <the pilot's snapshot id>` so the
   web and changelog lookups the pilots recorded are replayed. Infrastructure
   failures rerun with `--rerun REASON`; pipeline failures are data.
-- Done when: 12 run folders with `outcome.json`; `journal.jsonl` explains every rerun.
+- Done when: 4 run folders with `outcome.json`; `journal.jsonl` explains every rerun.
 
 ### T8 — Analysis, labels, walkthroughs
 - Depends on: T7.
@@ -234,5 +247,5 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 
 ## Cost (rough)
 
-Retrieval and smoke tests: cents. Pilots + 12 measured runs on gemini-3.8-flash: check the current
+Retrieval and smoke tests: cents. Pilots + 4 measured runs on gemini-3.8-flash: check the current
 price in T6 before running; the 500-call / 500-turn caps bound every run.

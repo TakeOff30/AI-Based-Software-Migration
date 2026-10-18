@@ -49,10 +49,10 @@ def test_build_fixer_task_carries_a_compact_failing_baseline():
 
     baseline = payload["baseline"]
     assert baseline["passed"] is False
-    assert len(baseline["output_tail"]) == 4000
-    assert baseline["output_tail"].endswith(PYTEST_TEST_FAILURE_OUTPUT)
+    assert baseline["output_tail"].startswith("FAILED tests/test_a.py::test_load")
+    assert "x" * 100 not in baseline["output_tail"]
     assert baseline["failures"][0]["test_id"] == "test_load"
-    assert all("traceback" not in failure for failure in baseline["failures"])
+    assert baseline["failures"][0]["traceback"] == "E       TypeError: load() missing 1 required positional argument: 'Loader'"
     assert payload["last_test"] is None
 
 
@@ -482,6 +482,7 @@ import warnings
 from langgraph.errors import GraphRecursionError
 
 from graph.subgraphs.fixer_graph import (
+    ROUND_CAP_HELD_BACK,
     _invoke_migrator_collecting_messages,
     _route_after_propose,
     build_fixer_graph,
@@ -558,7 +559,7 @@ def test_propose_patches_message_leads_with_instructions_and_ends_with_the_basel
             received.append(inputs["messages"][0]["content"])
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     state = {
         "migration_spec": {"target_repo_path": "/tmp/target"},
         "orchestrator_instructions": "Patch yaml.load calls",
@@ -734,6 +735,9 @@ def _read_call_turn(call_id: str) -> AIMessage:
 class _StepCapAgent:
     """First run reads until the step cap stops it; later runs replay ``repair_states``."""
 
+    #: The fixer agent's graph nodes: one model call passes the four that are not `__start__`.
+    nodes = dict.fromkeys(("__start__", "model", "tools", "ModelCallCap.before_model", "RepeatedFailingCallGuard.after_model"))
+
     def __init__(self, repair_states):
         self.calls = []
         self._repair_states = repair_states
@@ -761,7 +765,7 @@ def test_step_cap_without_edits_continues_the_pass_instead_of_discarding_its_rea
     assert [type(m) for m in sent] == [HumanMessage, AIMessage, ToolMessage, AIMessage, ToolMessage, HumanMessage]
     assert sent[4].tool_call_id == "r2"  # the call the stop left unanswered is closed
     assert "compute_diff" in sent[-1].content
-    assert repair_config["recursion_limit"] < 40 and repair_config["tags"] == ["t"]
+    assert repair_config["recursion_limit"] == 4 * ROUND_CAP_HELD_BACK + 1 and repair_config["tags"] == ["t"]
     assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 1
 
 
@@ -832,7 +836,7 @@ def test_a_retry_pass_tells_the_fixer_its_previous_pass_made_no_edit(monkeypatch
             received.append(inputs["messages"][0]["content"])
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     state = {
         "migration_spec": {"target_repo_path": "/tmp/target"},
         "orchestrator_instructions": "Patch yaml.load calls",
@@ -866,7 +870,7 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
                 )
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     monkeypatch.setattr(fixer_graph, "invoke_with_provider_retry", lambda call: call())
     state = {"migration_spec": {"target_repo_path": "/tmp/target"}, "subgraph_pass": 1}
 

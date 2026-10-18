@@ -1,0 +1,11 @@
+tests: {'passed': 469, 'skipped': 71, 'failed': 10}; test files using the TPL: 7
+R sites executed by passing tests:              11/23 = 48%
+R sites executed by passing TPL-free tests:     0/23 = 0%
+files with uncovered sites (not by TPL-free / not by any / sites):
+    12 /    6 / 12   src/minisweagent/models/litellm_model.py
+     4 /    4 / 4    src/minisweagent/models/litellm_response_model.py
+     3 /    0 / 3    src/minisweagent/models/litellm_textbased_model.py
+     2 /    1 / 2    src/minisweagent/models/portkey_model.py
+     2 /    1 / 2    src/minisweagent/models/portkey_response_model.py
+TPL test files: tests/models/test_anthropic_model_integration.py, tests/models/test_init.py, tests/models/test_litellm_model.py, tests/models/test_litellm_textbased_model.py, tests/models/test_portkey_model.py, tests/models/test_portkey_response_model.py, tests/test_fire.py
+litellm==1.82.6

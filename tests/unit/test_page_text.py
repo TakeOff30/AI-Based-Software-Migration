@@ -1,6 +1,8 @@
 """A fetched page keeps its main text and its code examples, without the site's menus."""
 
-from tools.page_text import page_text, raw_source_url
+import pytest
+
+from tools.page_text import meta_refresh_target, page_text, raw_source_url, readable_text
 
 PAGE = """<html><body>
 <nav><a href="/">Home</a><a href="/docs">Docs</a></nav>
@@ -49,3 +51,32 @@ def test_a_github_file_page_is_read_from_its_raw_source():
         "https://raw.githubusercontent.com/encode/httpx/master/CHANGELOG.md"
     )
     assert raw_source_url("https://www.python-httpx.org/advanced/clients/") is None
+
+
+def test_a_raw_github_file_is_returned_as_is():
+    readme = "# any-llm\n\n```python\nfrom any_llm import completion\n```\n"
+
+    assert readable_text("https://raw.githubusercontent.com/mozilla-ai/any-llm/main/README.md", readme, "text/plain") == readme
+
+
+@pytest.mark.parametrize("content_type", ["application/json", "text/plain; charset=utf-8", "text/markdown", "text/x-rst"])
+def test_a_body_that_is_not_html_is_returned_as_is(content_type):
+    body = '{"info": {"description": "<p>from any_llm import completion</p>"}}'
+
+    assert readable_text("https://pypi.org/pypi/any-llm-sdk/1.12.1/json", body, content_type) == body
+
+
+def test_an_html_body_is_cleaned_even_without_a_content_type():
+    html = "<html><body><nav>Menu</nav><main><p>from any_llm import completion</p></main></body></html>"
+
+    assert readable_text("https://docs.example/", html, "") == "from any_llm import completion"
+
+
+def test_a_meta_refresh_names_the_page_to_read_next():
+    html = '<html><head><meta http-equiv="Refresh" content="0; url=\'en/stable/\'"></head><body></body></html>'
+
+    assert meta_refresh_target(html, "https://mozilla-ai.github.io/any-llm/") == "https://mozilla-ai.github.io/any-llm/en/stable/"
+
+
+def test_a_page_without_meta_refresh_has_no_target():
+    assert meta_refresh_target("<html><head><title>t</title></head></html>", "https://docs.example/") is None

@@ -1,0 +1,1 @@
+# mvn test ran 0 tests: JUnit 4 classes under Spring Boot 3 without junit-vintage-engine; engine tests also expect MySQL on 127.0.0.1:3306

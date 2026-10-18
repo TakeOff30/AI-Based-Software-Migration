@@ -1,0 +1,10 @@
+{
+  "subject_id": "dolphinscheduler",
+  "files_total": 480,
+  "r_size": 135,
+  "files_in_r": 18,
+  "api_breadth": 19,
+  "r_direct": 135,
+  "inputs_sha256": "65c3908cee81b1097374c27868a920936830f769115891d155757503358d1db6",
+  "measured_at": "2026-10-18T09:17:57.892675+00:00"
+}

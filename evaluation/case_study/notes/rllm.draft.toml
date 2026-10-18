@@ -1,0 +1,26 @@
+# T1 draft for measuring only: embeds the litellm proxy app for evaluation (uv override litellm[proxy]==1.83.0).
+id = "rllm"
+repo_url = "https://github.com/rllm-org/rllm"
+base_commit = "4e828c81680e5a85b638ceedeaf09d1e90109ca8"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["rllm"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "Apache-2.0"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

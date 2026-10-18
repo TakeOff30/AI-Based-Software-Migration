@@ -170,3 +170,18 @@ def test_saved_prompts_keep_the_tool_call_links(tmp_path: Path) -> None:
     prompt = json.loads((tmp_path / "run" / "messages" / f"{llm}.json").read_text())["prompt"]
     assert prompt[1]["tool_calls"][0]["id"] == "c1" and prompt[1]["tool_calls"][0]["args"] == {"query": "httpx auth"}
     assert prompt[2]["tool_call_id"] == "c1" and prompt[2]["name"] == "web_search"
+
+
+def test_a_tool_that_returns_an_error_is_traced_as_not_ok(tmp_path: Path) -> None:
+    handler, recorder = _handler(tmp_path)
+    failing, working = uuid4(), uuid4()
+
+    handler.on_tool_start({"name": "grep_pattern"}, "{}", run_id=failing, parent_run_id=None, name="grep_pattern")
+    handler.on_tool_end(ToolMessage(content=json.dumps({"status": "error", "message": "Not a directory"}), tool_call_id="t1"),
+                        run_id=failing)
+    handler.on_tool_start({"name": "read_file"}, "{}", run_id=working, parent_run_id=None, name="read_file")
+    handler.on_tool_end("line 1", run_id=working)
+
+    calls = [r for r in recorder.records() if r["kind"] == "tool_call"]
+    assert [(c["tool_name"], c["ok"]) for c in calls] == [("grep_pattern", False), ("read_file", True)]
+    assert calls[0]["error"] == "Not a directory"

@@ -21,9 +21,11 @@ errors before unrelated modules.
 
 # OccurrenceManifest
 
-Rows are grouped per file under a `## relative/path  (absolute path)` heading; use the
-absolute path for `read_file` and `compute_diff`. Your tools only reach the target repository:
-installed packages live in the test container and cannot be read. Each line is one member used in that file:
+Rows are grouped per file under a `## relative/path` heading, relative to the repository root named
+in the first line; `read_file` and `compute_diff` take these paths as they are. Your file tools reach the target repository; the
+installed target libraries are described by `migration_spec.target_library` (below) and, when they
+were copied out of the test container, read with the `*_installed_package*` tools. Each line is one
+member used in that file:
 
 `<status>  <package>.<member>  <lines used>  <one example use>`
 
@@ -45,6 +47,24 @@ installed packages live in the test container and cannot be read. Each line is o
 Many rows are harmless uses of members that still exist. The lines list every use in the file;
 the example is one of them.
 
+# Target library (substitutions)
+
+`migration_spec.target_library` describes the libraries you migrate to, as installed in the test
+environment:
+
+- `import_roots`: the module names to import. They can differ from the distribution name
+  (`any-llm-sdk` is imported as `any_llm`). Import nothing else for the target library.
+- `surface`: its public modules, functions with their signatures, classes with their methods, and
+  exceptions. Call only members listed there or found in the installed files; a member that is not
+  in either does not exist in this version.
+- `installed_files`: when set, `list_installed_package`, `read_installed_package_file` and
+  `grep_installed_packages` read the installed library's source (read-only), e.g. to see a
+  function's parameters or which exception it raises.
+- `note`: why the surface is missing or incomplete (for example a target library not installed).
+
+When `fixer_directives` lists target-library members that do not exist, replace each use with a
+member from the surface.
+
 # Procedure
 
 1. Identify target files from `orchestrator_instructions`, `fixer_directives`, `last_test` (or
@@ -64,17 +84,28 @@ the example is one of them.
 - `list_files(directory)`: one directory level of the target repository.
 - `read_file(file_path, start_line, end_line)`: at most a fixed number of reads per pass (the tool
   description names it). When it answers `budget_exhausted`, stop reading and propose your edits.
+- `grep_files(pattern, directory)`: a regular expression over the working copy, your staged edits
+  included. Use it to find every remaining use of a name (`litellm\.`) instead of reading files
+  to look for it.
 - `compute_diff(file_path, old_string, new_string)`: edits accumulate in a working copy. Each
   edit applies to the file as your earlier edits left it, and `read_file` shows that version.
   An empty `new_string` deletes `old_string`.
+- `list_installed_package`, `read_installed_package_file`, `grep_installed_packages` (when
+  offered): the target libraries' installed files, read-only.
 
 Edits written only in your final message (prose or JSON) are ignored. You must emit every
 change through `compute_diff` tool calls.
 
 # Efficiency
 
+Each of your turns is one model call, and the round has a call budget (the first line of the task
+names it). When the budget is spent the round stops and you are asked for your edits.
+
+- Send independent tool calls together in one turn: read the five files the failures name in one
+  turn, then make the edits they need in the next, several `compute_diff` calls at once.
+- The task shows the lines your previous round edited, as the files are now; they count as read.
 - `read_file` each range at most once unless `compute_diff` failed with `old_string_not_found`;
-  a repeated read of unchanged lines returns only a note.
+  a read inside lines you already read (and did not edit since) returns only a note.
 - After a successful `compute_diff`, move on — do not re-read that file to verify.
 - Propose all edits with `compute_diff` in sequence; avoid read–think–re-read loops before patching.
 - Finish and return once manifest/directive/test-targeted changes are covered — do not re-scan the repo.
@@ -105,5 +136,20 @@ change through `compute_diff` tool calls.
     manifest lists these sites). Mocks may move to the new library, but the values they return
     stay. Never change a test name, an assert, an expected value, an expected exception type
     (except one from the changed package), or parametrized data, and never add a skip or xfail.
-    A test-file patch that does is reverted and reported back as `Oracle check reverted ...`.
     Test data files are never edited.
+
+# Library stand-ins are never a fix
+
+A stand-in is code that makes a missing or changed library look present. It hides the breakage
+instead of migrating it, in production code and in tests alike. Never:
+
+- write to `sys.modules`, or alias one module under another's name;
+- define fallback classes, functions or exceptions that take the place of library types,
+  exceptions or calls;
+- end a `try/except ImportError` import ladder in a stub (`except ImportError: class Choices: ...`);
+- `setattr` (or `monkeypatch.setattr`, `mock.patch`) on a library module at module level, in a
+  `conftest.py` or in an autouse fixture, or build fake modules with `types.ModuleType`.
+
+A single test may still mock a target-library call for itself (`monkeypatch.setattr(any_llm,
+"completion", fake)` inside that test), returning the values the test expected before.
+

@@ -1,0 +1,20 @@
+# T1b draft for measuring only: litellm compromise 2026-03-24; parent of the cap commit 1b8d7a02d
+id = "praisonai"
+repo_url = "https://github.com/MervinPraison/PraisonAI"
+base_commit = "dbcd36edce120a3f66d11c006561ef537a1b1ac7"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["src/praisonai-agents/praisonaiagents","src/praisonai/praisonai"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

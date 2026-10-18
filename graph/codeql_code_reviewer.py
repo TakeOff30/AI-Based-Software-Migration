@@ -33,7 +33,8 @@ from models import Blackboard, OccurrenceManifest, TestCompanion
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
 from utils import log_agent_invoke_end, log_agent_invoke_error, log_agent_invoke_start
-from utils.source_paths import is_test_path
+from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
+from utils.source_paths import is_protected, is_test_path
 from utils.code_retrieval import (
     PrefixSelector,
     build_search_summary,
@@ -173,7 +174,7 @@ def scan_manifest(
             uncovered_packages=uncovered,
         )
 
-    analyzer = CodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir)
+    analyzer = ResolvingCodeQLAnalyzer(_ecosystem_for(spec), output_dir=output_dir, removed_libraries=spec.sbom_diff.removed)
     db_path = _build_database(analyzer, target_root)
 
     selector = PrefixSelector(spec.scan_prefixes, spec.ecosystem) if spec.scan_prefixes else None
@@ -253,7 +254,11 @@ def _companion_test_rows(
     limits,
     file_cache: dict,
 ) -> list:
-    """A companion's uses in test code; a failed query leaves coverage untouched (it is guidance only)."""
+    """A companion's uses in test code; a failed query leaves coverage untouched (it is guidance only).
+
+    Left out: uses in protected test paths, and attribute accesses on a parameter (`getParameter` in the
+    API path), whose type CodeQL does not know: a fixture's `monkeypatch.setattr` is not a pytest member.
+    """
     try:
         rows = analyzer.query([companion.import_root], db_path, label=companion.import_root)
     except subprocess.CalledProcessError as exc:
@@ -265,8 +270,18 @@ def _companion_test_rows(
             file_cache=file_cache, ecosystem=spec.ecosystem, include_tests=True,
         )
         for row in rows
+        if not _through_parameter(row.get("apiPath"))
     )
-    return [o for o in found if o is not None and _in_test_tree(o.file_path, target_root, spec.ecosystem)]
+    return [
+        o for o in found
+        if o is not None
+        and _in_test_tree(o.file_path, target_root, spec.ecosystem)
+        and not is_protected(Path(o.file_path).relative_to(target_root).as_posix(), spec.protected_test_paths)
+    ]
+
+
+def _through_parameter(api_path: str | None) -> bool:
+    return bool(api_path) and ("getParameter(" in api_path or "getKeywordParameter(" in api_path)
 
 
 def build_companion_finder() -> TestCompanionFinder:
@@ -279,7 +294,8 @@ def _test_companions(board: Blackboard) -> list[TestCompanion]:
         return []
     if board.manifest is not None:
         return board.manifest.test_companions
-    return build_companion_finder().find(board.spec)
+    installed = set(board.installed_distributions) if board.installed_distributions is not None else None
+    return build_companion_finder().find(board.spec, installed)
 
 
 def _in_test_tree(file_path: str, target_root: Path, ecosystem: str) -> bool:

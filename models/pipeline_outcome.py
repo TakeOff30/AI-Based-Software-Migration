@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -21,6 +22,9 @@ class PipelineOutcome(BaseModel):
     test_edit_policy: str = "forbid"
     #: Every test-file patch the test-edit gate saw, in order.
     test_edits: list[TestEditRecord] = Field(default_factory=list)
+    #: What a harness other than the pipeline records about itself (Gemini CLI: version, image id,
+    #: declared tools, sampling seen in its telemetry).
+    harness_metadata: dict[str, Any] = Field(default_factory=dict)
 
     @computed_field
     @property

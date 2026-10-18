@@ -1,0 +1,6 @@
+tests: {'passed': 734, 'failed': 42, 'skipped': 312, 'error': 5}; test files using the TPL: 13
+R sites executed by passing tests:              29/29 = 100%
+R sites executed by passing TPL-free tests:     29/29 = 100%
+files with uncovered sites (not by TPL-free / not by any / sites):
+TPL test files: tests/adapters/test_baml_adapter.py, tests/adapters/test_chat_adapter.py, tests/adapters/test_json_adapter.py, tests/adapters/test_xml_adapter.py, tests/clients/test_embedding.py, tests/clients/test_lm.py, tests/predict/test_chain_of_thought.py, tests/predict/test_predict.py, tests/predict/test_react.py, tests/primitives/test_base_module.py, tests/streaming/test_streaming.py, tests/teleprompt/test_bootstrap_trace.py, tests/utils/test_settings.py
+litellm==1.82.6

@@ -1,0 +1,25 @@
+com.github.tomakehurst:wiremock-standalone: API coverage 0.00 below 0.20
+com.github.tomakehurst:wiremock: API coverage 0.00 below 0.20
+com.google.guava:guava: API coverage 0.00 below 0.20
+com.thoughtworks.xstream:xstream-benchmark: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+com.thoughtworks.xstream:xstream-distribution: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+com.thoughtworks.xstream:xstream-jmh: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+com.thoughtworks.xstream:xstream-parent: API coverage 0.00 below 0.20
+dom4j:dom4j: API coverage 0.00 below 0.20
+io.rest-assured:rest-assured: API coverage 0.00 below 0.20
+net.thk-systems.commons:mugwort: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+org.devocative:adroit: depends on com.thoughtworks.xstream:xstream itself; API coverage 0.00 below 0.20
+org.dom4j:dom4j: API coverage 0.00 below 0.20
+org.jsoup:jsoup: API coverage 0.00 below 0.20
+org.junit.jupiter:junit-jupiter-api: API coverage 0.00 below 0.20
+org.junit.jupiter:junit-jupiter: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-autoconfigure: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-configuration-processor: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-dependencies: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-starter-actuator: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-starter-test: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-starter-validation: API coverage 0.00 below 0.20
+org.springframework.boot:spring-boot-starter: API coverage 0.00 below 0.20
+org.wiremock:wiremock-standalone: API coverage 0.02 below 0.20
+org.wiremock:wiremock: API coverage 0.00 below 0.20
+org.xmlunit:xmlunit-core: API coverage 0.00 below 0.20

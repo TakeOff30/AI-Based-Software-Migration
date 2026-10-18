@@ -1,0 +1,19 @@
+# T1c draft for measuring only: fastjson 1.x (CVE-2026-16723). HEAD 2025-12-02, still on 1.2.83.
+id = "flinkweb"
+repo_url = "https://github.com/zhp8341/flink-streaming-platform-web"
+base_commit = "c602cd1ec59135d8f1ea8c689abf2940261f58b6"
+ecosystem = "maven"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["com.alibaba.fastjson"]
+scope = []
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["com.alibaba:fastjson"]
+# Placeholder: the user picks the target after candidate retrieval.
+target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "mvn -B -o test"
+setup_patches = []

@@ -1,0 +1,3 @@
+# {'classes': 58, 'failing': 15, 'uses_tpl': 4, 'all_skipped': 0, 'no_source': 0, 'eligible': 39}
+eligible: 21/127 sites run (17%)
+all: 31/127 sites run (24%)

@@ -1,0 +1,5 @@
+# scope common + api, with oracle_tests.patch, PostgreSQL 11 + ZooKeeper 3.5.10 on an internal network; {'classes': 78, 'failing': 2, 'uses_tpl': 5, 'all_skipped': 0, 'no_source': 0, 'eligible': 71}; suite 4:11 min
+eligible: 98/98 sites run (100%)
+all: 98/98 sites run (100%)
+oracle tests alone (32 tests, no services):
+oracle_only: 98/98 sites run (100%)

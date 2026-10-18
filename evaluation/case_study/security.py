@@ -8,6 +8,7 @@ netted against eliminated ones. A gain counts only if the migration landed.
 from __future__ import annotations
 
 import json
+import re
 
 import shutil
 import subprocess
@@ -152,6 +153,34 @@ def write_pip_sbom(pip_list_output: str, output: Path) -> None:
     for package in packages:
         purl = f"pkg:pypi/{package['name'].lower()}@{package['version']}"
         components.append({"type": "library", "name": package["name"], "version": package["version"], "purl": purl, "bom-ref": purl})
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5", "components": components}, indent=2), encoding="utf-8")
+
+
+_MAVEN_NODE = re.compile(r"^(?P<prefix>[| +\\-]*)(?P<group>[\w.\-]+):(?P<artifact>[\w.\-]+):[\w\-]+:(?:[\w.\-]+:)??"
+                         r"(?P<version>[^:\s]+)(?::(?P<scope>compile|runtime|provided|test|system|import))?(?: .*)?$")
+
+
+def write_maven_sbom(tree_output: str, output: Path) -> None:
+    """CycloneDX SBOM from `mvn dependency:tree` text: compile and runtime dependencies, the project's modules left out."""
+    modules: set[str] = set()
+    found: dict[str, str] = {}
+    for line in tree_output.splitlines():
+        match = _MAVEN_NODE.match(line.rstrip())
+        if match is None:
+            continue
+        name = f"{match['group']}:{match['artifact']}"
+        if not match["prefix"]:
+            modules.add(name)
+        elif match["scope"] in ("compile", "runtime"):
+            found.setdefault(name, match["version"])
+    components = []
+    for name, version in found.items():
+        if name in modules:
+            continue
+        group, artifact = name.split(":", 1)
+        purl = f"pkg:maven/{group}/{artifact}@{version}"
+        components.append({"type": "library", "name": name, "version": version, "purl": purl, "bom-ref": purl})
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5", "components": components}, indent=2), encoding="utf-8")
 

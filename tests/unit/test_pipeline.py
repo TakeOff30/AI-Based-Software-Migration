@@ -174,11 +174,10 @@ def test_substitution_tells_the_orchestrator_what_replaces_what():
         "type": "substitution",
         "replace": ["requests", "requests-oauthlib"],
         "with": ["httpx", "oauthlib"],
-        "added": {"httpx": "0.28.1"},
+        "target_versions": {"httpx": "0.28.1"},
         "now_direct": {},
-        "removed": {"requests": "2.34.2", "requests-oauthlib": "2.0.0"},
-        "upgraded": {},
     }
+    assert "changed_packages" not in payload["migration_spec_summary"]
 
 
 def test_a_version_upgrade_keeps_the_original_orchestrator_message():
@@ -402,7 +401,8 @@ def test_build_test_run_tool_response_collection_failure():
     assert response["collection_errors"] == 3
     assert response["next_action"] == "run_fixer"
     assert "0 tests executed" in response["summary"]
-    assert "ModuleNotFoundError" in response["output_tail"]
+    assert "ModuleNotFoundError" in response["top_failures"][0]
+    assert "Interrupted: 3 errors during collection" in response["output_tail"]
 
 
 def test_parse_collection_failures_from_raw_extracts_import_error():
@@ -482,9 +482,10 @@ def test_summarize_test_snapshot_caps_failures_messages_and_tail():
             "file_path": "tests/test_a.py",
             "line_number": 5,
             "tests": 1,
+            "traceback": "E       TypeError: load() missing 1 required positional argument: 'Loader'",
         }
     ]
-    assert summary["output_tail"] == snap.raw_output_tail[-50:]
+    assert summary["output_tail"] == snap.feedback_tail[-50:]
 
 
 def test_summarize_test_snapshot_of_a_passing_run_has_no_output():
@@ -1294,6 +1295,31 @@ def test_invoke_fixer_merges_empty_batch(monkeypatch):
     assert board.proposed is not None
 
 
+def test_invoke_fixer_tells_the_orchestrator_that_the_round_hit_its_call_cap(monkeypatch):
+    # dolphinscheduler pilot 3: four rounds ended at the cap mid-edits and the orchestrator read only "Migrated 7 file(s)".
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    patch = ProposedPatch(file_path="app/a.py", unified_diff="@@ -1 +1 @@\n-a\n+b\n", occurrence_ids=[], rationale="r")
+
+    class _FakeGraph:
+        def __init__(self, capped):
+            self.capped = capped
+
+        def invoke(self, *_args, **_kwargs):
+            board.llm_calls += 54  # 6 of the 60 are held back for a repair turn that did not run
+            batch = ProposedPatchBatch(patches=[patch], wave_id=1, fixer_summary="Migrated 1 file(s)")
+            return {"structured_response": batch, "round_cap_hit": self.capped}
+
+    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(True))
+    capped = invoke_fixer(board, tracker, round_call_cap=60)
+    assert capped["round_capped"] is True
+    assert "used 54 of its 60 model calls" in capped["round_cap_note"]
+    assert "run_fixer" in capped["round_cap_note"]
+
+    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(False))
+    assert invoke_fixer(board, tracker, round_call_cap=54)["round_capped"] is False
+
+
 def test_invoke_fixer_empty_batch_after_compact_prior_does_not_crash(monkeypatch):
     board = Blackboard(
         spec=minimal_migration_spec(),
@@ -1508,7 +1534,7 @@ def test_pending_work_names_test_edits_reverted_by_the_gate():
         last_review=PatchReview(items=[], batch_decision="approve", reviewer_summary="ok"),
         reviewer_rounds=1,
         last_apply=ExecutionReport(
-            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Oracle check reverted")],
+            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Test-edit gate refused")],
             iteration=1,
         ),
         last_test=TestRunSnapshot(status="failure", passed=False),

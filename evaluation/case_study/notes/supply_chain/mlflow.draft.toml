@@ -1,0 +1,20 @@
+# T1b draft for measuring only: litellm compromise 2026-03-24; parent of the pin commit 9a97551c9
+id = "mlflow"
+repo_url = "https://github.com/mlflow/mlflow"
+base_commit = "32cb6053e9ebfcce2bff82869c3be30f9eaa0e3d"
+ecosystem = "pypi"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["mlflow"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

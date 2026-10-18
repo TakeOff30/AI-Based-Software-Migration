@@ -1,0 +1,19 @@
+# T1c draft for measuring only: fastjson 1.x (CVE-2026-16723). Parent of 94c62ff3c1 (2026-08-03, bump to 1.2.84); only its two fastjson modules.
+id = "solon"
+repo_url = "https://github.com/opensolon/solon"
+base_commit = "5de6c04d80f18cad9f6b9243f13ea39da5d11b80"
+ecosystem = "maven"
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["com.alibaba.fastjson"]
+scope = ["solon-projects/solon-serialization/solon-serialization-fastjson","solon-projects/nami/nami-coder-fastjson"]
+sbom_source = "../../subjects/nanobot/sbom_source.json"
+sbom_target = "../../subjects/nanobot/sbom_target.json"
+source_libraries = ["com.alibaba:fastjson"]
+# Placeholder: the user picks the target after candidate retrieval.
+target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
+test_edit_policy = "harness_only"
+[build]
+test_command = "mvn -B -o test"
+setup_patches = []

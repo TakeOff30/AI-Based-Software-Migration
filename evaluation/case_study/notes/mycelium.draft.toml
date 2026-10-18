@@ -1,0 +1,26 @@
+# T1b draft for measuring only: agent coordination backend + CLI; parent of the human migration fb5016f935 (litellm -> pi CLI, 2026-08-12).
+id = "mycelium"
+repo_url = "https://github.com/mycelium-io/mycelium"
+base_commit = "d5a32848d2cbedf72cdaa46e7abd93704ff9dbce"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["fastapi-backend/app", "mycelium-cli/src"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "Apache-2.0"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

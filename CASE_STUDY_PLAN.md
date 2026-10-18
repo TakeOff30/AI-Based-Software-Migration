@@ -59,7 +59,7 @@ another repository.
 
 | ID      | Question                                                                            | Primary metrics                                            |
 | ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **RQ1** | Does the pipeline land a real substitution that a supply-chain incident forced?     | tests pass, landed, call-site recall, residual references; diff against the maintainers' migration (§5A) |
+| **RQ1** | Does the pipeline land a real substitution that a supply-chain incident forced?     | success (oracle and no regression), landed, call-site recall, residual references; diff against the maintainers' migration (§5A) |
 | **RQ2** | What does one such migration cost, and which agent spends it?                       | wall time, tokens per agent and per fixer round, tokens per call site (§7) |
 | **RQ3** | When the pipeline fails, where does it fail — manifest, migrator, or test oracle?   | manifest recall vs. call-site recall vs. outcome (§4.4)    |
 | **RQ4** | Do retries make progress, or repeat the same failure?                              | failure signature per iteration, termination reason (§5C) |
@@ -75,7 +75,7 @@ cannot produce.
 ### 3.1 Why one subject
 
 The first design ran three subjects, one per difficulty tier, to draw cost curves. On 2026-10-10
-it was cut to one. A single migration studied in depth, with repetitions and a human reference,
+it was cut to one. A single migration studied in depth, against a human reference,
 says more about how the pipeline behaves than three migrations studied thinly. The cost of the
 choice is stated in §11: nothing here generalises beyond this migration.
 
@@ -139,8 +139,10 @@ retrieval stage (§12).
 ### 3.5 Contamination control
 
 The upstream migration is public since 2026-03-24. The model's knowledge cutoff is recorded in
-`study.json`; if it is later than that date, the subject is marked as potentially contaminated, and
-the agent's diff is compared with `3dfdab704e` for verbatim overlap.
+`study.json` (required for a measured run); if it is later than that date, the subject is marked as
+potentially contaminated, and the agent's diff is compared with `3dfdab704e` for verbatim overlap.
+No agent can read the upstream fix from the repository: the tree it gets is a fresh repository with
+one commit (the base commit plus the setup patches), and the pipeline's file tools refuse `.git`.
 
 ---
 
@@ -235,15 +237,25 @@ residual reference a leftover and a completeness failure. The scorer applies thi
 
 ### A. Correctness
 
-- **Tests pass**: the subject's own full suite passes in the harness's oracle run after the pipeline stops (§8).
-- **Migration complete**: substitution → residual references = 0; version bump → no upgraded
-  package is still present at its old version in the twin's environment SBOM (falls back to
-  residual references when no SBOM could be generated).
-- **Test count non-decreasing** (MigrationBench's invariance guard), parsed from pytest or
-  Surefire output.
-- **Landed** = all three. Success rates are reported for "tests pass" and "landed" side by side;
-  the gap between the two rows is the weak-oracle effect.
-- Call-site recall, missed sites, residual references (§4.3).
+- **Success** (decided 2026-10-17): every oracle test passes, with exactly the oracle's node ids
+  collected, **and** no regression among the project's tests that never touched the outgoing
+  library. "Never touched" means the test file does not reference a source library on the untouched
+  tree; "regression" means a node id that passed on the untouched environment (base commit, source
+  library installed) no longer passes. The oracle is a set of HTTP-level tests per subject that the
+  harness runs outside the agent's tree, as its own pytest process, with a guard against a faked
+  target library (`evaluation/case_study/README.md` §4). Without a reference run, success is unknown.
+  A subject without an oracle falls back to the full suite passing with a non-decreasing test count.
+- **Tests that mock the outgoing library** may be rewritten under `harness_only` (decided
+  2026-10-17), but they do not count toward success.
+- **Full suite** (secondary column): the subject's whole suite passes in the harness's run.
+- **Outgoing removed** (was "migration complete"): substitution → residual references = 0; version
+  bump → no upgraded package is still present at its old version in the twin's environment SBOM
+  (falls back to residual references when no SBOM could be generated).
+- **Landed** = success and outgoing removed. Success, landed and the full suite are reported side
+  by side; the gap between success and landed is the incomplete-migration effect.
+- Call-site recall over the sites whose line names the library, missed sites, residual references
+  (§4.3). Sites CodeQL reaches only through returned values (`.choices`, `.data`) are a covariate
+  (`flow_site_recall`).
 - **Passing-run check** (hand-coded, §5C.1): every passing run is read once and given two fields.
 - Test-suite adequacy as a covariate where a coverage command exists.
 
@@ -379,10 +391,12 @@ and the provider may serve a different snapshot. `node` is the agent that made t
 orchestrator's `run_fixer` calls so far. Prompt and response text of every call go to
 `messages/<call_id>.json`, redacted.
 
-Per run, `run.json` records identity and outcome: `run_id, subject, rep, tier, migration_kind,
-ecosystem, model, snapshot_id, files_total, r_size, files_in_r, api_breadth, started_at,
-finished_at, wall_time_s, iterations, test_rounds, termination_reason, abort_reason,
-budget_exceeded, llm_calls, pipeline_tests_passed, oracle_wall_time_s, oracle_timed_out, error`.
+Per run, `run.json` records identity and outcome: `run_id, study_id, harness, subject, rep, tier,
+migration_kind, ecosystem, model, snapshot_id, files_total, r_size, files_in_r, api_breadth,
+started_at, finished_at, baseline_sha, preflight, wall_time_s, iterations, test_rounds,
+termination_reason, infra_reason, abort_reason, budget_exceeded, llm_calls, pipeline_tests_passed,
+test_edits, success, landed, oracle_passed, oracle_total, regressions, full_suite_pass,
+outgoing_removed, final_tests_wall_time_s, oracle_wall_time_s, oracle_timed_out, error`.
 
 ### 7.2 The plots
 
@@ -395,12 +409,12 @@ is the reference for what the pipeline was tuned on.
 | P4 | stacked bars per agent (orchestrator / web search / fixer / patch reviewer), per run  | RQ2: which agent spends the tokens                         |
 | P5 | iterations per run                                                                     | RQ4                                                        |
 | P6 | tokens per call site in `R`, nanobot vs. the benchmark point                           | RQ2, normalised by the size of the migration               |
-| P8 | success rate, "tests pass" and "landed" side by side, Wilson intervals                 | RQ1                                                        |
+| P8 | outcome per run, "success" and "landed" side by side per arm                         | RQ1                                                        |
 
 `analysis.py` also draws P1–P3 and P7. With two x-values (benchmark point, nanobot) they are shown
 for completeness and not read as curves.
 
-Repetitions are never averaged away. Each run is a point. The median is overlaid.
+Each run is one point; there is one run per arm and subject.
 
 ### 7.4 Computation
 
@@ -418,37 +432,30 @@ write-up can be regenerated from the run folders.
 **Factors.** None varied: one subject, one model, one configuration. The design is repeated runs of
 one cell.
 
-**Repetitions.** `n` = 5 runs, mandatory. The pipeline is nondeterministic even at
-temperature 0 (Ouyang et al. 2025), so one run per cell carries no information. Prefer 5 where
-affordable (§10 step 5).
+**Repetitions.** One run per arm and subject (decided 2026-10-18). The evaluation is qualitative:
+each run is read and narrated from its trace. The pipeline is nondeterministic even at temperature 0
+(Ouyang et al. 2025), so a run shows one possible outcome, not a rate; the write-up says so wherever
+a result is reported.
 
 **Held fixed, enforced.** Model, provider, per-agent temperature (all four agents at 0.1),
 `max_retries`, the orchestrator's budget (LLM calls, fixer rounds), the agents' limits
 (`agent_limits`: output caps off and recursion limits lifted for the case study, so the budget is
 the only bound), the retry-round early stop (`round_maxfail`), prompts (hashed), manifest caps, snapshot id, tier thresholds, pipeline git SHA.
 
-**Tests pass = the harness's oracle run.** The pipeline's retry rounds stop after 25 failures, to
-save time on slow suites. That shortened run is the pipeline's
-signal, not the measurement. After the pipeline stops, the harness runs the full suite once on the
-migrated tree, and that result is "tests pass" in every table. The runner writes them to `study.json` on the first run and refuses
+**Success = the harness's runs.** The pipeline's own test runs are its signal, not the measurement.
+After the pipeline stops, the harness runs the project's suite and the oracle on the migrated tree,
+each in a fresh container, and scores success from those (§5A). Retry rounds run the whole suite
+(`round_maxfail` 0) unless a study sets an early stop. The runner writes them to `study.json` on the first run and refuses
 any later run whose values differ.
 
-**Statistics per subject**, with `n` runs and `c` successes, computed for "tests pass" and "landed":
-
-```
-pass@1  = c / n                                   # main number
-pass@k  ≈ 1 − (1 − p)^k,  p = c/n                 # at least one of k succeeds; practitioner view, secondary
-pass^k  ≈ p^k                                     # all k succeed; reliability (Yao et al. 2024)
-Wilson 95 % interval on pass@1                     # never the normal approximation (Bowyer et al. 2025)
-```
-
-With `n = k` the exact combinatorial forms collapse to 0 or 1, so the estimated forms are used and
-labelled as estimates; with `n = 5` the exact `pass@3` and `pass^3` carry information and are
-reported too. The benchmark's `pass@1` (one run over 100 tasks) and the case study's (`n` runs over
-one subject) have different denominators; this is stated wherever they appear together.
+**Reported per arm and subject:** "success" and "landed" of the one run, with its cost, iterations
+and failure location. No success rates, `pass@k` or intervals: with one run they collapse to 0 or 1.
+A run that ended for an infrastructure reason is rerun and the failed attempt is left out. The
+benchmark's `pass@1` (one run over 100 tasks) is a rate and the case study's outcome is not; this is
+stated wherever they appear together.
 
 **Analysis.** With one subject this is a single-case evaluation, not a controlled experiment.
-Report the runs, their dispersion and the comparison with the human migration. No p-values.
+Report each run and its comparison with the human migration. No p-values.
 
 ---
 
@@ -461,7 +468,9 @@ see the module README for the file layout.
 | --------------------------------------------------------------------- | -------------------------------------------------------------- | ------------- |
 | Token and latency recording per LLM call, per agent, per fixer round  | `trace.py`; `main.run_pipeline(callbacks=)` → `configurable.study_callbacks` | §7 |
 | Retry history                                                         | `test_round` records of the trace, `test_round<k>.txt`         | RQ4           |
-| Final test verdict independent of the pipeline                        | `runner.CaseStudyRunner._oracle_run`, `final_tests.txt`        | §5A           |
+| Final test verdict independent of the pipeline                        | `runner.CaseStudyRunner._final_tests`, `final_tests.txt`, `oracle_tests.txt`, `junit/` | §5A |
+| Oracle outside the agent's tree, its guard, the reference run          | `oracle.py`, `oracle_support/`, `<subject>.reference_tests.json` | §5A        |
+| No upstream history, environment checked before any LLM call           | `workspace.py`, `preflight.py`                                 | §3.5, §8      |
 | Scope and dotted prefixes for the pipeline's own scan                 | `MigrationSpec.scan_paths`; `utils.code_retrieval.PrefixSelector` | §4.2       |
 | Frozen configuration and journal                                      | `study.py`                                                     | §8, §10       |
 | Language-neutral subjects (PyPI, Maven)                               | `subject.py`; `MigrationSpec.ecosystem`, `scan_prefixes`, `test_timeout_s`; `utils/source_paths.py` | §3 |
@@ -486,7 +495,7 @@ Still manual: coverage of `R` (subject-specific command) and the labels of §5C.
 5. **Pilot:** the subject × 1–2 runs, to find pipeline bugs and settle the budget.
    Systematic early stopping seen in the pilot is a design flaw to fix *before* the freeze, not
    after.
-6. **Full run:** 5 repetitions, fully autonomous (rules below).
+6. **Full run:** one run per arm and subject, fully autonomous (rules below).
 7. **Label** failed runs with the codebook; check passing runs; write `labels.jsonl`.
 8. **Optional assisted phase** (rules below), reported in its own section.
 9. **Analysis.** Write the chapter from `runs.csv`, `figures/`, `labels.jsonl` and `journal.jsonl`
@@ -530,8 +539,8 @@ separately from the autonomous results; never counted in the cost numbers.
 - **Construct.** "Tests pass" is not "migration correct". Mitigated by residual references,
   call-site recall, the landed/tests-pass split, and the passing-run check. Test suites detect only
   about half of injected faults in the best available study, so this ceiling is stated.
-- **Internal.** `R` is a lower bound (§4.5). Nondeterminism, mitigated by repetitions and reported
-  as dispersion. Hosted models change under a stable name (Sallou et al. 2024): the served model id
+- **Internal.** `R` is a lower bound (§4.5). Nondeterminism is not measured: one run per cell shows
+  one possible outcome, and a rerun may end differently. Hosted models change under a stable name (Sallou et al. 2024): the served model id
   and every run's timestamp are recorded.
 - **External.** One subject, one migration, one model. Findings describe how the pipeline handled
   this migration; nothing is claimed beyond it.
@@ -559,8 +568,8 @@ separately from the autonomous results; never counted in the cost numbers.
 ## 12. Open decisions
 
 0. **Model of the final evaluation.** Not chosen yet. The setup is tested with Nemotron 3 Super,
-   free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, all repetitions of a subject
-   run on one provider; `run.json` records it.
+   free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, every run
+   uses one provider; `run.json` records it.
 
 1. **Which subject.** Decided 2026-10-10: nanobot (§3).
 2. **Is candidate retrieval in the loop?** Not for v1. It ranked only litellm upgrades for this
@@ -568,7 +577,7 @@ separately from the autonomous results; never counted in the cost numbers.
    it proposes the maintainers' choice.
 3. **Differential testing?** _Recommended: out._ The ceiling for v1 is test-pass, call-site recall
    and residual references.
-4. **Repetitions.** 5, unless the pilot's per-run cost rules it out.
+4. **Repetitions.** Decided 2026-10-18: one run per arm and subject (§8).
 
 ---
 

@@ -57,6 +57,10 @@ class TraceRecorder:
         run_dir.mkdir(parents=True, exist_ok=True)
         self._trace_path.touch()
 
+    @property
+    def run_dir(self) -> Path:
+        return self._trace_path.parent
+
     def write_test_round(self, number: int, output: str) -> None:
         (self._trace_path.parent / f"test_round{number}.txt").write_text(output, encoding="utf-8")
 
@@ -174,6 +178,11 @@ class TraceCallbackHandler(BaseCallbackHandler):
 
     # -- attribution helpers ------------------------------------------------
 
+    @property
+    def recorder(self) -> TraceRecorder:
+        """For a harness that records its own calls (Gemini CLI) rather than through callbacks."""
+        return self._recorder
+
     def _remember(self, run_id: UUID, parent_run_id: UUID | None) -> None:
         self._parents[run_id] = parent_run_id
 
@@ -280,7 +289,10 @@ class TraceCallbackHandler(BaseCallbackHandler):
     def on_tool_end(self, output, *, run_id, **kwargs):
         started = self._started.get(run_id)
         extra = started.extra if started else {}
-        self._finish(run_id, ok=True, output_chars=len(str(output)), **extra)
+        payload = _tool_payload(output)
+        failed = payload.get("status") == "error"
+        error = {"error": str(payload.get("message") or payload.get("reason") or "error")} if failed else {}
+        self._finish(run_id, ok=not failed, output_chars=len(str(output)), **error, **extra)
         if started is not None and extra.get("tool_name") == self._test_round_tool:
             self._record_test_round(output, started)
 

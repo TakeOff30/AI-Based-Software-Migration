@@ -52,6 +52,7 @@ def research_digest_for(packages: Sequence[str], modules: Collection[str]) -> ty
     """
     usable = frozenset(modules) | frozenset(sys.stdlib_module_names)
     chosen = ", ".join(packages)
+    imports = ", ".join(dict.fromkeys(modules))
     note_model = create_model(
         "ApiMigrationNote", __base__=ApiMigrationNote, package_name=(Literal[tuple(packages)], ...)  # type: ignore[valid-type]
     )
@@ -70,8 +71,8 @@ def research_digest_for(packages: Sequence[str], modules: Collection[str]) -> ty
             if not dropped:
                 return self, ""
             return self.model_copy(update={"notes": kept}), (
-                f"{len(dropped)} notes were dropped because they use libraries the project does not "
-                f"depend on: {'; '.join(dropped)}. Use only {chosen} and the standard library."
+                f"{len(dropped)} notes were dropped because they use modules the project does not "
+                f"have: {'; '.join(dropped)}. Use only {chosen} (import {imports}) and the standard library."
             )
 
     return ResearchDigest

@@ -8,23 +8,19 @@ from __future__ import annotations
 
 import ast
 import csv
+import re
 import subprocess
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
-from candidate_retrieval.codeql_analysis import CodeQLAnalyzer
-from candidate_retrieval.ecosystems import Ecosystem, MavenEcosystem, PyPIEcosystem
+from utils.maven_scan_copy import ResolvingCodeQLAnalyzer
 from utils.code_retrieval import PrefixSelector
-from utils.source_paths import is_production_source_file
+from utils.source_paths import SOURCE_SUFFIX, is_production_source_file
 
-from .scoring import UsageRow, required_sites, rows_from_codeql
-from .subject import Subject, SubjectMeasurement
+from .scoring import LibraryPatch, UsageRow, required_sites, rows_from_codeql
+from .subject import Subject, SubjectMeasurement, ecosystem_object
 
-_ROW_FIELDS = ("file", "line_start", "line_end", "member")
-
-
-def ecosystem_object(name: str) -> Ecosystem:
-    return MavenEcosystem() if name == "maven" else PyPIEcosystem()
+_ROW_FIELDS = ("file", "line_start", "line_end", "member", "direct")
 
 
 def count_source_files(repo_root: Path, ecosystem: str) -> int:
@@ -38,7 +34,8 @@ def count_source_files(repo_root: Path, ecosystem: str) -> int:
 
 
 def codeql_usage_rows(
-    repo_root: Path, ecosystem: str, prefixes: Iterable[str], output_dir: Path
+    repo_root: Path, ecosystem: str, prefixes: Iterable[str], output_dir: Path,
+    removed_libraries: Mapping[str, str] | None = None,
 ) -> list[UsageRow]:
     """Every use of `prefixes` in the repository, one database build, one query per root.
 
@@ -51,7 +48,7 @@ def codeql_usage_rows(
     files a second time under the capitalised path; those rows name files that do not exist.
     """
     selector = PrefixSelector(prefixes, ecosystem)
-    analyzer = CodeQLAnalyzer(ecosystem_object(ecosystem), output_dir=output_dir)
+    analyzer = ResolvingCodeQLAnalyzer(ecosystem_object(ecosystem), output_dir=output_dir, removed_libraries=removed_libraries)
     db_path = analyzer.create_database(repo_root)
     raw: list[dict[str, str]] = []
     for root in selector.query_roots:
@@ -145,6 +142,151 @@ def dangling_uses(source_root: Path, target_root: Path, files: Iterable[str], pr
     return sorted(rows, key=lambda r: (r.file, r.line_start, r.member))
 
 
+def target_library_patches(
+    source_root: Path, target_root: Path, scope: Iterable[str], roots: Iterable[str], *, ecosystem: str = "pypi"
+) -> list[LibraryPatch]:
+    """Writes onto the target library's namespace that the migrated production code added.
+
+    Python: an assignment (plain or augmented) to an attribute reached through a name the file bound by
+    importing the library, a `setattr` on such a name, or a `sys.modules` entry under one of `roots`.
+    Java cannot reassign a library's members; its counterpart is a class declared in the library's own
+    package (`package com.google.gson.internal;`), which joins or shadows the library on the classpath.
+    Writes the untouched tree already had are left out, as are test files and files outside `scope`.
+    A flag for the analysis: the Gemini CLI pilot on dspy passed every oracle test through a shim that
+    assigned litellm's names onto `any_llm` at import, which no other score records.
+    """
+    roots = tuple(roots)
+    if not roots:
+        return []
+    before = {(p.file, p.target, p.kind) for p in _library_patches_in_tree(source_root, scope, roots, ecosystem)}
+    return [
+        p for p in _library_patches_in_tree(target_root, scope, roots, ecosystem)
+        if (p.file, p.target, p.kind) not in before
+    ]
+
+
+def _library_patches_in_tree(root: Path, scope: Iterable[str], roots: tuple[str, ...], ecosystem: str) -> list[LibraryPatch]:
+    root = root.resolve()
+    suffix = SOURCE_SUFFIX[ecosystem]
+    patches: list[LibraryPatch] = []
+    for folder in list(scope) or ["."]:
+        base = root / folder
+        paths = [base] if base.is_file() else sorted(base.rglob(f"*{suffix}")) if base.is_dir() else []
+        for path in paths:
+            relative = path.relative_to(root).as_posix()
+            if not is_production_source_file(Path(relative), ecosystem):
+                continue
+            if ecosystem == "maven":
+                patches.extend(_java_classes_in_library_package(relative, path, roots))
+            elif (tree := _parse(path)) is not None:
+                patches.extend(_library_patches_in_file(relative, tree, roots))
+    return sorted(patches, key=lambda p: (p.file, p.line, p.target))
+
+
+_JAVA_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+_JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.M)
+
+
+def _java_classes_in_library_package(file: str, path: Path, roots: tuple[str, ...]) -> list[LibraryPatch]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    # Comments are blanked line for line, so the package declaration keeps its line number.
+    code = _JAVA_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    match = _JAVA_PACKAGE.search(code)
+    if match is None:
+        return []
+    package = match.group(1)
+    if not any(package == r or package.startswith(r + ".") for r in roots):
+        return []
+    line = code.count("\n", 0, match.start(1)) + 1
+    return [LibraryPatch(file=file, line=line, target=f"{package}.{path.stem}", kind="package")]
+
+
+def _library_patches_in_file(file: str, tree: ast.AST, roots: tuple[str, ...]) -> list[LibraryPatch]:
+    def in_library(module: str) -> bool:
+        return any(module == r or module.startswith(r + ".") for r in roots)
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if in_library(alias.name):
+                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0 and in_library(node.module):
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def library_path(node: ast.expr) -> str | None:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if isinstance(node, ast.Name) and node.id in aliases:
+            return ".".join([aliases[node.id], *reversed(parts)])
+        return None
+
+    patches: list[LibraryPatch] = []
+    for node in ast.walk(tree):
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        for target in targets:
+            if isinstance(target, ast.Attribute) and (path := library_path(target)):
+                patches.append(LibraryPatch(file=file, line=target.lineno, target=path, kind="attribute"))
+            elif (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Attribute) and target.value.attr == "modules"
+                and isinstance(target.value.value, ast.Name) and target.value.value.id == "sys"
+                and isinstance(target.slice, ast.Constant) and isinstance(target.slice.value, str)
+                and in_library(target.slice.value)
+            ):
+                patches.append(LibraryPatch(
+                    file=file, line=target.lineno, target=f"sys.modules['{target.slice.value}']", kind="sys_modules"))
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "setattr"
+            and len(node.args) >= 2 and (path := library_path(node.args[0]))
+        ):
+            name = node.args[1].value if isinstance(node.args[1], ast.Constant) else "?"
+            patches.append(LibraryPatch(file=file, line=node.lineno, target=f"{path}.{name}", kind="setattr"))
+    return patches
+
+
+def mark_direct(rows: Iterable[UsageRow], repo_root: Path, prefixes: Iterable[str]) -> list[UsageRow]:
+    """Mark each row direct when its lines name the outgoing library (an import of it, or a name it bound).
+
+    CodeQL also follows values the library returned (`response.choices`, `.data`): those rows are
+    flow-derived. They describe how far the library's objects travel, but need no edit of their own
+    when the new client returns the same shape, so call-site recall counts only direct rows.
+    """
+    prefixes = list(prefixes)
+    lines_by_file: dict[str, set[int]] = {}
+    marked: list[UsageRow] = []
+    for row in rows:
+        if row.file not in lines_by_file:
+            lines_by_file[row.file] = _lines_naming_outgoing(repo_root / row.file, prefixes)
+        direct = any(line in lines_by_file[row.file] for line in range(row.line_start, row.line_end + 1))
+        marked.append(row.model_copy(update={"direct": direct}))
+    return marked
+
+
+def _lines_naming_outgoing(path: Path, prefixes: list[str]) -> set[int]:
+    tree = _parse(path)
+    if tree is None:
+        return set()
+    bound = _bound_to_outgoing(tree, prefixes)
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in bound:
+            lines.add(node.lineno)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and _bound_to_outgoing(ast.Module(body=[node], type_ignores=[]), prefixes):
+            lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return lines
+
+
 def write_rows_csv(rows: Iterable[UsageRow], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -167,6 +309,8 @@ def measure_subject(subject: Subject, repo_root: Path, rows: list[UsageRow]) -> 
         subject_id=subject.id,
         files_total=count_source_files(repo_root, subject.ecosystem),
         r_size=len(required_sites(rows)),
+        r_direct=len(required_sites(row for row in rows if row.direct)),
         files_in_r=len({row.file for row in rows}),
         api_breadth=len({row.member for row in rows}),
+        inputs_sha256=subject.measurement_key(),
     )

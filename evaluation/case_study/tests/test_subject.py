@@ -108,3 +108,14 @@ def test_empty_scope_is_the_whole_repository(tmp_path: Path) -> None:
 def test_scope_must_stay_inside_the_repository(tmp_path: Path, bad: str) -> None:
     with pytest.raises(ValueError, match="scope"):
         _with_scope(tmp_path, bad)
+
+
+def test_a_changed_usage_query_changes_the_measurement_key(tmp_path: Path, monkeypatch) -> None:
+    """R_pre is cached by this key; the Java query gained annotations without a re-measure."""
+    from candidate_retrieval.ecosystems import MavenEcosystem
+
+    subject = _with_scope(tmp_path, "[]")
+    before = subject.measurement_key()
+    monkeypatch.setattr(MavenEcosystem, "codeql_query", lambda self, prefixes: "select 1")
+
+    assert subject.measurement_key() != before

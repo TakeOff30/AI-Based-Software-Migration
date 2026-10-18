@@ -5,18 +5,21 @@ import pytest
 from graph.subagents import web_search as ws
 from graph.subagents.web_search import WebSearchLimits, WebSearchToolContext, web_search_tools
 from tools import knowledge
-from tools.search_backend import SearchResult, active_backend, set_search_backend
+from tools.search_backend import EngineBlocked, NotRecorded, SearchResult, SearchUnavailable, active_backend, set_search_backend
 
 
 class _Backend:
     def __init__(self, fail: bool = False):
         self.fail = fail
+        self.empty = False
         self.queries: list[str] = []
 
     def search(self, query, max_results):
         self.queries.append(query)
         if self.fail:
-            raise RuntimeError("engine unreachable")
+            raise SearchUnavailable({"yahoo": EngineBlocked("yahoo", 429)})
+        if self.empty:
+            return []
         return [SearchResult(title=query, url=f"https://x.example/{len(self.queries)}", snippet="s")]
 
     def get_document(self, doc_id):
@@ -52,7 +55,7 @@ def test_searches_stop_at_the_budget_without_touching_the_network(backend):
     assert len(backend.queries) == 2
 
 
-def test_a_repeated_query_is_refused_and_counts_against_the_budget(backend):
+def test_a_repeated_query_is_refused_without_using_the_budget(backend):
     ctx = _ctx(max_searches=3)
 
     ctx.web_search("Pandas  append removed")
@@ -60,22 +63,44 @@ def test_a_repeated_query_is_refused_and_counts_against_the_budget(backend):
 
     assert repeated["status"] == "duplicate_query"
     assert backend.queries == ["Pandas  append removed"]
-    assert ctx.searches_used == 2
+    assert ctx.searches_used == 1
 
 
-def test_search_is_declared_unavailable_after_consecutive_errors(backend):
+def test_search_is_declared_unavailable_after_consecutive_blocks(backend):
     backend.fail = True
     ctx = _ctx(max_searches=6, max_consecutive_errors=2)
 
-    assert ctx.web_search("q1")["status"] == "error"
-    assert ctx.web_search("q2")["status"] == "error"
+    assert ctx.web_search("q1")["status"] == "unavailable"
+    assert ctx.web_search("q2")["status"] == "unavailable"
     third = ctx.web_search("q3")
 
     assert third["status"] == "search_unavailable"
+    assert "read_page" in third["message"]
     assert len(backend.queries) == 2
 
 
-def test_a_successful_search_resets_the_error_streak(backend):
+def test_empty_answers_never_stop_the_search(backend):
+    """Blocks looked like empty answers, so two "no results" stopped all research of the dspy run."""
+    backend.empty = True
+    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
+
+    statuses = [ctx.web_search(f"q{n}")["status"] for n in range(4)]
+
+    assert statuses == ["success"] * 4
+    assert (ctx.successful_searches, ctx.empty_searches) == (0, 4)
+
+
+def test_a_snapshot_miss_does_not_count_toward_the_stop(monkeypatch):
+    monkeypatch.setattr(ws.knowledge, "web_search", lambda query, max_results: {"status": "not_recorded", "message": "m"})
+    ctx = _ctx(max_searches=6, max_consecutive_errors=1)
+
+    statuses = [ctx.web_search(f"q{n}")["status"] for n in range(3)]
+
+    assert statuses == ["not_recorded"] * 3
+    assert ctx.unavailable_searches == 0
+
+
+def test_a_successful_search_resets_the_block_streak(backend):
     ctx = _ctx(max_searches=6, max_consecutive_errors=2)
     backend.fail = True
     ctx.web_search("q1")
@@ -84,7 +109,17 @@ def test_a_successful_search_resets_the_error_streak(backend):
     backend.fail = True
     ctx.web_search("q3")
 
-    assert ctx.web_search("q4")["status"] == "error"
+    assert ctx.web_search("q4")["status"] == "unavailable"
+
+
+def test_read_page_still_works_after_search_stopped(backend, monkeypatch):
+    monkeypatch.setattr(ws.knowledge, "fetch_page_text", lambda url: "from any_llm import completion\n")
+    backend.fail = True
+    ctx = _ctx(max_searches=6, max_consecutive_errors=1)
+    ctx.web_search("q1")
+
+    assert ctx.web_search("q2")["status"] == "search_unavailable"
+    assert ctx.read_page("https://pypi.org/project/any-llm-sdk/1.12.1/")["status"] == "success"
 
 
 def test_read_page_is_capped_and_cached_per_url(monkeypatch):
@@ -150,16 +185,15 @@ def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_pa
     assert second["status"] == "budget_exhausted"
 
 
-def test_a_failing_page_read_becomes_an_error_result(monkeypatch):
+def test_a_page_missing_from_the_snapshot_is_not_an_error(monkeypatch):
     def replay_miss(url):
-        raise LookupError("snapshot has no web_page entry")
+        raise NotRecorded("snapshot has no web_page entry")
 
     monkeypatch.setattr(ws.knowledge, "fetch_page_text", replay_miss)
 
     page = _ctx().read_page("https://never-recorded.example")
 
-    assert page["status"] == "error"
-    assert "no web_page entry" in page["message"]
+    assert page["status"] == "not_recorded"
 
 
 def test_tool_schemas_expose_only_the_model_facing_arguments():
@@ -170,3 +204,28 @@ def test_tool_schemas_expose_only_the_model_facing_arguments():
         "read_page": {"url", "start_line"},
         "fetch_changelog": {"package_name", "from_version", "to_version"},
     }
+
+
+def test_a_substitution_target_readme_is_read_without_using_the_page_budget(monkeypatch):
+    readme = "".join(f"line {n}\n" for n in range(1, 201))
+    monkeypatch.setattr(ws.knowledge, "fetch_release_docs", lambda name, version: {"description": readme, "project_urls": {}})
+    ctx = WebSearchToolContext(limits=WebSearchLimits(max_pages=0), releases={"any-llm-sdk": "1.12.1"})
+
+    first = ctx.read_package_readme("any-llm-sdk")
+    rest = ctx.read_package_readme("any-llm-sdk", start_line=151)
+
+    assert first["status"] == "success" and first["version"] == "1.12.1" and first["text"].startswith("line 1\n")
+    assert rest["text"].startswith("line 151\n")
+    assert ctx.pages_used == 0
+
+
+def test_a_readme_outside_the_targets_is_refused():
+    ctx = WebSearchToolContext(releases={"any-llm-sdk": "1.12.1"})
+
+    assert ctx.read_package_readme("litellm")["status"] == "error"
+
+
+def test_the_readme_tool_is_offered_only_with_target_releases():
+    names = {tool.name for tool in web_search_tools(WebSearchToolContext(releases={"openai": "2.8.0"}), "substitution")}
+
+    assert names == {"web_search", "read_page", "read_package_readme"}

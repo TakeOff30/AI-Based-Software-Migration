@@ -1,0 +1,430 @@
+{
+  "ecosystem": "pypi",
+  "source": {
+    "name": "litellm",
+    "version": "1.82.6"
+  },
+  "snapshot_id": "t1b-dspy",
+  "manifest": "/Users/oliver/workspace/AI-Based-Software-Migration/data/candidate_retrieval/t1b3/runs/t1b-dspy/pypi_litellm.json",
+  "codeql_rows": 1137,
+  "candidates": {
+    "candidates": [
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "portkey-ai",
+          "version": "2.3.4"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.6585365853658537,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "Choices": "portkey_ai.PortkeyResponse.choices",
+            "ModelResponse": "portkey_ai.api_resources.types.response_type.Response",
+            "OpenAIChatCompletion": "portkey_ai.Completion",
+            "_logging.verbose_logger": "portkey_ai.langchain.LangchainCallbackHandler.portkey_logger",
+            "acompletion": "portkey_ai.AsyncBetaCompletions.parse",
+            "aembedding": "portkey_ai.api_resources.apis.AsyncEmbeddings.create",
+            "aresponses": "portkey_ai.openai.AsyncOpenAI.responses",
+            "cache": "portkey_ai.LLMOptions.cache",
+            "supports_response_schema": "portkey_ai.openai.types.shared.response_format_json_schema.JSONSchema",
+            "text_completion": "portkey_ai.AsyncCompletion.create",
+            "types.llms.openai.ResponseAPIUsage": "portkey_ai.openai.types.responses.response_usage",
+            "types.llms.openai.ResponsesAPIResponse": "portkey_ai.openai.types.responses.response",
+            "types.utils.Delta": "portkey_ai.api_resources.types.chat_complete_type.Delta",
+            "types.utils.StreamingChoices": "portkey_ai.api_resources.types.chat_complete_type.StreamChoice",
+            "types.utils.Usage": "portkey_ai.api_resources.utils.Usage",
+            "utils.ChatCompletionMessageToolCall": "portkey_ai.api_resources.types.chat_complete_type.ChatCompletionMessageToolCall",
+            "utils.Choices": "portkey_ai.api_resources.types.chat_complete_type.Choice",
+            "utils.ModelResponse": "portkey_ai.api_resources.types.response_type.Response"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 3,
+          "scorecard_maintained": 9.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 2.206227,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:ai-gateway:portkey-ai"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "openai",
+          "version": "3.33.0"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.5853658536585366,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "Choices": "openai.types.chat.ChatCompletion.choices",
+            "ModelResponse": "openai.types.responses.Response",
+            "ModelResponseStream": "openai.types.responses.ResponseStreamEvent",
+            "acompletion": "openai.resources.chat.AsyncCompletions.create",
+            "aembedding": "openai.resources.AsyncEmbeddings.create",
+            "text_completion": "openai.resources.AsyncCompletions.create",
+            "types.llms.openai.ResponseAPIUsage": "openai.types.responses.response_usage",
+            "types.llms.openai.ResponsesAPIResponse": "openai.types.responses.Response",
+            "types.utils.GenericStreamingChunk": "openai.lib.streaming.chat.ChunkEvent.chunk",
+            "types.utils.ModelResponseStream": "openai.resources.ModelsWithStreamingResponse",
+            "types.utils.StreamingChoices": "openai.types.chat.chat_completion.Choice",
+            "types.utils.Usage": "openai.types.decision.Usage",
+            "utils.ChatCompletionMessageToolCall": "openai.types.chat.ChatCompletionMessageToolCall",
+            "utils.Choices": "openai.types.Completion.choices",
+            "utils.Function": "openai.types.FunctionDefinition",
+            "utils.Message": "openai.types.conversations.Message",
+            "utils.ModelResponse": "openai.types.responses.Response"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 9.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.25,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:openai:openai"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "freellmpool",
+          "version": "0.13.0"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.5853658536585366,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "ContextWindowExceededError": "freellmpool.ContextWindowExceeded",
+            "ModelResponseStream": "freellmpool.client.stream_call",
+            "OpenAIChatCompletion": "freellmpool.Reply",
+            "RateLimitError": "freellmpool.errors.ProviderHTTPError",
+            "_logging.verbose_logger": "freellmpool.observe.logger",
+            "acompletion": "freellmpool.aio.AsyncPool.achat",
+            "atext_completion": "freellmpool.aio.AsyncPool.achat",
+            "completion": "freellmpool.Pool.chat",
+            "embedding": "freellmpool.Pool.embed",
+            "supports_function_calling": "freellmpool.conformance.FEATURE_TOOLS",
+            "supports_response_schema": "freellmpool.conformance.FEATURE_JSON_SCHEMA",
+            "text_completion": "freellmpool.Pool.ask",
+            "types.llms.openai.ResponseAPIUsage": "freellmpool.artifacts.RunRecord.usage",
+            "types.llms.openai.ResponsesAPIResponse": "freellmpool.Reply.raw",
+            "types.utils.Delta": "freellmpool.stats.StatsStore.add",
+            "types.utils.GenericStreamingChunk": "freellmpool.client.stream_call",
+            "types.utils.ModelResponseStream": "freellmpool.client.stream_call",
+            "types.utils.Usage": "freellmpool.artifacts.RunRecord.usage",
+            "utils.Choices": "freellmpool.panel.PanelResult.__init__",
+            "utils.Function": "freellmpool.client.PostFn",
+            "utils.Message": "freellmpool.client.Message",
+            "utils.ModelResponse": "freellmpool.Model.name"
+          },
+          "prior_support": 0,
+          "evidence_count": 1,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 4.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 1.5,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:openai-proxy:freellmpool"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.88.6"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.89.7"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.90.7"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.91.5"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.92.2"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.93.2"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "litellm",
+          "version": "1.94.3"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.4634146341463415,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 1,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 0.353113,
+        "warnings": [],
+        "evidence_ids": []
+      }
+    ],
+    "evidence": [
+      {
+        "id": "libraries_io:ai-gateway:portkey-ai",
+        "url": "https://pypi.org/project/portkey-ai/",
+        "title": "portkey-ai",
+        "snippet": "rank 4 for keyword 'ai-gateway'"
+      },
+      {
+        "id": "libraries_io:openai:openai",
+        "url": "https://pypi.org/project/openai/",
+        "title": "openai",
+        "snippet": "rank 1 for keyword 'openai'"
+      },
+      {
+        "id": "libraries_io:openai-proxy:freellmpool",
+        "url": "https://pypi.org/project/freellmpool/",
+        "title": "freellmpool",
+        "snippet": "rank 9 for keyword 'openai-proxy'"
+      }
+    ]
+  }
+}

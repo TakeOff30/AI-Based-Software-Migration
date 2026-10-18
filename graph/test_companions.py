@@ -5,6 +5,12 @@ use in the tests is test harness to migrate too, although the CodeQL scan of
 `requests` never sees it. A package is a companion when its own metadata
 requires a removed distribution unconditionally. Only removals count: in a
 version upgrade the dependency stays installed and its dependents keep working.
+
+For a substitution a removed distribution counts when it is a replaced library, or when the
+test environment no longer has it. dspy: `packaging` left the runtime SBOM with litellm, yet
+pytest needs it and it stays installed; counting it made pytest a companion and put 404
+`pytest.*` rows (84k characters) into every fixer call. Test runners and files under the
+protected test paths are never read.
 """
 
 from __future__ import annotations
@@ -23,11 +29,13 @@ from packaging.utils import canonicalize_name
 from models import TestCompanion
 from models.input_layer import MigrationSpec
 from utils.code_retrieval import distribution_for, import_name_for
-from utils.source_paths import SOURCE_SUFFIX, is_test_source_file
+from utils.source_paths import SOURCE_SUFFIX, is_protected, is_test_source_file
 
 logger = logging.getLogger(__name__)
 
 _PYPI_JSON = "https://pypi.org/pypi/{name}/json"
+#: Import roots of test runners: they run the tests whatever library the code uses.
+TEST_RUNNERS = frozenset({"pytest", "_pytest", "pluggy", "py", "nose", "nose2", "unittest"})
 
 
 class DependencyMetadata(Protocol):
@@ -79,16 +87,18 @@ class TestCompanionFinder:
     def __init__(self, metadata: DependencyMetadata) -> None:
         self._metadata = metadata
 
-    def find(self, spec: MigrationSpec) -> list[TestCompanion]:
-        removed = _removed_distributions(spec)
+    def find(self, spec: MigrationSpec, installed: set[str] | None = None) -> list[TestCompanion]:
+        """`installed`: canonical names of the distributions in the test environment, when known."""
+        removed = _removed_distributions(spec, installed)
         if not removed or spec.ecosystem != "pypi":
             return []
         root = Path(spec.target_repo_path).resolve()
-        excluded = _local_modules(root, spec.ecosystem) | set(sys.stdlib_module_names) | {
+        excluded = _local_modules(root, spec.ecosystem) | set(sys.stdlib_module_names) | TEST_RUNNERS | {
             import_name_for(d) for d in removed
         }
         companions: list[TestCompanion] = []
-        for import_root in sorted(_test_import_roots(root, spec.ecosystem) - excluded):
+        test_roots = _test_import_roots(root, spec.ecosystem, spec.protected_test_paths)
+        for import_root in sorted(test_roots - excluded):
             distribution = distribution_for(import_root)
             required = self._metadata.requirements(distribution)
             if required and required & removed:
@@ -98,11 +108,12 @@ class TestCompanionFinder:
         return companions
 
 
-def _removed_distributions(spec: MigrationSpec) -> set[str]:
+def _removed_distributions(spec: MigrationSpec, installed: set[str] | None) -> set[str]:
     removed = {canonicalize_name(name) for name in spec.sbom_diff.removed}
-    if spec.migration_type == "substitution":
-        removed.update(canonicalize_name(name) for name in spec.source_libraries)
-    return removed
+    if spec.migration_type != "substitution":
+        return removed
+    absent = removed - {canonicalize_name(name) for name in installed} if installed is not None else set()
+    return absent | {canonicalize_name(name) for name in spec.source_libraries}
 
 
 def _source_files(root: Path, ecosystem: str) -> list[Path]:
@@ -118,10 +129,10 @@ def _local_modules(root: Path, ecosystem: str) -> set[str]:
     return names
 
 
-def _test_import_roots(root: Path, ecosystem: str) -> set[str]:
+def _test_import_roots(root: Path, ecosystem: str, protected: list[str]) -> set[str]:
     roots: set[str] = set()
     for relative in _source_files(root, ecosystem):
-        if not is_test_source_file(relative, ecosystem):
+        if not is_test_source_file(relative, ecosystem) or is_protected(relative.as_posix(), protected):
             continue
         try:
             with warnings.catch_warnings():

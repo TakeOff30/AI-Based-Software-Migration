@@ -66,5 +66,16 @@ def test_the_fixer_and_reviewer_tools_are_confined_to_their_repository(repo):
         read_file = next(t for t in tools if t.name == "read_file")
         assert _refused(read_file.invoke({"file_path": "/etc/passwd"}))
         assert "task repository" in read_file.description
-    assert {t.name for t in fixer_migrator_tools(StagedWorkspace(repo))} == {"list_files", "read_file", "compute_diff"}
+    assert {t.name for t in fixer_migrator_tools(StagedWorkspace(repo))} == {"list_files", "read_file", "grep_files", "compute_diff"}
     assert {t.name for t in patch_reviewer_tools(repo)} == {"read_file", "grep_pattern"}
+
+
+def test_git_metadata_is_refused_and_hidden(repo):
+    (repo / ".git" / "logs").mkdir(parents=True)
+    (repo / ".git" / "logs" / "HEAD").write_text("d0b89320 fix: move errors out of litellm relation\n")
+    scope = RepoScopedFileTools(repo)
+
+    assert scope.read_file(".git/logs/HEAD")["reason"] == "git_metadata"
+    assert scope.list_files(".git")["reason"] == "git_metadata"
+    assert ".git/" not in scope.list_files(".")["directories"]
+    assert [m["file_path"] for m in scope.grep_pattern("relation", str(repo))["matches"]] == ["pkg/models.py"]

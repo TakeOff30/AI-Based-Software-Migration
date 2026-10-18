@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any, TypeVar
+from pathlib import Path
+from typing import Any, Callable, TypeVar
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -39,6 +40,8 @@ from graph.subgraphs.fixer_graph import compile_fixer_graph
 from models import Blackboard, OccurrenceManifest, PatchReview, ProposedPatchBatch, ResearchDigest
 from models.research import research_digest_for
 from utils.code_retrieval import import_name_for
+from utils.source_paths import is_test_path
+from tools.installed_packages import installed_package_tools
 from system_prompts import (
     patch_reviewer_system_prompt,
     web_search_system_prompt,
@@ -96,7 +99,7 @@ def _invoke_config(
     return config
 
 
-def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
+def _answer_tool(schema: type[BaseModel], check: Callable[[Any], list[str]] | None = None) -> StructuredTool:
     """The agent's final answer as an ordinary tool named after *schema*.
 
     Not LangChain's ToolStrategy: that forces a tool call on every turn (tool_choice="any"),
@@ -104,10 +107,20 @@ def _answer_tool(schema: type[BaseModel]) -> StructuredTool:
     came back as Markdown. An unforced call carries its arguments as JSON. The run does not end
     on the call (return_direct would end it on a validation error too, before the model could
     correct its answer); the validated answer is the tool result's artifact.
+
+    `check` names what makes a valid answer unacceptable (a test file approved without a
+    rationale); such an answer is not recorded and the model is asked to send it again.
     """
 
-    def submit(**answer: Any) -> tuple[str, BaseModel]:
+    def submit(**answer: Any) -> tuple[str, BaseModel | None]:
         validated, feedback = schema.model_validate(answer), ""
+        if check is not None and (problems := check(validated)):
+            return (
+                f"{schema.__name__} not recorded: approving a test file needs a rationale (what the edit changes "
+                f"and why it migrates harness code instead of standing in for the library). Missing for: "
+                f"{', '.join(problems)}. Call {schema.__name__} again with a rationale for each, or revise them.",
+                None,
+            )
         if isinstance(validated, ResearchDigest):
             validated, feedback = validated.accept()
         if feedback:
@@ -294,13 +307,19 @@ def _task_message(
 
 
 def _digest_schema(board: Blackboard) -> type[ResearchDigest]:
-    """For a substitution, notes may only name the target libraries and packages the target adds."""
+    """For a substitution, notes may only name the target libraries and packages the target adds.
+
+    Modules are the import roots read from the installed distributions when known (`any_llm` for
+    any-llm-sdk), else the mapped import name.
+    """
     spec = board.spec
     if spec.migration_type != "substitution":
         return ResearchDigest
     diff = spec.sbom_diff
     packages = list(dict.fromkeys([*spec.target_libraries, *diff.promoted, *diff.added]))
-    return research_digest_for(packages, modules=[import_name_for(package) for package in packages])
+    installed = {library.distribution: library.import_roots for library in board.target_libraries}
+    modules = [root for package in packages for root in installed.get(package) or [import_name_for(package)]]
+    return research_digest_for(packages, modules=modules)
 
 
 def invoke_web_search(
@@ -312,11 +331,17 @@ def invoke_web_search(
     orchestrator_instructions: str | None = None,
     callbacks: list[BaseCallbackHandler] | None = None,
 ) -> dict[str, Any]:
-    """Run web-search-agent and merge ResearchDigest onto the blackboard."""
+    """Run web-search-agent and merge ResearchDigest onto the blackboard.
+
+    `research_unavailable` when no search was answered and at least one was blocked, timed out
+    or unreachable: an outage, not a finding that the web has nothing.
+    """
     schema = _digest_schema(board)
+    spec = board.spec
+    search = WebSearchToolContext(releases=spec.target_library_versions() if spec.migration_type == "substitution" else {})
     agent = create_agent(
         model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
-        tools=[*web_search_tools(WebSearchToolContext(), board.spec.migration_type), _answer_tool(schema)],
+        tools=[*web_search_tools(search, board.spec.migration_type), _answer_tool(schema)],
         system_prompt=web_search_system_prompt,
         # Raise once retries run out: a repair turn after a failed call made the model write
         # a digest from memory, without one search, and the fixer trusted it.
@@ -347,10 +372,17 @@ def invoke_web_search(
         ),
     )
     apply_web_search_result(board, digest.model_dump_json())
+    answered = search.successful_searches + search.empty_searches
+    unavailable = answered == 0 and search.unavailable_searches > 0
+    if unavailable:
+        board.research_unavailable += 1
     return {
-        "status": "ok",
+        "status": "research_unavailable" if unavailable else "ok",
         "subagent": WEB_SEARCH_AGENT_NAME,
         "notes": len(digest.notes),
+        "successful_searches": search.successful_searches,
+        "empty_searches": search.empty_searches,
+        "failed_searches": search.unavailable_searches,
         "summary": digest.summary,
     }
 
@@ -361,16 +393,23 @@ def invoke_fixer(
     *,
     orchestrator_instructions: str | None = None,
     callbacks: list[BaseCallbackHandler] | None = None,
+    round_call_cap: int | None = None,
 ) -> dict[str, Any]:
-    """Run fixer-agent subgraph and merge ProposedPatchBatch onto the blackboard."""
+    """Run fixer-agent subgraph and merge ProposedPatchBatch onto the blackboard.
+
+    `round_call_cap` bounds the round's model calls; the fixer is told the number and ends with edits.
+    """
     graph = compile_fixer_graph(tracker)
+    calls_before = board.llm_calls
     config = _invoke_config(
         tracker,
         recursion_limit=_recursion_limit("CODE_MIGRATOR_RECURSION_LIMIT", 40),
         agent_name=FIXER_AGENT_NAME,
         callbacks=callbacks,
     )
-    task_json = build_fixer_task(board, orchestrator_instructions=orchestrator_instructions)
+    task_json = build_fixer_task(
+        board, orchestrator_instructions=orchestrator_instructions, round_call_cap=round_call_cap
+    )
     result = graph.invoke(
         {"messages": [_task_message(task_json)]},
         config,
@@ -391,11 +430,26 @@ def invoke_fixer(
         "subagent": FIXER_AGENT_NAME,
         "patches": len(merged.patches),
         "wave_id": merged.wave_id,
+        "round_capped": bool(result.get("round_cap_hit")),
     }
+    if response["round_capped"]:
+        response["round_cap_note"] = (
+            f"The round used {board.llm_calls - calls_before} of its {round_call_cap} model calls and was "
+            "stopped by the cap, possibly in the middle of its edits: files it had still to change are not "
+            "in this batch. Review this batch, "
+            "then run_fixer again for the rest."
+        )
     if not merged.patches:
         findings = result.get("migrator_findings") or {}
         response["reason"] = classify_fixer_zero_patch_reason(findings)
     return response
+
+
+def _is_test_in_repo(path: str, board: Blackboard) -> bool:
+    """A test file of the target repository, judged on its repository-relative path."""
+    root = Path(board.spec.target_repo_path).resolve()
+    resolved = (root / path).resolve()
+    return resolved.is_relative_to(root) and is_test_path(resolved.relative_to(root), board.spec.ecosystem)
 
 
 def invoke_patch_reviewer(
@@ -428,7 +482,14 @@ def invoke_patch_reviewer(
             temperature=AGENT_TEMPERATURE,
             num_predict=patch_reviewer_num_predict(),
         ),
-        tools=[*patch_reviewer_tools(board.spec.target_repo_path), _answer_tool(PatchReview)],
+        tools=[
+            *patch_reviewer_tools(board.spec.target_repo_path),
+            *installed_package_tools(board.spec.target_repo_path),
+            _answer_tool(
+                PatchReview,
+                check=lambda review: review.unexplained_test_approvals(lambda path: _is_test_in_repo(path, board)),
+            ),
+        ],
         system_prompt=patch_reviewer_system_prompt,
         middleware=[TransientModelRetry()],
         name=PATCH_REVIEWER_AGENT_NAME,

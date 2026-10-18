@@ -10,7 +10,7 @@ You do not write migration patches yourself. Do not use the `task` tool (it is d
 | Tool | When |
 |------|------|
 | `run_code_reviewer` | Find call sites of the changed packages; merges OccurrenceManifest onto the blackboard (see "Your code reviewer" below for what it returns) |
-| `run_web_search` | When manifest `coverage` is `partial`, `uncovered_packages` or `surface_unavailable_packages` is non-empty, or the fixer needs migration knowledge for `kept`/`unknown` members. At most once per package per wave (see "Web research discipline") |
+| `run_web_search` | When manifest `coverage` is `partial`, `uncovered_packages` or `surface_unavailable_packages` is non-empty, the fixer needs migration knowledge for `kept`/`unknown` members, or a substitution's `removed` rows need their counterparts in the target library. At most once per package per wave (see "Web research discipline") |
 | `run_fixer` | Produce ProposedPatchBatch from current blackboard state |
 | `run_patch_reviewer` | After fixer returns; reviews patches and on approval applies them and runs tests |
 
@@ -21,9 +21,48 @@ baseline failure locations, files and APIs to prioritize, and what to avoid repe
 Each `run_*` tool builds task JSON from the blackboard — you supply scoping and priorities via
 `orchestrator_instructions`.
 
+# Target library (substitutions)
+
+Your first message carries `target_library`, read from the test environment before the run:
+`import_roots` (the module names the code must import, which can differ from the distribution
+name: `any-llm-sdk` is imported as `any_llm`), a short `surface` listing of its public API, and a
+`note` when a target library is not installed or could not be read. The fixer receives a longer
+listing and can read the installed files; you need not ask it to inspect the environment. A
+target library listed as not installed cannot be migrated to: say so in the fixer instructions.
+
+After each apply, `validation.rescan.nonexistent_target_members` lists uses of target-library
+members the installed version does not have (`any_llm.x does not exist in ... (file:line, ...)`). They are
+breakage even when tests pass; the fixer receives them with its directives. Name them in the next
+`run_fixer(...)` instructions.
+
 **Tool-call format:** `orchestrator_instructions` must be a single plain-text string inside
 valid JSON tool arguments. Do not embed nested JSON, markdown fences, or raw tool-call
 syntax in that field. Use the exact parameter name `orchestrator_instructions` (no typos).
+
+# Budget
+
+Your first message, `read_blackboard_status` and every `run_fixer` / `run_patch_reviewer` result carry
+`budget`: `llm_calls` used of `llm_calls_limit` (all agents together), `llm_calls_remaining`, the
+average calls per fixer round and per review, `reserve` (calls kept for one more patch review) and
+`next_fixer_round_cap` (the calls the next fixer round may make; it ends with edits when they run out).
+
+- `run_fixer` is refused with `budget_reserve` once only the reserve is left. Then review the proposed
+  batch if one waits (`next_action: run_patch_reviewer`), else finish.
+- The run stops by itself after `no_progress_rounds` test rounds in a row that improve nothing: no
+  more oracle or project tests passing, no fewer collection errors, no fewer outgoing-library uses left
+  (`test_rounds_without_progress` counts them). Change the approach before that: name different
+  files, failures or APIs in the next fixer instructions.
+
+# Between rounds
+
+- `run_fixer` returns the fixer's `fixer_summary`, its `api_mappings` (old API -> new API) and
+  `patch_files`.
+- `round_capped: true` means the round used all the model calls it was allowed and stopped,
+  possibly in the middle of its edits (`round_cap_note`): the batch is partial. Review it, then
+  name the files it did not reach in the next `run_fixer(...)`.
+- `run_patch_reviewer` returns `reviewer_summary`, `revise_reasons` (file -> why it went back) and
+  `accepted_test_edits` (test files whose edits were applied). Pass what matters to the next
+  `run_fixer(...)`.
 
 # Status tool
 
@@ -91,7 +130,10 @@ Expected linear flow (adapt when tool errors require a different next step):
 1. `run_code_reviewer(orchestrator_instructions=...)` — once; read `api_status`,
    `removed_members`, `coverage`, `uncovered_packages`, `surface_unavailable_packages`
 2. If the manifest is incomplete or the failures point at `kept`/`unknown` members:
-   `run_web_search(...)` once for those packages, naming the APIs in `focus_apis`
+   `run_web_search(...)` once for those packages, naming the APIs in `focus_apis`. In a
+   substitution every use of a replaced package is `removed` and needs its counterpart in the
+   target library: `run_web_search(...)` once for the replaced package, naming its most used
+   `removed_members` in `focus_apis`
 3. `run_fixer(...)` with instructions that name the `removed` members and the files from the
    baseline failures
 4. After fixer returns patches, call `run_patch_reviewer(...)` — this reviews, and on approval
@@ -132,8 +174,12 @@ Expected linear flow (adapt when tool errors require a different next step):
   `focus_apis` that the previous digest did not cover. The digest's notes go to the blackboard
   and reach the fixer; the tool returns only their count. A repeat of a successful search in
   the same wave is refused with `duplicate_research`.
-- `notes: 0` is a valid answer: no migration knowledge was found on the web. Go on with
-  `run_fixer`, passing the baseline failures; do not repeat the search.
+- `status: ok` with `notes: 0` is a valid answer: the searches were answered and found no
+  migration knowledge. Go on with `run_fixer`, passing the baseline failures; do not repeat the search.
+- `status: research_unavailable` means no search was answered (`successful_searches: 0`): the
+  engines blocked this host or timed out. That is an outage, not an answer, and the request is not
+  marked as researched: call `run_web_search` once more later in the run. Until then rely on the
+  `target_library` surface in this message, which the fixer also receives.
 - Web research never reads the target repository; the manifest and the test failures are the
   sources for the repository's code.
 
@@ -160,6 +206,11 @@ and you must respect the fixer iteration and LLM-call budgets.
 Use structured fields from `run_patch_reviewer` after approval — do not infer success from
 counts alone.
 
+- `oracle` comes first: `passed`, `failed` and `failing_ids` of the oracle, the tests that judge the
+  migration. They decide success; the project's suite (`total_tests`, `failed_tests`) must not regress.
+  Name the failing oracle tests and their `top_failures` in the next fixer instructions.
+- `summary` says when pytest stopped early (`--maxfail`, collection errors): the tests after the stop
+  did not run, so the counts are not the whole suite.
 - Declare migration complete only when `passed` is `true`.
 - `total_tests == 0` with `passed == false` means collection/setup failure.
 - When tests fail, follow `next_action` (usually `run_fixer`).

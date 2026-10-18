@@ -4,6 +4,10 @@ Every number in the write-up is regenerable from the saved files: this module
 reads `run.json`, `outcome.json` and `trace.jsonl` of every repetition, writes
 `runs.csv`, `llm_calls.csv` and `summary.json`, and renders the plots. Each run
 is a point; medians are overlaid, never substituted.
+
+Rates are per arm (`harness`: pipeline or gemini-cli) and subject, over the runs that
+ended for a reason inside the agent; infrastructure runs (`INFRA_REASONS`) are rerun,
+so they are counted apart and never enter a rate.
 """
 
 from __future__ import annotations
@@ -19,6 +23,9 @@ from typing import Any, Iterable
 
 from .study import STUDY_FILE
 from .trace import TRACE_FILE
+
+#: Same set as `runner.INFRA_REASONS`; not imported, so the analysis runs without the pipeline's dependencies.
+INFRA_REASONS = frozenset({"test_timeout", "llm_timeout", "llm_unavailable", "harness_error", "infra_fail"})
 
 RUN_FILE = "run.json"
 OUTCOME_FILE = "outcome.json"
@@ -160,8 +167,11 @@ def load_runs(study_dir: Path) -> list[dict[str, Any]]:
         totals = _trace_totals(_read_jsonl(run_dir / TRACE_FILE))
         served = totals["served_models"][0] if totals["served_models"] else run.get("model")
         price = prices.get(served) or prices.get(run.get("model", ""), None)
+        test_edits = outcome.get("test_edits") or {}
         rows.append(
             {
+                "harness": run.get("harness", "pipeline"),
+                "study_id": run.get("study_id"),
                 "subject": run.get("subject"),
                 "rep": run.get("rep"),
                 "run_id": run.get("run_id"),
@@ -174,12 +184,25 @@ def load_runs(study_dir: Path) -> list[dict[str, Any]]:
                 "manifest_size": outcome.get("manifest_size"),
                 "manifest_recall": outcome.get("manifest_recall"),
                 "call_site_recall": outcome.get("call_site_recall"),
+                "flow_site_recall": outcome.get("flow_site_recall"),
                 "residual_refs": outcome.get("residual_refs"),
                 "off_target_edits": len(outcome.get("off_target_edits") or []),
-                "tests_pass": outcome.get("tests_pass"),
+                "success": outcome.get("success"),
+                "success_basis": outcome.get("success_basis"),
+                "oracle_passed": outcome.get("oracle_passed"),
+                "oracle_total": outcome.get("oracle_total"),
+                "regressions": None if outcome.get("regressions") is None else len(outcome["regressions"]),
+                "full_suite_pass": outcome.get("full_suite_pass"),
+                "outgoing_removed": outcome.get("outgoing_removed"),
+                "target_library_patched": outcome.get("target_library_patched"),
+                "target_library_patches": len(outcome.get("target_library_patches") or []),
                 "landed": outcome.get("landed"),
                 "attribution": outcome.get("attribution"),
+                "test_edits_accepted": test_edits.get("accepted"),
+                "test_edits_rejected": test_edits.get("rejected"),
+                "test_edits_restored": test_edits.get("restored_by_harness"),
                 "termination_reason": run.get("termination_reason"),
+                "infra": run.get("termination_reason") in INFRA_REASONS,
                 "iterations": run.get("iterations"),
                 "wall_time_s": run.get("wall_time_s"),
                 "cost_usd": cost_usd(totals["tokens_in"], totals["tokens_out"], totals["tokens_cached"], price),
@@ -221,26 +244,31 @@ def _median_or_none(values: list[float | None]) -> float | None:
 
 
 def summarize(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per subject: success rates under both definitions, cost medians, attributions."""
-    by_subject: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    """Per arm and subject: success, landed and full-suite rates over non-infra runs, cost medians, attributions."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in runs:
-        by_subject[str(row["subject"])].append(row)
+        groups[(str(row.get("harness") or "pipeline"), str(row["subject"]))].append(row)
     summary: dict[str, Any] = {}
-    for subject, rows in sorted(by_subject.items()):
+    for (harness, subject), all_rows in sorted(groups.items()):
+        rows = [r for r in all_rows if not r.get("infra")]
         n = len(rows)
         attributions: dict[str, int] = defaultdict(int)
         for row in rows:
             attributions[str(row.get("attribution"))] += 1
-        summary[subject] = {
-            "tier": rows[0].get("tier"),
-            "migration_kind": rows[0].get("migration_kind"),
-            "tests_pass": _rate_block(sum(1 for r in rows if r.get("tests_pass")), n),
+        summary.setdefault(harness, {})[subject] = {
+            "tier": all_rows[0].get("tier"),
+            "migration_kind": all_rows[0].get("migration_kind"),
+            "infra_runs": len(all_rows) - n,
+            "success": _rate_block(sum(1 for r in rows if r.get("success")), n),
             "landed": _rate_block(sum(1 for r in rows if r.get("landed")), n),
+            "full_suite_pass": _rate_block(sum(1 for r in rows if r.get("full_suite_pass")), n),
             "median_tokens_total": _median_or_none([r.get("tokens_total") for r in rows]),
             "median_wall_time_s": _median_or_none([r.get("wall_time_s") for r in rows]),
             "median_cost_usd": _median_or_none([r.get("cost_usd") for r in rows]),
             "median_iterations": _median_or_none([r.get("iterations") for r in rows]),
             "attributions": dict(attributions),
+            #: Runs whose production code wrote onto the target library's module (a flag, not part of success).
+            "target_library_patched": sum(1 for r in rows if r.get("target_library_patched")),
         }
     return summary
 
@@ -373,16 +401,17 @@ def render_figures(study_dir: Path, runs: list[dict[str, Any]] | None = None) ->
 
     fig, ax = plt.subplots(figsize=(6, 4))
     summary = summarize(runs)
-    for subject, block in summary.items():
-        x = _TIER_X.get(block.get("tier"), 0)
-        for key, offset, marker in (("tests_pass", -0.1, "o"), ("landed", 0.1, "s")):
-            rate = block[key]["pass_at_1"]
-            interval = block[key]["wilson_95"]
-            if rate is None:
-                continue
-            ax.scatter(x + offset, rate, marker=marker, label=f"{subject} {key}")
-            if interval:
-                ax.vlines(x + offset, interval[0], interval[1], alpha=0.5)
+    for harness, subjects in summary.items():
+        for subject, block in subjects.items():
+            x = _TIER_X.get(block.get("tier"), 0)
+            for key, offset, marker in (("success", -0.1, "o"), ("landed", 0.1, "s")):
+                rate = block[key]["pass_at_1"]
+                interval = block[key]["wilson_95"]
+                if rate is None:
+                    continue
+                ax.scatter(x + offset, rate, marker=marker, label=f"{harness} {subject} {key}")
+                if interval:
+                    ax.vlines(x + offset, interval[0], interval[1], alpha=0.5)
     ax.set_xticks(list(_TIER_X.values()), list(_TIER_X.keys()))
     ax.set_ylim(0, 1.05)
     ax.set_ylabel("pass@1 (Wilson 95%)")

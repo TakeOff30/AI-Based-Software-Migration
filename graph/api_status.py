@@ -374,8 +374,11 @@ class ApiStatusAnnotator:
         leaving = _leaving_packages(sbom_diff.removed, replaced)
         handled: set[str] = set()
         for occurrence in rows:
-            key = _root_key(occurrence.package_name)
-            if key in leaving:
+            key = next(
+                (k for k in (_canonical(occurrence.package_name), _root_key(occurrence.package_name)) if k in leaving),
+                None,
+            )
+            if key is not None:
                 name, _ = leaving[key]
                 occurrence.api_status = "removed"
                 result.counts.setdefault(name, Counter())["removed"] += 1
@@ -485,7 +488,7 @@ def annotate_blackboard_manifest(
     try:
         surfaces = surfaces_for(spec.ecosystem, spec.python_version)
         judge = interpreter_judge or interpreter_judge_for(spec)
-        replaced = spec.source_libraries if spec.migration_type == "substitution" else []
+        replaced = _replaced_packages(spec)
         annotator = ApiStatusAnnotator(surfaces, judge)
         result = annotator.annotate(manifest, spec.sbom_diff, replaced) if manifest.occurrences else None
         test_rows = _annotated_test_rows(annotator, manifest, spec.sbom_diff, replaced)
@@ -495,6 +498,20 @@ def annotate_blackboard_manifest(
     annotated = result.manifest if result is not None else manifest
     board.manifest = annotated.model_copy(update={"test_occurrences": test_rows})
     return result
+
+
+def _replaced_packages(spec: MigrationSpec) -> list[str]:
+    """What a substitution replaces, in the names manifest rows carry.
+
+    A Maven row is labelled with the Java package it was scanned under (`com.alibaba.fastjson`),
+    which cannot be derived from the artifact's `group:artifact`; for a substitution every
+    scanned package belongs to the outgoing libraries.
+    """
+    if spec.migration_type != "substitution":
+        return []
+    if spec.ecosystem == "maven":
+        return [*spec.source_libraries, *(spec.scan_prefixes or [])]
+    return list(spec.source_libraries)
 
 
 def _annotated_test_rows(

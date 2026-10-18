@@ -24,6 +24,9 @@ _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 #: Keys are canonical (see `_canonical_distribution`); without them CodeQL matches
 #: nothing and the retriever silently reports zero occurrences.
 IMPORT_NAME_OVERRIDES: dict[str, str] = {
+    # Stopgap: the pipeline reads the real roots from the installed distribution
+    # (tools/target_inspection.py); this covers the CodeQL scan and runs without that inspection.
+    "any-llm-sdk": "any_llm",
     "attrs": "attr",
     "ax-platform": "ax",
     "beautifulsoup4": "bs4",
@@ -96,13 +99,14 @@ def _canonical_distribution(distribution: str) -> str:
     return distribution.strip().lower().replace("_", "-").replace(".", "-")
 
 
+def naive_import_name(distribution: str) -> str:
+    """The import name a reader guesses from the distribution name: `any-llm-sdk` -> `any_llm_sdk`."""
+    return _canonical_distribution(distribution).replace("-", "_")
+
+
 def import_name_for(distribution: str) -> str:
     """Module root to feed `API::moduleImport` for a PyPI distribution name."""
-    canonical = _canonical_distribution(distribution)
-    override = IMPORT_NAME_OVERRIDES.get(canonical)
-    if override:
-        return override
-    return canonical.replace("-", "_")
+    return IMPORT_NAME_OVERRIDES.get(_canonical_distribution(distribution)) or naive_import_name(distribution)
 
 
 _DISTRIBUTION_FOR_IMPORT = {module: distribution for distribution, module in IMPORT_NAME_OVERRIDES.items()}

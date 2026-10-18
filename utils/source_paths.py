@@ -8,7 +8,8 @@ Python (PyPI) and Java (Maven) repositories.
 
 from __future__ import annotations
 
-from pathlib import PurePath
+from collections.abc import Sequence
+from pathlib import PurePath, PurePosixPath
 from typing import Literal
 
 Ecosystem = Literal["pypi", "maven"]
@@ -27,6 +28,16 @@ _EXCLUDED_BY_ECOSYSTEM: dict[str, frozenset[str]] = {
 }
 
 _JAVA_TEST_STEM_SUFFIXES = ("Test", "Tests", "TestCase", "IT")
+
+
+def excluded_dir_names(ecosystem: str) -> frozenset[str]:
+    """Directory names that never hold migration targets (dependency trees, build output, VCS)."""
+    return _EXCLUDED_BY_ECOSYSTEM[ecosystem]
+
+
+def is_git_path(path: str | PurePath) -> bool:
+    """Inside a `.git` directory: repository history, which no agent reads or writes."""
+    return ".git" in PurePath(path).parts
 
 
 def _java_test_name(name: str) -> bool:
@@ -67,3 +78,9 @@ def is_production_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
 def is_test_source_file(path: PurePath, ecosystem: str = "pypi") -> bool:
     """Test code (not test data): the files whose oracle the test-edit gate can check."""
     return _is_source_file(path, ecosystem) and is_test_path(path, ecosystem)
+
+
+def is_protected(relative: str, protected_paths: Sequence[str]) -> bool:
+    """Whether a repository-relative path lies in one of `protected_paths` (the oracle's old place, say)."""
+    parts = PurePosixPath(relative).parts
+    return any(parts[: len(PurePosixPath(p).parts)] == PurePosixPath(p).parts for p in protected_paths)

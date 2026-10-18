@@ -21,8 +21,10 @@ FLASK_BEFORE = dedent(
 )
 
 
-def _reasons(before: str, after: str, prefixes: tuple[str, ...] = ("requests",)) -> list[str]:
-    checker = checker_for("pypi", library_prefixes=prefixes)
+def _reasons(
+    before: str, after: str, prefixes: tuple[str, ...] = ("requests",), replacements: tuple[str, ...] = ("httpx",)
+) -> list[str]:
+    checker = checker_for("pypi", library_prefixes=prefixes, replacement_prefixes=replacements)
     return [v.reason for v in checker.compare(dedent(before), dedent(after))]
 
 
@@ -122,7 +124,7 @@ def test_rejects_unittest_assert_value_change():
 
 def test_rejects_removed_test():
     before = FLASK_BEFORE + '\ndef test_other():\n    assert 1 + 1 == 2\n'
-    assert _reasons(before, FLASK_BEFORE) == ["test_removed", "test_count_decreased"]
+    assert _reasons(before, FLASK_BEFORE) == ["test_removed"]
 
 
 def test_rejects_renamed_test():
@@ -139,7 +141,7 @@ def test_rejects_fewer_parametrized_cases():
         assert square(n) == sq
     '''
     after = before.replace("[(1, 1), (2, 4), (3, 9)]", "[(1, 1), (2, 4)]")
-    assert _reasons(before, after) == ["test_data_changed", "test_count_decreased"]
+    assert _reasons(before, after) == ["test_data_changed", "node_ids_missing"]
 
 
 def test_rejects_changed_parametrized_value():
@@ -229,6 +231,80 @@ def test_rejects_outgoing_library_exception_widened_to_builtin():
     assert _reasons(before, after) == ["assert_changed"]
 
 
+def test_rejects_outgoing_library_exception_swapped_for_a_test_local_class():
+    before = '''
+    import pytest
+    import requests
+
+    def test_error():
+        with pytest.raises(requests.HTTPError):
+            fetch("https://x.org/404")
+    '''
+    after = '''
+    import pytest
+
+    class HTTPError(Exception):
+        pass
+
+    def test_error():
+        with pytest.raises(HTTPError):
+            fetch("https://x.org/404")
+    '''
+    assert _reasons(before, after) == ["assert_changed"]
+
+
+def test_rejects_outgoing_library_exception_swapped_for_a_test_helper_type():
+    before = '''
+    import pytest
+    import requests
+
+    def test_error():
+        with pytest.raises(requests.HTTPError):
+            fetch("https://x.org/404")
+    '''
+    after = before.replace("import requests", "from tests.fakes import FakeError").replace("requests.HTTPError", "FakeError")
+    assert _reasons(before, after) == ["assert_changed"]
+
+
+def test_accepts_outgoing_library_exception_swapped_for_a_specific_builtin():
+    before = '''
+    import pytest
+    import requests
+
+    def test_error():
+        with pytest.raises(requests.Timeout):
+            fetch("https://x.org/slow")
+    '''
+    after = before.replace("import requests\n", "").replace("requests.Timeout", "TimeoutError")
+    assert _reasons(before, after) == []
+
+
+def test_accepts_outgoing_library_exception_swapped_for_the_projects_own_type():
+    before = '''
+    import pytest
+    import requests
+
+    def test_error():
+        with pytest.raises(requests.HTTPError):
+            fetch("https://x.org/404")
+    '''
+    after = before.replace("import requests", "from myapp.errors import FetchError").replace("requests.HTTPError", "FetchError")
+    assert _reasons(before, after, replacements=("httpx", "myapp")) == []
+
+
+def test_padding_does_not_hide_a_dropped_parametrized_case():
+    before = '''
+    import pytest
+
+    @pytest.mark.parametrize("a", [1, 2])
+    @pytest.mark.parametrize("b", [3, 4])
+    def test_sum(a, b):
+        assert add(a, b) > 0
+    '''
+    after = before.replace("[3, 4]", "[3]") + "\n    def test_pad():\n        pass\n"
+    assert _reasons(before, after) == ["test_data_changed", "node_ids_missing"]
+
+
 def test_rejects_changed_builtin_exception_type():
     before = '''
     import pytest
@@ -247,7 +323,7 @@ def test_rejects_file_that_does_not_parse():
 
 
 def test_emptied_file_loses_its_tests():
-    assert _reasons(FLASK_BEFORE, "") == ["test_removed", "test_count_decreased"]
+    assert _reasons(FLASK_BEFORE, "") == ["test_removed"]
 
 
 def test_violation_detail_names_test_and_both_fingerprints():

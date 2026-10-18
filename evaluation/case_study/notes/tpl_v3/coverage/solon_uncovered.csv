@@ -1,0 +1,17 @@
+file,line_start,line_end
+solon-projects/nami/nami-coder-fastjson/src/main/java/org/noear/nami/coder/fastjson/FastjsonDecoder.java,29,29
+solon-projects/nami/nami-coder-fastjson/src/main/java/org/noear/nami/coder/fastjson/FastjsonDecoder.java,53,53
+solon-projects/nami/nami-coder-fastjson/src/main/java/org/noear/nami/coder/fastjson/FastjsonDecoder.java,61,61
+solon-projects/nami/nami-coder-fastjson/src/main/java/org/noear/nami/coder/fastjson/FastjsonEncoder.java,39,41
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonDecl.java,80,80
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonDecl.java,93,93
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonDecl.java,98,98
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonEntityConverter.java,116,116
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonEntityConverter.java,127,127
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,154,156
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,230,230
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,233,233
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,235,235
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,251,251
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,269,269
+solon-projects/solon-serialization/solon-serialization-fastjson/src/main/java/org/noear/solon/serialization/fastjson/FastjsonStringSerializer.java,276,276

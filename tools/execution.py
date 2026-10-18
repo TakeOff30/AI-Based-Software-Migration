@@ -1,8 +1,13 @@
+import os
 import re
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 from utils.agent_utils import tool_guard
+
+#: Seconds a timed-out test command gets between SIGTERM and SIGKILL.
+_STOP_GRACE_S = 10
 
 _CACHE_DIR_NAME = ".pytest_cache"
 _SKIP_DIRS = frozenset({".venv", "venv", "node_modules", "site-packages", ".git"})
@@ -81,14 +86,16 @@ def run_tests(
         return {"status": "error", "message": f"Working directory not found: {working_directory}"}
 
     clear_test_caches(cwd)
+    untracked_before = _untracked_files(cwd)
+    process = subprocess.Popen(
+        test_command, shell=True, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        start_new_session=True,
+    )
     try:
-        result = subprocess.run(
-            test_command, shell=True, cwd=str(cwd),
-            capture_output=True, text=True,
-            timeout=timeout_seconds,
-        )
-        timed_out = False
+        stdout, stderr = process.communicate(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
+        stop_process_group(process)
+        _remove_new_untracked(cwd, untracked_before)
         return {
             "status": "success",
             "passed": False,
@@ -96,6 +103,9 @@ def run_tests(
             "exit_code": -1,
             "timed_out": True,
         }
+    _remove_new_untracked(cwd, untracked_before)
+    timed_out = False
+    result = subprocess.CompletedProcess(test_command, process.returncode, stdout, stderr)
 
     output = condense_pytest_warnings(result.stdout + result.stderr)
     lines = output.splitlines()
@@ -114,6 +124,43 @@ def run_tests(
         "exit_code": result.returncode,
         "timed_out": timed_out,
     }
+
+
+def _untracked_files(root: Path) -> set[str] | None:
+    """Untracked files git does not ignore; None outside a git work tree."""
+    proc = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root,
+                          capture_output=True, text=True)
+    return set(filter(None, proc.stdout.split("\0"))) if proc.returncode == 0 else None
+
+
+def _remove_new_untracked(root: Path, before: set[str] | None) -> None:
+    """Delete the files the test run wrote outside ignored paths: a test's output is not part of the change.
+
+    DolphinScheduler's SchemaUtilsTest writes `dolphinscheduler-common/sql/soft_version`, which then showed
+    up in the migration's diff as an edit.
+    """
+    if before is None:
+        return
+    for relative in (_untracked_files(root) or set()) - before:
+        (root / relative).unlink(missing_ok=True)
+
+
+def stop_process_group(process: subprocess.Popen, grace_s: float = _STOP_GRACE_S) -> None:
+    """SIGTERM the command's whole process group, then SIGKILL what is left after `grace_s`.
+
+    Killing only the shell left `docker run` and its container running after a timeout. A docker
+    client forwards SIGTERM to the container, whose init process (`docker run --init`) stops the tests.
+    """
+    for sig, wait in ((signal.SIGTERM, grace_s), (signal.SIGKILL, None)):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            process.communicate(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 @tool_guard

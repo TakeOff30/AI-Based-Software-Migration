@@ -89,7 +89,7 @@ def test_the_fixer_gets_the_working_copy_tools(repo, monkeypatch):
     monkeypatch.setenv("FIXER_MAX_READS", "7")
     tools = {t.name: t for t in fixer_migrator_tools(StagedWorkspace(repo))}
 
-    assert set(tools) == {"list_files", "read_file", "compute_diff"}
+    assert set(tools) == {"list_files", "read_file", "grep_files", "compute_diff"}
     assert "working copy" in tools["compute_diff"].description
     assert "7 reads" in tools["read_file"].description
 

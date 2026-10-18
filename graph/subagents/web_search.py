@@ -15,6 +15,7 @@ from graph.subagent_results import parse_subagent_structured_output
 from models import Blackboard, ResearchDigest
 from system_prompts import web_search_system_prompt
 from tools import knowledge
+from tools.search_backend import NotRecorded
 from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT, tool_guard
 
 
@@ -71,17 +72,38 @@ class WebSearchToolContext:
     limits: WebSearchLimits = field(default_factory=WebSearchLimits.from_env)
     searches_used: int = 0
     pages_used: int = 0
-    consecutive_errors: int = 0
+    #: Searches some engine answered with results.
+    successful_searches: int = 0
+    #: Searches some engine answered with none: a refusal can look like this, so they never stop the search.
+    empty_searches: int = 0
+    #: Searches no engine answered: blocked, timed out or unreachable.
+    unavailable_searches: int = 0
+    consecutive_unavailable: int = 0
     seen_queries: set[str] = field(default_factory=set)
     pages: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
     pages_opened: set[str] = field(default_factory=set)
+    #: Target library -> version whose PyPI README `read_package_readme` serves (substitutions).
+    releases: dict[str, str] = field(default_factory=dict)
     # One AI turn may issue parallel tool calls, which ToolNode runs on threads.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    #: `knowledge.web_search` statuses that mean no engine could be asked; only these stop the search.
+    UNAVAILABLE_STATUSES = frozenset({"unavailable", "timeout"})
 
     def _stop(self, status: str, reason: str) -> dict[str, Any]:
         return {
             "status": status,
             "message": f"{reason} Do not search or read more: call the ResearchDigest tool now with the notes you have.",
+        }
+
+    def _search_unavailable(self) -> dict[str, Any]:
+        return {
+            "status": "search_unavailable",
+            "message": (
+                "Web search is failing on this host: the engines block it or do not answer. Do not search"
+                " again. read_page still works: open the documentation URLs from the task, then call the"
+                " ResearchDigest tool."
+            ),
         }
 
     def _take_page(self) -> dict[str, Any] | None:
@@ -96,22 +118,31 @@ class WebSearchToolContext:
         """Search the web for release notes, migration guides and API change discussions.
 
         Combine the package name, the old API name and a migration keyword, e.g.
-        'pandas DataFrame.append removed replacement'. Never repeat or re-word a query that
-        returned nothing or an error.
+        'pandas DataFrame.append removed replacement'. Never repeat a query. Status
+        `unavailable` or `timeout` means no engine answered, not that nothing exists.
         """
         with self._lock:
-            if self.searches_used >= self.limits.max_searches:
-                return self._stop("budget_exhausted", f"Search budget of {self.limits.max_searches} is used up.")
-            if self.consecutive_errors >= self.limits.max_consecutive_errors:
-                return self._stop("search_unavailable", "Web search is failing on this host.")
-            self.searches_used += 1
             normalized = _normalize_query(query)
             if normalized in self.seen_queries:
                 return {"status": "duplicate_query", "message": "This query was already run; use its results."}
+            if self.searches_used >= self.limits.max_searches:
+                return self._stop("budget_exhausted", f"Search budget of {self.limits.max_searches} is used up.")
+            if self.consecutive_unavailable >= self.limits.max_consecutive_errors:
+                return self._search_unavailable()
+            self.searches_used += 1
             self.seen_queries.add(normalized)
         result = knowledge.web_search(query, max_results)
+        status = result.get("status")
         with self._lock:
-            self.consecutive_errors = self.consecutive_errors + 1 if result.get("status") == "error" else 0
+            if status in self.UNAVAILABLE_STATUSES:
+                self.unavailable_searches += 1
+                self.consecutive_unavailable += 1
+            elif status == "success":
+                if result.get("results"):
+                    self.successful_searches += 1
+                else:
+                    self.empty_searches += 1
+                self.consecutive_unavailable = 0
         return result
 
     @tool_guard
@@ -131,7 +162,10 @@ class WebSearchToolContext:
             stopped = self._take_page()
             if stopped:
                 return stopped
-        text = knowledge.fetch_page_text(url)
+        try:
+            text = knowledge.fetch_page_text(url)
+        except NotRecorded:
+            return {"status": "not_recorded", "message": f"{url} is not in the recorded snapshot."}
         if text is None:
             return {"status": "error", "message": f"Could not read {url}."}
         window = knowledge.page_window(text, start_line)
@@ -148,6 +182,31 @@ class WebSearchToolContext:
             self.pages[key] = page
             self.pages_opened.add(url)
         return page
+
+    @tool_guard
+    def read_package_readme(self, package_name: str, start_line: int = 1) -> dict[str, Any]:
+        """Read a target library's README as published on PyPI for the version the project uses.
+
+        It usually shows the import name and the basic calls. Long READMEs come in parts; the note
+        names the next start_line. It does not use the page budget.
+        """
+        version = self.releases.get(package_name)
+        if version is None:
+            return {
+                "status": "error",
+                "message": f"No README for {package_name}; available: {', '.join(sorted(self.releases)) or 'none'}.",
+            }
+        try:
+            docs = knowledge.fetch_release_docs(package_name, version)
+        except NotRecorded:
+            return {"status": "not_recorded", "message": f"The {package_name} README is not in the recorded snapshot."}
+        except Exception as exc:  # noqa: BLE001 - PyPI unreachable; the agent can still read pages
+            return {"status": "error", "message": f"PyPI did not answer for {package_name} {version}: {exc}"}
+        if not docs.get("description", "").strip():
+            return {"status": "error", "message": f"{package_name} {version} publishes no README on PyPI."}
+        window = knowledge.page_window(docs["description"], start_line)
+        window.pop("next_start_line", None)
+        return {"status": "success", "package": package_name, "version": version, "text": window.pop("content"), **window}
 
     @tool_guard
     def fetch_changelog(self, package_name: str, from_version: str, to_version: str) -> dict[str, Any]:
@@ -175,7 +234,35 @@ def web_search_tools(ctx: WebSearchToolContext, migration_type: str = "version")
     tools = [StructuredTool.from_function(ctx.web_search), StructuredTool.from_function(ctx.read_page)]
     if migration_type == "version":
         tools.insert(0, StructuredTool.from_function(ctx.fetch_changelog))
+    if ctx.releases:
+        tools.append(StructuredTool.from_function(ctx.read_package_readme))
     return tools
+
+
+def target_documentation(board: Blackboard) -> list[dict[str, Any]]:
+    """Per target library of a substitution: its version, README tool call and documentation URLs.
+
+    Deterministic sources the agent may open without searching. Empty for a version migration,
+    so benchmark runs see the same task as before.
+    """
+    spec = board.spec
+    if spec.migration_type != "substitution":
+        return []
+    entries = []
+    for package, version in spec.target_library_versions().items():
+        try:
+            project_urls = knowledge.fetch_release_docs(package, version).get("project_urls") or {}
+        except Exception:  # noqa: BLE001 - PyPI unreachable or not recorded: the PyPI page URL still helps
+            project_urls = {}
+        entries.append(
+            {
+                "package": package,
+                "version": version,
+                "readme": f"read_package_readme('{package}')",
+                "urls": knowledge.release_doc_urls(package, version, project_urls),
+            }
+        )
+    return entries
 
 
 def build_web_search_subagent(migration_type: str) -> dict[str, Any]:
@@ -214,6 +301,8 @@ def build_web_search_task(
         ),
         "orchestrator_instructions": orchestrator_instructions,
     }
+    if documentation := target_documentation(board):
+        payload["target_documentation"] = documentation
     return json.dumps(payload, indent=2, default=str)
 
 

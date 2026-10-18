@@ -23,6 +23,27 @@ TEST_SUMMARY_MAX_CHARS = 8000
 class BudgetLimits:
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
+    #: Most model calls one fixer round may make; None leaves only the remaining budget as its bound.
+    fixer_round_max_calls: int | None = None
+    #: Calls kept on top of one patch review, so a round never starts that leaves no room to review it.
+    reserve_margin_calls: int = 10
+    #: What one patch review is assumed to cost until one was measured in this run.
+    reviewer_estimate_calls: int = 15
+    #: Test rounds in a row without more oracle passes after which the run stops; 0 never stops.
+    no_progress_rounds: int = 3
+
+
+#: A fixer round with fewer calls left cannot read the failing code and edit it.
+MIN_FIXER_ROUND_CALLS = 5
+
+
+class NoProgress(Exception):
+    """No measure improved for `rounds` test rounds in a row: more rounds would only spend the budget."""
+
+    def __init__(self, board: Blackboard, *, rounds: int) -> None:
+        self.board = board
+        self.rounds = rounds
+        super().__init__(f"No measure improved in the last {rounds} test rounds; the run stopped.")
 
 
 class BudgetExceeded(Exception):
@@ -45,8 +66,17 @@ class BudgetExceeded(Exception):
         super().__init__(message)
 
 
+def _env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    return int(raw) if raw else None
+
+
 def load_budget_limits(*, overrides: dict | None = None) -> BudgetLimits:
-    """Load caps from ``[budget]`` in pipeline.toml, then env, then optional overrides."""
+    """Load caps from ``[budget]`` in pipeline.toml, then env, then optional overrides.
+
+    Round cap, reserve and no-progress stop come from the environment only
+    (``FIXER_ROUND_MAX_CALLS``, ``LLM_RESERVE_MARGIN_CALLS``, ``REVIEWER_ESTIMATE_CALLS``, ``NO_PROGRESS_ROUNDS``).
+    """
     llm_limit = 100
     fixer_limit = 5
     if _PIPELINE_TOML.is_file():
@@ -67,7 +97,18 @@ def load_budget_limits(*, overrides: dict | None = None) -> BudgetLimits:
             llm_limit = int(overrides["max_llm_calls"])
         if overrides.get("max_fixer_iterations") is not None:
             fixer_limit = int(overrides["max_fixer_iterations"])
-    return BudgetLimits(llm_calls_limit=llm_limit, fixer_iterations_limit=fixer_limit)
+    defaults = BudgetLimits()
+    margin, estimate, no_progress = (
+        _env_int("LLM_RESERVE_MARGIN_CALLS"), _env_int("REVIEWER_ESTIMATE_CALLS"), _env_int("NO_PROGRESS_ROUNDS")
+    )
+    return BudgetLimits(
+        llm_calls_limit=llm_limit,
+        fixer_iterations_limit=fixer_limit,
+        fixer_round_max_calls=_env_int("FIXER_ROUND_MAX_CALLS"),
+        reserve_margin_calls=defaults.reserve_margin_calls if margin is None else margin,
+        reviewer_estimate_calls=defaults.reviewer_estimate_calls if estimate is None else estimate,
+        no_progress_rounds=defaults.no_progress_rounds if no_progress is None else no_progress,
+    )
 
 
 def load_llm_timeout_seconds(*, overrides: dict | None = None) -> float:
@@ -117,6 +158,78 @@ class BudgetTracker:
             return "fixer_iterations"
         return None
 
+    def reserve(self) -> int:
+        """Calls kept back for one more patch review: the dearest review so far, else the estimate, plus a margin."""
+        review = max(self.board.reviewer_pass_calls, default=self.limits.reviewer_estimate_calls)
+        return review + self.limits.reserve_margin_calls
+
+    def next_fixer_round_cap(self) -> int:
+        """Calls the next fixer round may make: the round cap within what the reserve leaves; 0 when too few."""
+        available = self.limits.llm_calls_limit - self.board.llm_calls - self.reserve()
+        if self.limits.fixer_round_max_calls is not None:
+            available = min(available, self.limits.fixer_round_max_calls)
+        return available if available >= MIN_FIXER_ROUND_CALLS else 0
+
+    def rounds_without_progress(self) -> int:
+        """Test rounds since one last set a new best on any measure: more oracle or project tests passing,
+        fewer collection errors, fewer outgoing-library uses left. The baseline counts as the start, except
+        for collection errors: it fails before collecting (dspy's conftest is one error, a module that does
+        not build is one), so only the rounds' own counts compare.
+
+        Oracle passes alone are not enough: dspy's oracle cannot even load until every outgoing import on
+        the package's import path is gone, which takes several rounds that clear imports and pass nothing.
+        """
+        history = list(self.board.round_progress)
+        baseline = self.board.baseline
+        if baseline is not None:
+            oracle = baseline.oracle.passed if baseline.oracle else 0
+            suite, collection, remaining = baseline.passed_tests, None, None
+        elif history:
+            first = history.pop(0)
+            oracle, suite = first.oracle_passed, first.suite_passed
+            collection, remaining = first.collection_errors, first.remaining_removed
+        else:
+            return 0
+        since = 0
+        for measured in history:
+            improved = (
+                measured.oracle_passed > oracle
+                or measured.suite_passed > suite
+                or (collection is not None and measured.collection_errors < collection)
+                or (measured.remaining_removed is not None and (remaining is None or measured.remaining_removed < remaining))
+            )
+            oracle, suite = max(oracle, measured.oracle_passed), max(suite, measured.suite_passed)
+            collection = measured.collection_errors if collection is None else min(collection, measured.collection_errors)
+            if measured.remaining_removed is not None:
+                remaining = measured.remaining_removed if remaining is None else min(remaining, measured.remaining_removed)
+            since = 0 if improved else since + 1
+        return since
+
+    def check_progress(self) -> None:
+        """Raise `NoProgress` after `no_progress_rounds` test rounds that improved no measure."""
+        rounds = self.limits.no_progress_rounds
+        if rounds and self.rounds_without_progress() >= rounds:
+            raise NoProgress(self.board, rounds=rounds)
+
+    def status(self) -> dict[str, int | float | None]:
+        """What the orchestrator is shown of its budget."""
+        board, limits = self.board, self.limits
+        rounds, reviews = board.fixer_round_calls, board.reviewer_pass_calls
+        return {
+            "llm_calls": board.llm_calls,
+            "llm_calls_limit": limits.llm_calls_limit,
+            "llm_calls_remaining": max(limits.llm_calls_limit - board.llm_calls, 0),
+            "fixer_iterations": board.fixer_iterations,
+            "fixer_iterations_limit": limits.fixer_iterations_limit,
+            "fixer_rounds_measured": len(rounds),
+            "avg_calls_per_fixer_round": round(sum(rounds) / len(rounds)) if rounds else None,
+            "avg_calls_per_review": round(sum(reviews) / len(reviews)) if reviews else None,
+            "reserve": self.reserve(),
+            "next_fixer_round_cap": self.next_fixer_round_cap(),
+            "test_rounds_without_progress": self.rounds_without_progress(),
+            "no_progress_rounds": limits.no_progress_rounds or None,
+        }
+
 
 class LlmCallBudgetHandler(BaseCallbackHandler):
     """Increment the blackboard LLM counter on each chat-model start.
@@ -124,8 +237,6 @@ class LlmCallBudgetHandler(BaseCallbackHandler):
     ``raise_error`` makes LangChain propagate ``BudgetExceeded`` out of the model call;
     otherwise it only logs it and the call goes ahead, so a subagent round never stops.
     """
-
-    raise_error = True
 
     #: LangChain logs and swallows callback exceptions unless the handler opts in; without
     #: this a subagent went on calling the model past the cap until its recursion limit.
@@ -164,8 +275,15 @@ def build_budget_abort_outcome(
         budget_exceeded=kind,
         llm_calls_limit=limits.llm_calls_limit,
         fixer_iterations_limit=limits.fixer_iterations_limit,
-        test_summary=last_test.raw_output_tail[:TEST_SUMMARY_MAX_CHARS] if last_test else None,
+        test_summary=test_summary(board),
+        running_subagent=board.running_subagent,
     )
+
+
+def test_summary(board: Blackboard) -> str | None:
+    """The end of the last test output: its summary and the last failures are at the end."""
+    last_test = board.last_test
+    return last_test.raw_output_tail[-TEST_SUMMARY_MAX_CHARS:] if last_test else None
 
 
 def format_budget_log_block(board: Blackboard, limits: BudgetLimits | None = None) -> str:

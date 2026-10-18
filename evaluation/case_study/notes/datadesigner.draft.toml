@@ -1,0 +1,26 @@
+# T1b draft for measuring only: synthetic data generation; parent of the human migration 1356408c6e (litellm -> own httpx adapters, 2026-03-24).
+id = "datadesigner"
+repo_url = "https://github.com/NVIDIA-NeMo/DataDesigner"
+base_commit = "f24e88d0f8b8aeaccc3cb03b85bd3a06400bc82f"
+ecosystem = "pypi"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["litellm"]
+scope = ["packages/data-designer/src", "packages/data-designer-config/src", "packages/data-designer-engine/src"]
+# Measurement only: SBOMs borrowed from nanobot.
+sbom_source = "../subjects/nanobot/sbom_source.json"
+sbom_target = "../subjects/nanobot/sbom_target.json"
+source_libraries = ["litellm"]
+# Placeholder: the target is picked in T3.
+target_libraries = ["openai"]
+test_edit_policy = "harness_only"
+
+[context]
+license = "Apache-2.0"
+
+[build]
+test_command = "pytest -q"
+python_version = "3.12"
+setup_patches = []

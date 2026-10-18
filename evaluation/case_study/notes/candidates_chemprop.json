@@ -1,0 +1,214 @@
+{
+  "ecosystem": "pypi",
+  "source": {
+    "name": "lightning",
+    "version": "2.6.1"
+  },
+  "snapshot_id": "t3-chemprop",
+  "manifest": "data/candidate_retrieval/t3/manifest_chemprop.json",
+  "codeql_rows": 870,
+  "candidates": {
+    "candidates": [
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "lightning",
+          "version": "2.6.6"
+        },
+        "kind": "version",
+        "sources": [
+          "osv"
+        ],
+        "relation_label": "VERSION_UPGRADE",
+        "gate": {
+          "api_coverage": 0.8666666666666667,
+          "api_coverage_measured": true,
+          "api_mapping": {},
+          "prior_support": 0,
+          "evidence_count": 0,
+          "relation_label": "VERSION_UPGRADE",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 6.0
+        },
+        "security_score": 1.75,
+        "warnings": [],
+        "evidence_ids": []
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "keras",
+          "version": "3.15.1"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.8,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "pytorch.LightningModule": "keras.layers.TorchModuleWrapper",
+            "pytorch.Trainer": "keras.src.trainers.trainer.Trainer",
+            "pytorch.__version__": "keras.__version__",
+            "pytorch.callbacks.EarlyStopping": "keras.callbacks.EarlyStopping",
+            "pytorch.callbacks.ModelCheckpoint": "keras.callbacks.ModelCheckpoint",
+            "pytorch.callbacks.progress.tqdm_progress.TQDMProgressBar": "keras.callbacks.ProgbarLogger",
+            "pytorch.callbacks.progress.tqdm_progress.Tqdm": "keras.utils.Progbar",
+            "pytorch.loggers.CSVLogger": "keras.callbacks.CSVLogger",
+            "pytorch.loggers.TensorBoardLogger": "keras.callbacks.TensorBoard",
+            "pytorch.seed_everything": "keras.utils.set_random_seed",
+            "pytorch.strategies.DDPStrategy": "keras.distribution.DataParallel"
+          },
+          "prior_support": 0,
+          "evidence_count": 4,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 9,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 8.0,
+          "scorecard_security_policy": 10.0
+        },
+        "security_score": 3.75,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:pytorch:keras",
+          "libraries_io:data-science:keras",
+          "libraries_io:deep-learning:keras",
+          "libraries_io:machine-learning:keras"
+        ]
+      },
+      {
+        "ref": {
+          "ecosystem": "pypi",
+          "name": "pytorch-lightning",
+          "version": "2.6.6"
+        },
+        "kind": "substitution",
+        "sources": [
+          "libraries_io"
+        ],
+        "relation_label": "COMPETITOR",
+        "gate": {
+          "api_coverage": 0.5333333333333333,
+          "api_coverage_measured": true,
+          "api_mapping": {
+            "pytorch.LightningModule": "pytorch_lightning.LightningModule",
+            "pytorch.Trainer": "pytorch_lightning.Trainer",
+            "pytorch.callbacks.EarlyStopping": "pytorch_lightning.callbacks.EarlyStopping",
+            "pytorch.loggers.TensorBoardLogger": "pytorch_lightning.loggers.TensorBoardLogger",
+            "pytorch.seed_everything": "pytorch_lightning.seed_everything",
+            "pytorch.strategies.DDPStrategy": "pytorch_lightning.strategies.DDPStrategy",
+            "pytorch.utilities.parsing.AttributeDict": "pytorch_lightning.utilities.AttributeDict"
+          },
+          "prior_support": 0,
+          "evidence_count": 7,
+          "relation_label": "COMPETITOR",
+          "yanked": false,
+          "typosquat": false,
+          "passed": true,
+          "drop_reasons": []
+        },
+        "features": {
+          "added_dependencies": 0,
+          "scorecard_maintained": 10.0,
+          "scorecard_code_review": 10.0,
+          "scorecard_security_policy": 6.0
+        },
+        "security_score": 1.75,
+        "warnings": [],
+        "evidence_ids": [
+          "libraries_io:deep:pytorch-lightning",
+          "libraries_io:learning:pytorch-lightning",
+          "libraries_io:pytorch:pytorch-lightning",
+          "libraries_io:AI:pytorch-lightning",
+          "libraries_io:artificial-intelligence:pytorch-lightning",
+          "libraries_io:data-science:pytorch-lightning",
+          "libraries_io:deep-learning:pytorch-lightning"
+        ]
+      }
+    ],
+    "evidence": [
+      {
+        "id": "libraries_io:deep:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 3 for keyword 'deep'"
+      },
+      {
+        "id": "libraries_io:learning:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 5 for keyword 'learning'"
+      },
+      {
+        "id": "libraries_io:pytorch:keras",
+        "url": "https://pypi.org/project/keras/",
+        "title": "keras",
+        "snippet": "rank 5 for keyword 'pytorch'"
+      },
+      {
+        "id": "libraries_io:pytorch:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 8 for keyword 'pytorch'"
+      },
+      {
+        "id": "libraries_io:AI:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 2 for keyword 'AI'"
+      },
+      {
+        "id": "libraries_io:artificial-intelligence:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 3 for keyword 'artificial-intelligence'"
+      },
+      {
+        "id": "libraries_io:data-science:keras",
+        "url": "https://pypi.org/project/keras/",
+        "title": "keras",
+        "snippet": "rank 7 for keyword 'data-science'"
+      },
+      {
+        "id": "libraries_io:data-science:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 10 for keyword 'data-science'"
+      },
+      {
+        "id": "libraries_io:deep-learning:keras",
+        "url": "https://pypi.org/project/keras/",
+        "title": "keras",
+        "snippet": "rank 7 for keyword 'deep-learning'"
+      },
+      {
+        "id": "libraries_io:deep-learning:pytorch-lightning",
+        "url": "https://pypi.org/project/pytorch-lightning/",
+        "title": "pytorch-lightning",
+        "snippet": "rank 10 for keyword 'deep-learning'"
+      },
+      {
+        "id": "libraries_io:machine-learning:keras",
+        "url": "https://pypi.org/project/keras/",
+        "title": "keras",
+        "snippet": "rank 10 for keyword 'machine-learning'"
+      }
+    ]
+  }
+}
