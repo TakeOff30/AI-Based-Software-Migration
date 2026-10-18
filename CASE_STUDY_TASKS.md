@@ -43,7 +43,7 @@ Decisions taken with the user (2026-10-11):
 | Migration target | Candidate retrieval (DeepSeek, one run per repo) proposes candidates; **the user picks the target library by hand** |
 | Single-agent arm | **Gemini CLI**, pinned version, run unattended |
 | Model, both arms | **gemini-3.8-flash** (lab key) |
-| Runs | **3 per cell**: {pipeline, Gemini CLI} x {smaller, bigger} = 12 measured runs |
+| Runs | **1 per cell** (2026-10-18; the evaluation is qualitative): {pipeline, Gemini CLI} x {smaller, bigger} = 4 measured runs |
 | Budget | Pipeline keeps 500 LLM calls / 20 fixer rounds; Gemini CLI gets the matching 500-turn cap |
 | Subjects, changed by T1 (2026-10-13) | **chemprop + anomalib migrating off Lightning**; priority CVE-2026-58659 (`lightning` < 2.6.6), trigger the `pytorch-lightning` 2.6.2/2.6.3 compromise; each subject resolves dependencies at its base-commit date. Replaces the litellm rows above; see `evaluation/case_study/notes/repo_search.md` |
 
@@ -83,7 +83,7 @@ Decisions taken with the user (2026-10-11):
 T0 tasks file ─┬─> T1 repo search ──> [user approves pair] ──> T3 retrieval ──> [user picks targets] ──> T4a/T4b subjects
                ├─> T2 Gemini CLI arm + smoke tests (needs GEMINI_API_KEY for the smoke run)
                └─> T5 docs rewrite (skeleton now, numbers after T4)
-T2 + T4a + T4b ──> T6 pilots + freeze ──> T7 measured runs (12) ──> T8 analysis + walkthroughs
+T2 + T4a + T4b ──> T6 pilots + freeze ──> T7 measured runs (4) ──> T8 analysis + walkthroughs
 ```
 
 T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in parallel.
@@ -202,7 +202,7 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 - Skeleton can start after T0 (parallel with T1/T2); numbers filled after T4.
 - `CASE_STUDY_PLAN.md`: embedded single case; CVE-2026-42208 as priority and why not the
   compromise advisory (GHSA-5mg7 covers 1.82.7/1.82.8 only); research questions incl. the
-  single-vs-multi hypothesis stated before the runs; the 12-run matrix; Part B (one pick);
+  single-vs-multi hypothesis stated before the runs; the 4-run matrix and why one run per cell (qualitative; each result is one sample); Part B (one pick);
   Gemini CLI as the single-agent harness and why (native model, no proxy; Claude Code would need an
   unsupported translation proxy); related work (SWE-Chain, SWE Refactor Bench, DEPBENCH, FreshBrew)
   and the narrowed novelty claim (dependency *substitution*); threats (one model; Gemini CLI tuned
@@ -221,10 +221,10 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 
 ### T7 — Measured runs
 - Depends on: T6. Two study ids, one per arm (e.g. `v2-pipeline`, `v2-geminicli`), each with both
-  subjects, `--reps 3`, `--snapshot-mode replay --snapshot-id <the pilot's snapshot id>` so the
+  subjects, `--reps 1`, `--snapshot-mode replay --snapshot-id <the pilot's snapshot id>` so the
   web and changelog lookups the pilots recorded are replayed. Infrastructure
   failures rerun with `--rerun REASON`; pipeline failures are data.
-- Done when: 12 run folders with `outcome.json`; `journal.jsonl` explains every rerun.
+- Done when: 4 run folders with `outcome.json`; `journal.jsonl` explains every rerun.
 
 ### T8 — Analysis, labels, walkthroughs
 - Depends on: T7.
@@ -247,5 +247,5 @@ T1, T2 and T5 can run in parallel in separate sessions. T4a and T4b can run in p
 
 ## Cost (rough)
 
-Retrieval and smoke tests: cents. Pilots + 12 measured runs on gemini-3.8-flash: check the current
+Retrieval and smoke tests: cents. Pilots + 4 measured runs on gemini-3.8-flash: check the current
 price in T6 before running; the 500-call / 500-turn caps bound every run.

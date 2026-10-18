@@ -75,7 +75,7 @@ cannot produce.
 ### 3.1 Why one subject
 
 The first design ran three subjects, one per difficulty tier, to draw cost curves. On 2026-10-10
-it was cut to one. A single migration studied in depth, with repetitions and a human reference,
+it was cut to one. A single migration studied in depth, against a human reference,
 says more about how the pipeline behaves than three migrations studied thinly. The cost of the
 choice is stated in §11: nothing here generalises beyond this migration.
 
@@ -409,12 +409,12 @@ is the reference for what the pipeline was tuned on.
 | P4 | stacked bars per agent (orchestrator / web search / fixer / patch reviewer), per run  | RQ2: which agent spends the tokens                         |
 | P5 | iterations per run                                                                     | RQ4                                                        |
 | P6 | tokens per call site in `R`, nanobot vs. the benchmark point                           | RQ2, normalised by the size of the migration               |
-| P8 | success rate, "success" and "landed" side by side per arm, Wilson intervals            | RQ1                                                        |
+| P8 | outcome per run, "success" and "landed" side by side per arm                         | RQ1                                                        |
 
 `analysis.py` also draws P1–P3 and P7. With two x-values (benchmark point, nanobot) they are shown
 for completeness and not read as curves.
 
-Repetitions are never averaged away. Each run is a point. The median is overlaid.
+Each run is one point; there is one run per arm and subject.
 
 ### 7.4 Computation
 
@@ -432,9 +432,10 @@ write-up can be regenerated from the run folders.
 **Factors.** None varied: one subject, one model, one configuration. The design is repeated runs of
 one cell.
 
-**Repetitions.** `n` = 5 runs, mandatory. The pipeline is nondeterministic even at
-temperature 0 (Ouyang et al. 2025), so one run per cell carries no information. Prefer 5 where
-affordable (§10 step 5).
+**Repetitions.** One run per arm and subject (decided 2026-10-18). The evaluation is qualitative:
+each run is read and narrated from its trace. The pipeline is nondeterministic even at temperature 0
+(Ouyang et al. 2025), so a run shows one possible outcome, not a rate; the write-up says so wherever
+a result is reported.
 
 **Held fixed, enforced.** Model, provider, per-agent temperature (all four agents at 0.1),
 `max_retries`, the orchestrator's budget (LLM calls, fixer rounds), the agents' limits
@@ -447,23 +448,14 @@ each in a fresh container, and scores success from those (§5A). Retry rounds ru
 (`round_maxfail` 0) unless a study sets an early stop. The runner writes them to `study.json` on the first run and refuses
 any later run whose values differ.
 
-**Statistics per arm and subject**, with `n` runs and `c` successes, computed for "success" and
-"landed". Runs that ended for an infrastructure reason are rerun and left out of `n`:
-
-```
-pass@1  = c / n                                   # main number
-pass@k  ≈ 1 − (1 − p)^k,  p = c/n                 # at least one of k succeeds; practitioner view, secondary
-pass^k  ≈ p^k                                     # all k succeed; reliability (Yao et al. 2024)
-Wilson 95 % interval on pass@1                     # never the normal approximation (Bowyer et al. 2025)
-```
-
-With `n = k` the exact combinatorial forms collapse to 0 or 1, so the estimated forms are used and
-labelled as estimates; with `n = 5` the exact `pass@3` and `pass^3` carry information and are
-reported too. The benchmark's `pass@1` (one run over 100 tasks) and the case study's (`n` runs over
-one subject) have different denominators; this is stated wherever they appear together.
+**Reported per arm and subject:** "success" and "landed" of the one run, with its cost, iterations
+and failure location. No success rates, `pass@k` or intervals: with one run they collapse to 0 or 1.
+A run that ended for an infrastructure reason is rerun and the failed attempt is left out. The
+benchmark's `pass@1` (one run over 100 tasks) is a rate and the case study's outcome is not; this is
+stated wherever they appear together.
 
 **Analysis.** With one subject this is a single-case evaluation, not a controlled experiment.
-Report the runs, their dispersion and the comparison with the human migration. No p-values.
+Report each run and its comparison with the human migration. No p-values.
 
 ---
 
@@ -503,7 +495,7 @@ Still manual: coverage of `R` (subject-specific command) and the labels of §5C.
 5. **Pilot:** the subject × 1–2 runs, to find pipeline bugs and settle the budget.
    Systematic early stopping seen in the pilot is a design flaw to fix *before* the freeze, not
    after.
-6. **Full run:** 5 repetitions, fully autonomous (rules below).
+6. **Full run:** one run per arm and subject, fully autonomous (rules below).
 7. **Label** failed runs with the codebook; check passing runs; write `labels.jsonl`.
 8. **Optional assisted phase** (rules below), reported in its own section.
 9. **Analysis.** Write the chapter from `runs.csv`, `figures/`, `labels.jsonl` and `journal.jsonl`
@@ -547,8 +539,8 @@ separately from the autonomous results; never counted in the cost numbers.
 - **Construct.** "Tests pass" is not "migration correct". Mitigated by residual references,
   call-site recall, the landed/tests-pass split, and the passing-run check. Test suites detect only
   about half of injected faults in the best available study, so this ceiling is stated.
-- **Internal.** `R` is a lower bound (§4.5). Nondeterminism, mitigated by repetitions and reported
-  as dispersion. Hosted models change under a stable name (Sallou et al. 2024): the served model id
+- **Internal.** `R` is a lower bound (§4.5). Nondeterminism is not measured: one run per cell shows
+  one possible outcome, and a rerun may end differently. Hosted models change under a stable name (Sallou et al. 2024): the served model id
   and every run's timestamp are recorded.
 - **External.** One subject, one migration, one model. Findings describe how the pipeline handled
   this migration; nothing is claimed beyond it.
@@ -576,8 +568,8 @@ separately from the autonomous results; never counted in the cost numbers.
 ## 12. Open decisions
 
 0. **Model of the final evaluation.** Not chosen yet. The setup is tested with Nemotron 3 Super,
-   free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, all repetitions of a subject
-   run on one provider; `run.json` records it.
+   free on Ollama cloud and OpenRouter (2026-10-05). Whatever is chosen, every run
+   uses one provider; `run.json` records it.
 
 1. **Which subject.** Decided 2026-10-10: nanobot (§3).
 2. **Is candidate retrieval in the loop?** Not for v1. It ranked only litellm upgrades for this
@@ -585,7 +577,7 @@ separately from the autonomous results; never counted in the cost numbers.
    it proposes the maintainers' choice.
 3. **Differential testing?** _Recommended: out._ The ceiling for v1 is test-pass, call-site recall
    and residual references.
-4. **Repetitions.** 5, unless the pilot's per-run cost rules it out.
+4. **Repetitions.** Decided 2026-10-18: one run per arm and subject (§8).
 
 ---
 
