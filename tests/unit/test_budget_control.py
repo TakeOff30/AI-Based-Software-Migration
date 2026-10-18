@@ -157,6 +157,9 @@ def test_the_budget_abort_keeps_the_end_of_the_test_output_and_the_running_subag
 class _ReadingForever:
     """A migrator that only reads: each model call is one read, until the cap ends the loop."""
 
+    #: The fixer agent's graph nodes: one model call passes the four that are not `__start__`.
+    nodes = dict.fromkeys(("__start__", "model", "tools", "ModelCallCap.before_model", "RepeatedFailingCallGuard.after_model"))
+
     def __init__(self, cap: ModelCallCap, *, edit_in_repair: bool):
         self.cap = cap
         self.edit_in_repair = edit_in_repair
@@ -260,3 +263,45 @@ def test_a_test_round_records_its_suite_passes(tmp_path, monkeypatch):
     graph_utils.run_migration_tests(board)
 
     assert (board.oracle_passes, board.suite_passes) == ([5], [7])
+
+
+def test_the_repair_turn_has_the_steps_for_all_its_held_back_calls():
+    # dolphinscheduler pilots: each fixer call passes 4 graph steps, so a repair limit of 12 stopped after 3 edits.
+    import json
+
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.tools import tool
+
+    from utils.agent_middleware import RepeatedFailingCallGuard
+
+    @tool
+    def read_file(file_path: str) -> str:
+        """Reads."""
+        return "content"
+
+    @tool
+    def compute_diff(file_path: str, old_string: str, new_string: str) -> str:
+        """Edits."""
+        return json.dumps({"status": "success", "file_path": file_path, "unified_diff": f"@@\n-{old_string}\n+{new_string}\n"})
+
+    class ScriptedModel(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    reads = [AIMessage(content="", id=f"r{n}", tool_calls=[{"name": "read_file", "args": {"file_path": f"f{n}"}, "id": f"r{n}"}]) for n in range(4)]
+    edits = [
+        AIMessage(content="", id=f"e{n}", tool_calls=[{"name": "compute_diff", "args": {"file_path": f"f{n}.java", "old_string": "a", "new_string": "b"}, "id": f"e{n}"}])
+        for n in range(20)
+    ]
+    cap = ModelCallCap(10, held_back=6)
+    agent = create_agent(
+        model=ScriptedModel(messages=iter(reads + edits)), tools=[read_file, compute_diff],
+        middleware=[RepeatedFailingCallGuard(), cap],
+    )
+
+    messages = _invoke_migrator_collecting_messages(agent, "task", {"recursion_limit": 100_000}, cap=cap)
+
+    assert cap.calls == 10
+    assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 6
+    assert messages[-1].content.startswith("Stopped: this round's 10 model calls")

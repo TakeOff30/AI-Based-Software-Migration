@@ -129,7 +129,11 @@ errors it does not retry into a reply, which would swallow the budget stop.
 `ModelCallCap(limit, held_back=n)` ends an agent's loop before its model call number `limit - n` with a
 "Stopped: this round's ... model calls are used up" message and sets `hit`; with `repairing` set the
 last `n` calls are allowed too. The fixer graph gives each round one cap and uses the held-back calls
-for the step-cap repair turn, which asks for edits.
+for the step-cap repair turn, which asks for edits. That turn's recursion limit is `fixer_graph.repair_recursion_limit`:
+one model call passes the model node, the tools node and each middleware hook node (4 steps for the fixer), times
+the 6 held-back calls, plus one. The fixed limit of 12 it replaces stopped the repair after 3 calls on every
+dolphinscheduler pilot ("Recursion limit of 12 reached"). A round the cap ended returns `round_capped: true` to the
+orchestrator with a note that the batch may be partial; before, it read only "Migrated 2 file(s)".
 
 `OwnSystemPrompt(prompt)` replaces the system message of every model call with `prompt`: the
 orchestrator's `create_deep_agent` adds a base prompt and sections for tools `OfferedTools` never offers.

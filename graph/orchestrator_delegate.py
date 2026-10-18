@@ -427,7 +427,14 @@ def invoke_fixer(
         "subagent": FIXER_AGENT_NAME,
         "patches": len(merged.patches),
         "wave_id": merged.wave_id,
+        "round_capped": bool(result.get("round_cap_hit")),
     }
+    if response["round_capped"]:
+        response["round_cap_note"] = (
+            f"The round used all {round_call_cap} model calls it was allowed and stopped, possibly in the "
+            "middle of its edits: files it had still to change are not in this batch. Review this batch, "
+            "then run_fixer again for the rest."
+        )
     if not merged.patches:
         findings = result.get("migrator_findings") or {}
         response["reason"] = classify_fixer_zero_patch_reason(findings)

@@ -1295,6 +1295,29 @@ def test_invoke_fixer_merges_empty_batch(monkeypatch):
     assert board.proposed is not None
 
 
+def test_invoke_fixer_tells_the_orchestrator_that_the_round_hit_its_call_cap(monkeypatch):
+    # dolphinscheduler pilot 3: four rounds ended at the cap mid-edits and the orchestrator read only "Migrated 7 file(s)".
+    board = Blackboard(spec=minimal_migration_spec())
+    tracker = BudgetTracker(board, BudgetLimits())
+    patch = ProposedPatch(file_path="app/a.py", unified_diff="@@ -1 +1 @@\n-a\n+b\n", occurrence_ids=[], rationale="r")
+
+    class _FakeGraph:
+        def __init__(self, capped):
+            self.capped = capped
+
+        def invoke(self, *_args, **_kwargs):
+            batch = ProposedPatchBatch(patches=[patch], wave_id=1, fixer_summary="Migrated 1 file(s)")
+            return {"structured_response": batch, "round_cap_hit": self.capped}
+
+    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(True))
+    capped = invoke_fixer(board, tracker, round_call_cap=54)
+    assert capped["round_capped"] is True
+    assert "54" in capped["round_cap_note"] and "run_fixer" in capped["round_cap_note"]
+
+    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(False))
+    assert invoke_fixer(board, tracker, round_call_cap=54)["round_capped"] is False
+
+
 def test_invoke_fixer_empty_batch_after_compact_prior_does_not_crash(monkeypatch):
     board = Blackboard(
         spec=minimal_migration_spec(),

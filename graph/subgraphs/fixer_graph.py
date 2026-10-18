@@ -160,14 +160,13 @@ def _ends_with_empty_reply(messages: list[BaseMessage]) -> bool:
     return isinstance(last, AIMessage) and not last.tool_calls and not message_text(last).strip()
 
 
-#: `__start__` plus a few compute_diff rounds and the closing reply.
-_STEP_CAP_REPAIR_RECURSION_LIMIT = 12
-#: Model calls of a capped round kept for the repair turn (about what its recursion limit allows).
+#: Model calls of a capped round kept for the repair turn; with no call cap, the calls the repair turn may make.
 ROUND_CAP_HELD_BACK = 6
 
 _STEP_CAP_REPAIR_MESSAGE = (
     "Your step budget for this pass is spent. Do not read or list more files: call compute_diff now "
-    "for each change the failing tests and the manifest require, using what you have already read."
+    "for each change the failing tests and the manifest require, using what you have already read. "
+    "Send several compute_diff calls in one turn: only a few turns are left."
 )
 
 
@@ -188,6 +187,16 @@ def undefined_names_note(prior_proposed: dict[str, Any] | None) -> str:
         "when that line runs, and the tests may never reach it. Define or import each name, or use the "
         "right one.\n\n"
     )
+
+
+def repair_recursion_limit(agent: Any) -> int:
+    """Graph steps for ``ROUND_CAP_HELD_BACK`` model calls, so the call cap ends the repair turn, not the step limit.
+
+    One call passes the model node, the tools node and each middleware hook node (4 for the fixer):
+    a fixed limit of 12 stopped the repair after 3 of its 6 calls on every dolphinscheduler pilot.
+    """
+    steps_per_call = sum(1 for name in agent.nodes if not name.startswith("__"))
+    return steps_per_call * ROUND_CAP_HELD_BACK + 1
 
 
 def _invoke_migrator_collecting_messages(
@@ -218,7 +227,7 @@ def _invoke_migrator_collecting_messages(
         repair_inputs = {
             "messages": [*close_dangling_tool_calls(messages), HumanMessage(content=_STEP_CAP_REPAIR_MESSAGE)]
         }
-        repair_config = {**invoke_config, "recursion_limit": _STEP_CAP_REPAIR_RECURSION_LIMIT}
+        repair_config = {**invoke_config, "recursion_limit": repair_recursion_limit(agent)}
         repair = stream_agent_to_completion(agent, repair_inputs, repair_config, agent_name="fixer_migrator_agent")
         return repair.state.get("messages") or repair_inputs["messages"]
     if capped:

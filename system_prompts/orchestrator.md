@@ -56,6 +56,9 @@ average calls per fixer round and per review, `reserve` (calls kept for one more
 
 - `run_fixer` returns the fixer's `fixer_summary`, its `api_mappings` (old API -> new API) and
   `patch_files`.
+- `round_capped: true` means the round used all the model calls it was allowed and stopped,
+  possibly in the middle of its edits (`round_cap_note`): the batch is partial. Review it, then
+  name the files it did not reach in the next `run_fixer(...)`.
 - `run_patch_reviewer` returns `reviewer_summary`, `revise_reasons` (file -> why it went back) and
   `accepted_test_edits` (test files whose edits were applied). Pass what matters to the next
   `run_fixer(...)`.

@@ -45,7 +45,8 @@ run_fixer:
     remaining - reserve < 5                  -> refused, error_code budget_reserve (board.stop_reason "llm_reserve")
     else the fixer round runs with round_call_cap = min(FIXER_ROUND_MAX_CALLS, remaining - reserve)
         ModelCallCap ends its loop at the cap minus 6; the step-cap repair turn then asks for edits
-    result: patches, fixer_summary, api_mappings, patch_files, budget
+        (its recursion limit = graph steps per model call x 6 + 1, so the cap ends it, not the step limit)
+    result: patches, fixer_summary, api_mappings, patch_files, round_capped (+ round_cap_note), budget
 run_patch_reviewer -> review, apply, rescan, test round
     result: oracle {passed, failed, failing_ids} first, then the suite, summary (with an early stop),
             top_failures, reviewer_summary, revise_reasons, accepted_test_edits, budget
