@@ -236,8 +236,10 @@ round shows the oracle's failures and the suite's summary is the last line pytes
 `-p no:warnings -rfE --tb=short` and `COLUMNS=250`. The harness's scoring runs suite and oracle in
 separate containers, so nothing the suite does can reach the oracle process.
 
-The Gemini CLI can read `/opt/case_study/oracle` inside its container; the pipeline's agents cannot
-(their file tools are confined to the target tree). Both see the oracle's failures in the test output.
+Neither arm can read the oracle's source: the pipeline's file tools are confined to the target tree, and
+the Gemini CLI's image deletes `/opt/case_study/oracle`; its test wrapper asks the harness to run the
+round's tests on the host, in a fresh subject container that has the oracle. Both see the oracle's
+failures in the test output.
 
 ### Success and regressions
 
