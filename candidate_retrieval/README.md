@@ -43,11 +43,29 @@ The pipeline does not guarantee safety. It reports measured columns.
 
 ## Pipeline
 
-1. **CodeQL** — which API members the repo calls. One query per language, both
+1. **CodeQL** — which API members the repo uses. One query per language, both
    emitting the same four columns (`filePath`, `startLine`, `endLine`, `memberName`).
-   Python matches `API::moduleImport`; Java matches calls into the artifact's own
+   Python matches `API::moduleImport`; Java matches uses of types in the artifact's own
    packages, which are read from its jar because coordinates do not imply package
    names (`org.apache.httpcomponents:httpclient` ships `org.apache.http`).
+   A Java use is a call (`JSON.parseObject`), an annotation (`JSONField`), a type
+   written in a declaration, cast or type argument (`TypeReference`), or a field access
+   (`SerializerFeature.SortField`); each Java row also carries `useKind` (`call`,
+   `annotation`, `type`, `field`). A type that qualifies a call or a field access
+   (`JSON` in `JSON.parseObject`) is reported by that use only. Imports are not uses.
+   Names come from source declarations, as javap writes them:
+   `new TypeReference<Map<String, X>>() {}` is `TypeReference`, not one member per type
+   argument. The query selected calls only before; dolphinscheduler's
+   `ResourceComponent.java` (`@JSONType`, `@JSONField`, no call) was in no row, and its
+   migration met the file as 24 compile errors. Only rows in `.java` files are kept:
+   buildless extraction reports the constant in
+   `@JSONType(naming = PropertyNamingStrategy.CamelCase)` at line 0 of a `.class` file
+   that does not exist. On dolphinscheduler's scope modules (base c8ab27ac, CodeQL 2.27.0)
+   the main-source rows went from 113 sites in 16 files to 135 sites in 18 files: 10
+   annotation sites, all in `ResourceComponent.java`, and 12 type-use sites on lines with
+   no call. Members went from 13 to 19 (`JSONField`, `JSONType`, `JSONObject`,
+   `JSONArray`, `TypeReference`, `SerializerFeature.SortField`); the call members did not
+   change.
    `Ecosystem.used_members` turns the rows into the member list the gate measures
    coverage against. For PyPI it keeps only rows whose `apiPath` is an attribute
    chain from the library's own import (`moduleImport("yaml").getMember("safe_load")`).
@@ -97,7 +115,8 @@ The pipeline does not guarantee safety. It reports measured columns.
    its kind and label; sources and evidence are unioned.
 5. **Analogical gate** — drops uncited, yanked and typosquat
    candidates, and anything below `min_coverage`. Coverage is measured against the
-   candidate's real API surface (griffe for PyPI, `javap` for Maven). A member must
+   candidate's real API surface (griffe for PyPI, `javap` for Maven; public fields are
+   attributes there, so a release covers its own `SerializerFeature.SortField`). A member must
    start at module level there too: `yaml.dump` is not covered by `numpy.bool.dump`,
    a method of a class, but `responses.HTMLResponse` is covered by
    `starlette.responses.HTMLResponse`. The surface leaves out
@@ -415,6 +434,10 @@ coverage = (name matches + mapped members) / used members
   re-exported, and without its docstring `HTTPException` was not in the shortlist.
   A member with no entry (`request.form`, an attribute of a proxy) is described by its
   dotted path alone.
+- Java type, annotation and field members are mapped like calls, not filtered out.
+  Each is an edit the migration must make (`@JSONField` becomes Gson's `@SerializedName`),
+  so a substitute without an equivalent covers less of the project. An annotation type
+  is a class in the javap surface, so it maps only to a class or method.
 - The candidate side is de-duplicated: one entry per object re-exported under several
   paths (transformers lists 1.48M paths for 19k objects).
 - Each (source, candidate, members, prompt) result is recorded under `api_mapping/`, with

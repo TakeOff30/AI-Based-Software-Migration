@@ -134,10 +134,37 @@ class TestJavapParsing:
 
         assert any(matches("HttpClients.HttpClients", path) for path in surface)
 
-    def test_fields_without_signatures_are_not_methods(self):
+    def test_fields_are_attributes(self):
         surface = parse_javap(JAVAP_OUTPUT)
 
-        assert "org.apache.http.impl.client.HttpClients.DEFAULT_TIMEOUT" not in surface
+        assert surface["org.apache.http.impl.client.HttpClients.DEFAULT_TIMEOUT"]["kind"] == "attribute"
+
+    def test_a_static_initializer_is_no_member(self):
+        surface = parse_javap("public class com.x.Box {\n  static {};\n}\n")
+
+        assert surface == {"com.x.Box": {"kind": "class", "parameters": []}}
+
+    def test_a_release_covers_its_own_types_annotations_and_fields_by_name(self):
+        """A version candidate is the same library: rows that name a type, an
+        annotation or a constant must match its surface, or its coverage drops."""
+        surface = {
+            path: ApiObject(path, entry["kind"])
+            for path, entry in parse_javap(
+                "public interface com.alibaba.fastjson.annotation.JSONField"
+                " extends java.lang.annotation.Annotation {\n"
+                "  public abstract java.lang.String name();\n"
+                "}\n"
+                "public final class com.alibaba.fastjson.serializer.SerializerFeature"
+                " extends java.lang.Enum<com.alibaba.fastjson.serializer.SerializerFeature> {\n"
+                "  public static final com.alibaba.fastjson.serializer.SerializerFeature SortField;\n"
+                "}\n"
+                "public class com.alibaba.fastjson.TypeReference<T> {\n"
+                "  public java.lang.reflect.Type getType();\n"
+                "}\n"
+            ).items()
+        }
+
+        assert coverage(["JSONField", "SerializerFeature.SortField", "TypeReference"], surface) == 1.0
 
     def test_handles_generics_and_inheritance_in_the_declaration(self):
         surface = parse_javap(
