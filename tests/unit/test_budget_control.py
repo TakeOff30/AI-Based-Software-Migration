@@ -8,7 +8,7 @@ from graph.deep_orchestrator import build_orchestrator_initial_message, run_deep
 from graph.orchestrator_tools import OrchestratorToolContext
 from graph.subgraphs.fixer_graph import _invoke_migrator_collecting_messages
 from graph.migrator_findings import collect_migrator_findings
-from models import Blackboard, ProposedPatch, ProposedPatchBatch
+from models import Blackboard, ProposedPatch, ProposedPatchBatch, RoundProgress
 from models.testing import OracleRun, TestRunSnapshot
 from tests.conftest import minimal_migration_spec
 from utils.agent_middleware import ModelCallCap
@@ -90,8 +90,15 @@ def test_run_fixer_caps_the_round_and_records_its_calls(monkeypatch):
     assert result["budget"]["llm_calls_remaining"] == 370
 
 
-def test_no_oracle_gain_for_k_rounds_stops_the_run(monkeypatch):
-    board = _board(baseline=_oracle_snapshot(0, 21), oracle_passes=[3, 3, 2, 3])
+def _round(oracle=0, suite=0, collection=0, remaining=None) -> RoundProgress:
+    return RoundProgress(oracle_passed=oracle, suite_passed=suite, collection_errors=collection, remaining_removed=remaining)
+
+
+def test_no_progress_for_k_rounds_stops_the_run(monkeypatch):
+    board = _board(
+        baseline=_oracle_snapshot(0, 21),
+        round_progress=[_round(3, 40, 0, 0), _round(3, 40, 0, 0), _round(2, 38, 0, 0), _round(3, 40, 0, 0)],
+    )
     monkeypatch.setattr("graph.orchestrator_tools.invoke_fixer", lambda *a, **k: pytest.fail("no new round"))
     ctx = OrchestratorToolContext(board=board, tracker=BudgetTracker(board, LIMITS))
 
@@ -100,7 +107,7 @@ def test_no_oracle_gain_for_k_rounds_stops_the_run(monkeypatch):
 
 
 def test_a_gain_within_k_rounds_keeps_the_run_going(monkeypatch):
-    board = _board(baseline=_oracle_snapshot(0, 21), oracle_passes=[0, 0, 1])
+    board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(0), _round(0), _round(1)])
     monkeypatch.setattr("graph.orchestrator_tools.invoke_fixer", lambda *a, **k: {"status": "ok", "patches": 0})
     ctx = OrchestratorToolContext(board=board, tracker=BudgetTracker(board, LIMITS))
 
@@ -120,6 +127,30 @@ def test_a_test_round_records_its_oracle_passes(tmp_path, monkeypatch):
     graph_utils.run_migration_tests(board)
 
     assert board.oracle_passes == [5]
+    assert board.round_progress == [RoundProgress(oracle_passed=5, suite_passed=1, collection_errors=0, remaining_removed=None)]
+
+
+def test_rounds_that_clear_imports_count_as_progress_while_the_oracle_cannot_load():
+    """dspy: the oracle loads only once every litellm import on `import dspy`'s path is gone."""
+    blocked = TestRunSnapshot(status="failure", passed=False, collection_errors=25, oracle=OracleRun(passed=0, failed=1))
+    board = _board(
+        baseline=blocked,
+        round_progress=[_round(0, 0, 25, 30), _round(0, 0, 25, 22), _round(0, 0, 25, 14), _round(0, 0, 18, 9)],
+    )
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
+
+
+def test_more_project_tests_passing_is_progress():
+    board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(0, 100), _round(0, 100), _round(0, 150)])
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
+
+
+def test_rounds_that_improve_nothing_are_counted():
+    board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(2, 50, 0, 3), _round(2, 49, 1, 3), _round(1, 50, 0, 4)])
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 2
 
 
 def test_no_progress_ends_the_run_with_its_own_reason(monkeypatch):
@@ -232,20 +263,20 @@ def test_the_cap_ends_a_real_agent_loop():
     assert result["messages"][-1].content.startswith("Stopped: this round's 4 model calls")
 
 
-def _round(oracle_passed: int, oracle_failed: int, suite_passed: int) -> TestRunSnapshot:
+def _snapshot(oracle_passed: int, oracle_failed: int, suite_passed: int) -> TestRunSnapshot:
     return TestRunSnapshot(status="failure", passed=False, passed_tests=suite_passed,
                            oracle=OracleRun(passed=oracle_passed, failed=oracle_failed))
 
 
 def test_once_the_oracle_is_full_more_passing_suite_tests_are_progress():
     # dolphinscheduler pilot 3: the oracle reached 44 of 44, then the suite went from 175 to 330 passing tests.
-    board = _board(baseline=_round(0, 44, 0), oracle_passes=[43, 44, 44, 44], suite_passes=[0, 0, 175, 328])
+    board = _board(baseline=_snapshot(0, 44, 0), round_progress=[_round(43, 0), _round(44, 0), _round(44, 175), _round(44, 328)])
 
     assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
 
 
 def test_rounds_that_improve_neither_the_oracle_nor_the_suite_are_counted():
-    board = _board(baseline=_round(0, 44, 0), oracle_passes=[44, 44, 44, 43], suite_passes=[300, 300, 299, 330])
+    board = _board(baseline=_snapshot(0, 44, 0), round_progress=[_round(44, 300), _round(44, 300), _round(44, 299), _round(43, 300)])
 
     assert BudgetTracker(board, LIMITS).rounds_without_progress() == 3
 
@@ -262,7 +293,7 @@ def test_a_test_round_records_its_suite_passes(tmp_path, monkeypatch):
 
     graph_utils.run_migration_tests(board)
 
-    assert (board.oracle_passes, board.suite_passes) == ([5], [7])
+    assert [(r.oracle_passed, r.suite_passed) for r in board.round_progress] == [(5, 7)]
 
 
 def test_the_repair_turn_has_the_steps_for_all_its_held_back_calls():

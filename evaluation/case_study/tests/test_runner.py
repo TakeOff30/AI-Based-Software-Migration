@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from candidate_retrieval.snapshot import SnapshotMode
 from evaluation.case_study import runner as runner_module
+from graph.target_library_node import TargetInspectionError
 from evaluation.case_study.runner import CaseStudyRunner, RunnerSettings, StateUpdateWriter, termination_reason
 from evaluation.case_study.scoring import UsageRow
 from evaluation.case_study.study import Journal
@@ -44,6 +45,7 @@ def test_termination_reason_labels():
     assert termination_reason(recursed, None, test_timed_out=False) == "recursion_limit"
     assert termination_reason(_outcome("abort"), None, test_timed_out=True) == "test_timeout"
     assert termination_reason(None, RuntimeError("Recursion limit of 48 reached"), test_timed_out=False) == "recursion_limit"
+    assert termination_reason(None, TargetInspectionError("no surface"), test_timed_out=False) == "infra_fail"
     assert termination_reason(None, TimeoutError("read timed out"), test_timed_out=False) == "llm_timeout"
     import ollama
 
@@ -433,6 +435,7 @@ def test_the_spec_names_the_subject_image_as_the_environment_the_target_library_
     spec = CaseStudyRunner(settings, journal)._spec(subject, tmp_path / "src", tmp_path / "dst", "case_study_s_cs_local", ["httpx"])
 
     assert spec.environment_image == "case_study_s_cs_local"
+    assert spec.require_target_inspection
 
 
 def test_the_security_lookups_are_retried_after_a_server_error(harness, monkeypatch, tmp_path):

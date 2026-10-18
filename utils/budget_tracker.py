@@ -11,7 +11,7 @@ from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
 
-from models import Blackboard, MigrationOutcome
+from models import Blackboard, MigrationOutcome, RoundProgress
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 BudgetKind = Literal["llm_calls", "fixer_iterations"]
@@ -38,12 +38,12 @@ MIN_FIXER_ROUND_CALLS = 5
 
 
 class NoProgress(Exception):
-    """The oracle passed no more tests for `rounds` test rounds in a row: more rounds would only spend the budget."""
+    """No measure improved for `rounds` test rounds in a row: more rounds would only spend the budget."""
 
     def __init__(self, board: Blackboard, *, rounds: int) -> None:
         self.board = board
         self.rounds = rounds
-        super().__init__(f"No oracle test newly passed in the last {rounds} test rounds; the run stopped.")
+        super().__init__(f"No measure improved in the last {rounds} test rounds; the run stopped.")
 
 
 class BudgetExceeded(Exception):
@@ -171,27 +171,44 @@ class BudgetTracker:
         return available if available >= MIN_FIXER_ROUND_CALLS else 0
 
     def rounds_without_progress(self) -> int:
-        """Test rounds since the last new best of (oracle passes, suite passes); the baseline counts as the start.
+        """Test rounds since one last set a new best on any measure: more oracle or project tests passing,
+        fewer collection errors, fewer outgoing-library uses left. The baseline counts as the start.
 
-        The suite counts only at an oracle count already reached: once the oracle passes in full it can gain no
-        more, and the rounds that make the rest of the suite pass are the progress left.
+        Oracle passes alone are not enough: dspy's oracle cannot even load until every outgoing import on
+        the package's import path is gone, which takes several rounds that clear imports and pass nothing.
         """
+        history = list(self.board.round_progress)
         baseline = self.board.baseline
-        history = list(zip(self.board.oracle_passes, self.board.suite_passes or [0] * len(self.board.oracle_passes)))
-        if baseline is not None and baseline.oracle is not None:
-            history.insert(0, (baseline.oracle.passed, baseline.passed_tests))
+        if baseline is not None:
+            history.insert(0, RoundProgress(
+                oracle_passed=baseline.oracle.passed if baseline.oracle else 0,
+                suite_passed=baseline.passed_tests,
+                collection_errors=baseline.collection_errors,
+            ))
         if not history:
             return 0
-        best, since = history[0], 0
-        for result in history[1:]:
-            if result > best:
-                best, since = result, 0
-            else:
-                since += 1
+        best, since = history[0].model_copy(), 0
+        for measured in history[1:]:
+            improved = (
+                measured.oracle_passed > best.oracle_passed
+                or measured.suite_passed > best.suite_passed
+                or measured.collection_errors < best.collection_errors
+                or (measured.remaining_removed is not None
+                    and (best.remaining_removed is None or measured.remaining_removed < best.remaining_removed))
+            )
+            best = RoundProgress(
+                oracle_passed=max(best.oracle_passed, measured.oracle_passed),
+                suite_passed=max(best.suite_passed, measured.suite_passed),
+                collection_errors=min(best.collection_errors, measured.collection_errors),
+                remaining_removed=min(
+                    (v for v in (best.remaining_removed, measured.remaining_removed) if v is not None), default=None
+                ),
+            )
+            since = 0 if improved else since + 1
         return since
 
     def check_progress(self) -> None:
-        """Raise `NoProgress` after `no_progress_rounds` test rounds without progress (see `rounds_without_progress`)."""
+        """Raise `NoProgress` after `no_progress_rounds` test rounds that improved no measure."""
         rounds = self.limits.no_progress_rounds
         if rounds and self.rounds_without_progress() >= rounds:
             raise NoProgress(self.board, rounds=rounds)

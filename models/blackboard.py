@@ -8,6 +8,16 @@ from models.research import ApiMigrationNote, TargetLibrary
 from models.testing import TestEditRecord, TestRunSnapshot
 
 
+class RoundProgress(BaseModel):
+    """What one test round measured; the run moves forward when any of these sets a new best."""
+
+    oracle_passed: int = 0
+    suite_passed: int = 0
+    collection_errors: int = 0
+    #: Uses of the outgoing libraries left in scope after the round's rescan; None before any rescan.
+    remaining_removed: int | None = None
+
+
 class Blackboard(BaseModel):
     spec: MigrationSpec
     baseline: TestRunSnapshot | None = None
@@ -46,8 +56,8 @@ class Blackboard(BaseModel):
     reviewer_pass_calls: list[int] = Field(default_factory=list)
     #: Oracle tests passed in each test round, in order (rounds whose output has an oracle section).
     oracle_passes: list[int] = Field(default_factory=list)
-    #: Suite tests passed in the same rounds as `oracle_passes`, one entry each.
-    suite_passes: list[int] = Field(default_factory=list)
+    #: The measures of each test round, in order; the no-progress stop reads them.
+    round_progress: list[RoundProgress] = Field(default_factory=list)
     #: The `run_*` subagent running right now; recorded on an abort.
     running_subagent: str | None = None
     #: Set when the pipeline refused more work: "llm_reserve" (only the review reserve was left).

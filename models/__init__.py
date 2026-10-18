@@ -22,7 +22,7 @@ from .patching import (
     ProposedPatchBatch,
 )
 from .testing import TestFailure, TestRunSnapshot
-from .blackboard import Blackboard
+from .blackboard import Blackboard, RoundProgress
 from .outcome import MigrationOutcome
 from .pipeline_outcome import PipelineOutcome
 
@@ -46,6 +46,7 @@ __all__ = [
     "PatchReviewItem",
     "TestRunSnapshot",
     "Blackboard",
+    "RoundProgress",
     "MigrationOutcome",
     "PipelineOutcome",
 ]

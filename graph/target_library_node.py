@@ -26,6 +26,10 @@ FIXER_LISTING_CHARS = 6000
 ORCHESTRATOR_LISTING_CHARS = 2500
 
 
+class TargetInspectionError(RuntimeError):
+    """The spec requires the target libraries to be read, and reading them failed."""
+
+
 def target_library_workdir(spec: MigrationSpec) -> Path:
     """Scratch folder for one repository's inspection, beside the repository so no scan or diff sees it.
 
@@ -85,6 +89,8 @@ def target_library_node(state: dict[str, Any]) -> dict[str, Any]:
     if inspection.error:
         notes.append(f"Inspection failed: {inspection.error}")
     board.target_inspection_note = " ".join(notes) or None
+    if spec.require_target_inspection and (inspection.error or inspection.missing or not inspection.surfaces):
+        raise TargetInspectionError(board.target_inspection_note or "no target library surface was read")
     if board.target_inspection_note:
         log_write(f"  [target_library] WARNING  {board.target_inspection_note}")
     register_installed_packages(spec.target_repo_path, inspection.packages_dir)

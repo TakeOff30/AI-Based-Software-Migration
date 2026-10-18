@@ -47,6 +47,7 @@ from .measure import (
     mark_direct,
     measure_subject,
     read_rows_csv,
+    target_library_patches,
     write_rows_csv,
 )
 from .oracle import (
@@ -140,6 +141,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
             return "llm_timeout"
         if _provider_failure(error):
             return "llm_unavailable"
+        if name == "TargetInspectionError":
+            return "infra_fail"
         return "harness_error"
     if test_timed_out:
         return "test_timeout"
@@ -427,6 +430,7 @@ class CaseStudyRunner:
             protected_test_paths=list(subject.migration.protected_test_paths),
             test_edit_policy=subject.migration.test_edit_policy,
             environment_image=image,
+            require_target_inspection=True,
         )
 
     def _freeze_lookups(self, subject: Subject) -> None:
@@ -480,17 +484,19 @@ class CaseStudyRunner:
         source = workspace.source()
         target: Path | None = None
         baseline_sha = ""
+        target_roots: list[str] = []
         try:
             target, baseline_sha = workspace.fresh_target(rep)
             record["baseline_sha"] = baseline_sha
             image = self._build_image(subject, target.parent, self.image_tag(subject))
             environment = check_environment(subject, image, target)
+            target_roots = environment.import_roots
             search = self._probe_search()
             record["preflight"] = {"environment": environment.model_dump(), "search": search}
             refused = preflight_failure(environment, search, self._s.harness)
             if refused is None:
                 self._freeze_lookups(subject)
-                spec = self._spec(subject, source, target, image, environment.import_roots)
+                spec = self._spec(subject, source, target, image, target_roots)
                 pipeline = self._s.pipeline or self._default_pipeline()
                 outcome = pipeline(spec, callbacks=[TraceCallbackHandler(recorder)], on_update=updates)
             else:
@@ -528,10 +534,11 @@ class CaseStudyRunner:
                 infra_reason = infra_reason or "the harness's final test run timed out"
             scores = self._write_post_run_artifacts(
                 subject, source, target, baseline_sha, image, run_dir, updates, required_rows, record, outcome, final,
-                test_edits, restored,
+                test_edits, restored, target_roots,
             )
             record.update({key: getattr(scores, key) for key in ("success", "landed", "oracle_passed", "oracle_total",
-                                                                  "full_suite_pass", "outgoing_removed")})
+                                                                  "full_suite_pass", "outgoing_removed",
+                                                                  "target_library_patched")})
             record["regressions"] = None if scores.regressions is None else len(scores.regressions)
         if infra_reason:
             reason, record["infra_reason"] = "infra_fail", infra_reason
@@ -618,6 +625,7 @@ class CaseStudyRunner:
         final: FinalTests,
         test_edits: list[TestEditRecord],
         restored: list[TestEditRecord],
+        target_roots: list[str],
     ) -> RunScores:
         manifest = outcome.occurrence_manifest if outcome else None
         manifest_rows = relative_manifest_rows(
@@ -664,6 +672,8 @@ class CaseStudyRunner:
             test_edits=test_edits,
             restored=restored,
             harness=self._s.harness,
+            target_library_patches=target_library_patches(source, target, subject.migration.scope, target_roots)
+            if subject.ecosystem == "pypi" else (),
         )
         outcome_payload = scores.model_dump(mode="json")
         outcome_payload["security"] = self._security(subject, run_dir, scores, record)

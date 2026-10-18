@@ -48,8 +48,9 @@ average calls per fixer round and per review, `reserve` (calls kept for one more
 
 - `run_fixer` is refused with `budget_reserve` once only the reserve is left. Then review the proposed
   batch if one waits (`next_action: run_patch_reviewer`), else finish.
-- The run stops by itself after `no_progress_rounds` test rounds in a row that pass no more oracle tests and,
-  at that oracle count, no more suite tests (`test_rounds_without_progress` counts them). Change the approach before that: name different
+- The run stops by itself after `no_progress_rounds` test rounds in a row that improve nothing: no
+  more oracle or project tests passing, no fewer collection errors, no fewer outgoing-library uses left
+  (`test_rounds_without_progress` counts them). Change the approach before that: name different
   files, failures or APIs in the next fixer instructions.
 
 # Between rounds

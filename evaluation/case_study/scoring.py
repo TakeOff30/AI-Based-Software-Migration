@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from pathlib import Path, PurePath
 from typing import Any, Iterable, Literal, Mapping, Sequence
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from unidiff import PatchSet
 
 from evaluation.metrics import _extract_edits
@@ -314,6 +314,16 @@ def test_edit_summary(test_edits: Sequence[TestEditRecord], restored: Sequence[T
     }
 
 
+class LibraryPatch(BaseModel):
+    """One write onto the target library's namespace in production code: a quality flag, never a verdict."""
+
+    file: str
+    line: int
+    #: The dotted name written (`any_llm.completion`), or the `sys.modules` key.
+    target: str
+    kind: Literal["attribute", "setattr", "sys_modules"]
+
+
 class RunScores(BaseModel):
     r_size: int
     #: Sites whose line names the outgoing library; call-site recall is over these.
@@ -354,6 +364,9 @@ class RunScores(BaseModel):
     landed: bool
     attribution: Attribution
     test_edits: dict[str, Any]
+    #: Writes onto the target library's module that production code added; success does not read them.
+    target_library_patches: list[LibraryPatch] = Field(default_factory=list)
+    target_library_patched: bool = False
 
 
 def score_run(
@@ -376,6 +389,7 @@ def score_run(
     test_edits: Sequence[TestEditRecord] = (),
     restored: Sequence[TestEditRecord] = (),
     harness: str = "pipeline",
+    target_library_patches: Sequence[LibraryPatch] = (),
 ) -> RunScores:
     """Scores of one run. `reference_tests` is the suite size on the untouched environment;
     in the target environment the baseline may break at import and count no tests.
@@ -439,4 +453,6 @@ def score_run(
         landed=bool(success) and removed,
         attribution=attribute_failure(manifest_recall, bool(success), leftovers, single_agent=single_agent),
         test_edits=test_edit_summary(test_edits, restored),
+        target_library_patches=list(target_library_patches),
+        target_library_patched=bool(target_library_patches),
     )
