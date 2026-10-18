@@ -7,7 +7,8 @@ sh /opt/case_study/install.sh || exit 3
 . /opt/case_study/offline_env.sh
 oracle=0
 if [ "${CASE_STUDY_SKIP_ORACLE:-0}" != "1" ]; then
-  echo "=== oracle: /opt/case_study/oracle, its own test process ==="
+  # No path in the header: agents that saw one went looking for the oracle's source.
+  echo "=== oracle: its own test process ==="
   sh /opt/case_study/run_oracle.sh --installed
   oracle=$?
   echo "=== project test suite ==="
