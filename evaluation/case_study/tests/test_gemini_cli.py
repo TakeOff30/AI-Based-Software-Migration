@@ -202,7 +202,9 @@ def test_the_sampling_each_request_used_is_read_from_the_telemetry():
 
     details = {"attributes": {"event.name": "gen_ai.client.inference.operation.details", "gen_ai.request.model": "gemini-3.8-flash",
                               "gen_ai.request.temperature": 0, "gen_ai.request.top_p": 0.95, "gen_ai.request.max_tokens": 32768}}
-    telemetry = "\n".join(json.dumps(details) for _ in range(3))
+    reply = {"attributes": {**details["attributes"], "gen_ai.response.id": "r1", "gen_ai.usage.output_tokens": 9}}
+    # One details event on sending and one on the reply, per call: the replies are not requests.
+    telemetry = "\n".join(json.dumps(event) for _ in range(3) for event in (details, reply))
 
     assert observed_sampling(telemetry) == [
         {"model": "gemini-3.8-flash", "temperature": 0, "top_p": 0.95, "max_output_tokens": 32768, "requests": 3}]

@@ -227,3 +227,36 @@ def test_the_cap_ends_a_real_agent_loop():
     assert cap.calls == 4 and cap.hit
     assert sum(1 for m in result["messages"] if isinstance(m, ToolMessage)) == 4
     assert result["messages"][-1].content.startswith("Stopped: this round's 4 model calls")
+
+
+def _round(oracle_passed: int, oracle_failed: int, suite_passed: int) -> TestRunSnapshot:
+    return TestRunSnapshot(status="failure", passed=False, passed_tests=suite_passed,
+                           oracle=OracleRun(passed=oracle_passed, failed=oracle_failed))
+
+
+def test_once_the_oracle_is_full_more_passing_suite_tests_are_progress():
+    # dolphinscheduler pilot 3: the oracle reached 44 of 44, then the suite went from 175 to 330 passing tests.
+    board = _board(baseline=_round(0, 44, 0), oracle_passes=[43, 44, 44, 44], suite_passes=[0, 0, 175, 328])
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
+
+
+def test_rounds_that_improve_neither_the_oracle_nor_the_suite_are_counted():
+    board = _board(baseline=_round(0, 44, 0), oracle_passes=[44, 44, 44, 43], suite_passes=[300, 300, 299, 330])
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 3
+
+
+def test_a_test_round_records_its_suite_passes(tmp_path, monkeypatch):
+    from graph import utils as graph_utils
+
+    board = _board()
+    monkeypatch.setattr(
+        graph_utils.execution, "run_tests",
+        lambda *a, **k: {"status": "success", "passed": False, "raw_output": "=== oracle: x ===\n2 failed, 5 passed in 1s\n"
+                         "=== project test suite ===\n1 failed, 7 passed in 1s\n", "timed_out": False},
+    )
+
+    graph_utils.run_migration_tests(board)
+
+    assert (board.oracle_passes, board.suite_passes) == ([5], [7])

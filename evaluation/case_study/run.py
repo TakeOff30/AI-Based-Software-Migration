@@ -111,7 +111,7 @@ CASE_STUDY_PROFILE: dict[str, str] = {
     "FIXER_ROUND_MAX_CALLS": "60",
     "REVIEWER_ESTIMATE_CALLS": "15",
     "LLM_RESERVE_MARGIN_CALLS": "10",
-    # Test rounds in a row without a new oracle pass after which the run stops as `no_progress`.
+    # Test rounds in a row without progress (more oracle passes, or more suite passes at the same oracle count) after which the run stops as `no_progress`.
     "NO_PROGRESS_ROUNDS": "3",
     # ddgs 9.16 has no bing or yandex engine any more; naming them made it search "auto"
     # (Wikipedia first). From this host Yahoo answered 5 of 5 queries, DuckDuckGo 1 of 5,

@@ -135,3 +135,12 @@ def test_a_test_compile_error_in_one_module_is_named_when_other_modules_ran():
 
     assert build_test_run_summary(snapshot) == (
         "2 compiler error(s) kept a module's tests from running; 177 test(s) ran in the other modules.")
+
+
+def test_the_fixer_is_told_the_build_failed_not_that_pytest_did():
+    from graph.utils import build_test_run_snapshot, format_test_failures_as_directives
+
+    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": COMPILE})
+    directives = format_test_failures_as_directives(snapshot)
+
+    assert "The build failed with 2 error(s)" in directives and "pytest" not in directives

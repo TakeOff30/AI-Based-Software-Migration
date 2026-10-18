@@ -33,14 +33,15 @@ SETTINGS
 ENV HOME=/tmp \
     MAVEN_ARGS="-B -ntp -s /opt/case_study/settings.xml -Dmaven.repo.local=/opt/m2 -Dcheckstyle.skip -Djacoco.skip -Dmaven.javadoc.skip -Drat.skip=true"
 
-# Dependencies of the base commit and its test-time Surefire provider, so a run only downloads what a
-# migration adds. The base commit is fetched by its id, not taken from the build context: the context is
+# Dependencies of the base commit, its test-time Surefire provider and the target (gson 2.14.0, from the setup
+# patch), so a run only downloads what a migration adds beyond that. The base commit is fetched by its id, not taken from the build context: the context is
 # the run's tree, whose fresh history does not hold that commit and changes every repetition.
 ARG BASE_COMMIT=c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89
 RUN git init -q /tmp/base && cd /tmp/base \
  && git fetch -q --depth 1 https://github.com/apache/dolphinscheduler.git "${BASE_COMMIT}" && git checkout -q FETCH_HEAD \
  && mvn -q -Dmaven.test.skip=true install -pl dolphinscheduler-api,dolphinscheduler-alert -am \
  && mvn -q test -pl dolphinscheduler-common,dolphinscheduler-api -Dtest=NoSuchCaseStudyTest -DfailIfNoTests=false \
+ && mvn -q dependency:get -Dartifact=com.google.code.gson:gson:2.14.0 \
  && mkdir -p /opt/case_study && cp sql/dolphinscheduler-postgre.sql /opt/case_study/schema.sql \
  && cd / && rm -rf /tmp/base
 

@@ -41,7 +41,7 @@ left and produced nothing, and the agents saw truncated, warning-filled test out
 ```
 run_fixer:
     budget spent / fixer rounds spent        -> BudgetExceeded
-    K test rounds without a new oracle pass  -> NoProgress (outcome stop_reason "no_progress")
+    K test rounds without a new best of (oracle passes, suite passes)  -> NoProgress (outcome stop_reason "no_progress")
     remaining - reserve < 5                  -> refused, error_code budget_reserve (board.stop_reason "llm_reserve")
     else the fixer round runs with round_call_cap = min(FIXER_ROUND_MAX_CALLS, remaining - reserve)
         ModelCallCap ends its loop at the cap minus 6; the step-cap repair turn then asks for edits

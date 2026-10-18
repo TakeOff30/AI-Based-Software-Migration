@@ -46,6 +46,8 @@ class Blackboard(BaseModel):
     reviewer_pass_calls: list[int] = Field(default_factory=list)
     #: Oracle tests passed in each test round, in order (rounds whose output has an oracle section).
     oracle_passes: list[int] = Field(default_factory=list)
+    #: Suite tests passed in the same rounds as `oracle_passes`, one entry each.
+    suite_passes: list[int] = Field(default_factory=list)
     #: The `run_*` subagent running right now; recorded on an abort.
     running_subagent: str | None = None
     #: Set when the pipeline refused more work: "llm_reserve" (only the review reserve was left).

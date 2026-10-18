@@ -223,10 +223,14 @@ def check_declared_tools(declared: set[str]) -> None:
 
 
 def observed_sampling(telemetry_text: str) -> list[dict[str, Any]]:
-    """Each distinct (model, temperature, top_p, max output tokens) the requests were sent with, and how often."""
+    """Each distinct (model, temperature, top_p, max output tokens) the requests were sent with, and how often.
+
+    The CLI writes the details event twice per call, on sending and on the reply (which has a response id);
+    only the first is a request. The last calls of a run can be missing: the CLI may exit before flushing them.
+    """
     counts: dict[tuple, int] = {}
     for attributes in _telemetry_objects(telemetry_text):
-        if attributes.get("event.name") != INFERENCE_DETAILS_EVENT:
+        if attributes.get("event.name") != INFERENCE_DETAILS_EVENT or "gen_ai.response.id" in attributes:
             continue
         key = tuple(attributes.get(name) for name in (
             "gen_ai.request.model", "gen_ai.request.temperature", "gen_ai.request.top_p", "gen_ai.request.max_tokens"))

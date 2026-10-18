@@ -7,7 +7,7 @@ sh /opt/case_study/install.sh || exit 3
 . /opt/case_study/offline_env.sh
 oracle=0
 if [ "${CASE_STUDY_SKIP_ORACLE:-0}" != "1" ]; then
-  echo "=== oracle: /opt/case_study/oracle, its own pytest process ==="
+  echo "=== oracle: /opt/case_study/oracle, its own test process ==="
   sh /opt/case_study/run_oracle.sh --installed
   oracle=$?
   echo "=== project test suite ==="

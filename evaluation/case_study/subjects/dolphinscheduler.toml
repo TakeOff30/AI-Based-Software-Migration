@@ -1,5 +1,6 @@
 # The workflow scheduler moves off fastjson 1.2.61 (CVE-2022-25845, untrusted data deserialized past the
-# AutoType block) to Jackson, as its developers did in #2850 and #2960 (2020-05-31 to 2020-06-13).
+# AutoType block) to Gson, the substitute candidate retrieval proposes. Its developers chose Jackson
+# (#2850 and #2960, 2020-05-31 to 2020-06-13).
 id = "dolphinscheduler"
 repo_url = "https://github.com/apache/dolphinscheduler"
 base_commit = "c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89"
@@ -15,8 +16,10 @@ scope = ["dolphinscheduler-common", "dolphinscheduler-api", "dolphinscheduler-al
 sbom_source = "dolphinscheduler/sbom_source.json"
 sbom_target = "dolphinscheduler/sbom_target.json"
 source_libraries = ["com.alibaba:fastjson"]
-# The developers' choice; candidate retrieval passes it (coverage 0.53), see notes/repo_search_tpl_v3.md §5.
-target_libraries = ["com.fasterxml.jackson.core:jackson-databind"]
+# Candidate retrieval's pick (notes/repo_search_tpl_v3.md §5): gson 2.14.0, API coverage 0.76, the lowest
+# security score of the ten that passed, 4 recorded fastjson -> gson migrations. jsoniter ranks first on
+# coverage (0.94) but has had no release since 2018; the developers' jackson-databind ranks seventh (0.53).
+target_libraries = ["com.google.code.gson:gson"]
 target_cve = "CVE-2022-25845"
 # 16 of the project's test files in scope import fastjson; they must be migrated for their module's tests to
 # compile, but they do not count toward success.
@@ -39,14 +42,14 @@ test_command = "sh /opt/case_study/run_tests.sh"
 test_timeout_s = 1800
 # Bridge, not none: a migration may add a library the image did not pre-fetch, and Maven must fetch it.
 network = "bridge"
-# Tests run on the untouched environment before the dependency change, 2026-10-17: 373 with the oracle inside
-# the tree, minus its 42 tests, which now run apart. The harness's reference run replaces this count.
-reference_tests = 331
-# The developers' dependency change: fastjson removed from the root, common, api, alert, dao and remote poms;
-# jackson-databind added to remote.
+# Tests passed on the untouched environment before the dependency change (reference run, 2026-10-17): 331 run,
+# 1 skipped. The harness's reference run, by node id, is what success is judged on.
+reference_tests = 330
+# The dependency change: fastjson replaced by gson 2.14.0 in the root (version, managed dependency) and in the
+# common, api, alert, dao and remote poms, where fastjson was declared.
 setup_patches = ["dolphinscheduler/setup.patch"]
 # A Maven project of 44 tests that judge every fastjson call site in scope without importing fastjson, and
-# check that fastjson is gone from the classpath; outside the agent's tree.
+# check that fastjson is gone from the classpath and Gson is on it; outside the agent's tree.
 oracle_dir = "dolphinscheduler/oracle"
 # Compile and runtime dependencies of the scope modules (security.write_maven_sbom reads the tree).
 sbom_command = 'mvn -q dependency:tree -DoutputType=text -DoutputFile=/tmp/sbom_tree.txt -DappendOutput=true -pl dolphinscheduler-common,dolphinscheduler-api,dolphinscheduler-alert,dolphinscheduler-dao,dolphinscheduler-remote,dolphinscheduler-service -am >/dev/null 2>&1; cat /tmp/sbom_tree.txt'

@@ -21,7 +21,7 @@ import org.junit.Test;
 
 /**
  * The oracle's results count only when the migrated modules run without fastjson: not from a pom that brings
- * it back, a shaded jar, or classes copied into the tree under its package.
+ * it back, a shaded jar, or classes copied into the tree under its package; and only with the target, Gson, there.
  */
 public class EnvironmentGuardOracleTest {
 
@@ -39,7 +39,7 @@ public class EnvironmentGuardOracleTest {
     }
 
     @Test
-    public void jacksonDatabindIsOnTheClasspath() throws Exception {
-        Class.forName("com.fasterxml.jackson.databind.ObjectMapper", false, getClass().getClassLoader());
+    public void gsonIsOnTheClasspath() throws Exception {
+        Class.forName("com.google.gson.Gson", false, getClass().getClassLoader());
     }
 }

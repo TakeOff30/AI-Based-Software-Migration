@@ -289,7 +289,10 @@ class TraceCallbackHandler(BaseCallbackHandler):
     def on_tool_end(self, output, *, run_id, **kwargs):
         started = self._started.get(run_id)
         extra = started.extra if started else {}
-        self._finish(run_id, ok=True, output_chars=len(str(output)), **extra)
+        payload = _tool_payload(output)
+        failed = payload.get("status") == "error"
+        error = {"error": str(payload.get("message") or payload.get("reason") or "error")} if failed else {}
+        self._finish(run_id, ok=not failed, output_chars=len(str(output)), **error, **extra)
         if started is not None and extra.get("tool_name") == self._test_round_tool:
             self._record_test_round(output, started)
 

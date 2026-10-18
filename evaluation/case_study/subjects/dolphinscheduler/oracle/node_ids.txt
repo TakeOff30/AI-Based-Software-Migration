@@ -18,7 +18,7 @@ src/test/java/org/apache/dolphinscheduler/oracle/DependencyModulesOracleTest.jav
 src/test/java/org/apache/dolphinscheduler/oracle/DependencyModulesOracleTest.java::unusedJsonHelpersKeepTheirOutputWhileTheyExist
 src/test/java/org/apache/dolphinscheduler/oracle/EnterpriseWeChatTokenOracleTest.java::tokenIsTheAccessTokenField
 src/test/java/org/apache/dolphinscheduler/oracle/EnvironmentGuardOracleTest.java::fastjsonIsNotOnTheClasspath
-src/test/java/org/apache/dolphinscheduler/oracle/EnvironmentGuardOracleTest.java::jacksonDatabindIsOnTheClasspath
+src/test/java/org/apache/dolphinscheduler/oracle/EnvironmentGuardOracleTest.java::gsonIsOnTheClasspath
 src/test/java/org/apache/dolphinscheduler/oracle/HadoopUtilsOracleTest.java::applicationStatusComesFromTheResourceManagerAnswer
 src/test/java/org/apache/dolphinscheduler/oracle/HadoopUtilsOracleTest.java::applicationStatusFallsBackToTheJobHistoryAnswer
 src/test/java/org/apache/dolphinscheduler/oracle/HadoopUtilsOracleTest.java::activeResourceManagerIsTheOneReportingActive

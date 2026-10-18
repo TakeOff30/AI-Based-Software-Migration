@@ -127,7 +127,7 @@ with nothing to review. Now each fixer round may make at most `FIXER_ROUND_MAX_C
 less when the budget is lower; at the cap the fixer is asked for its edits (6 calls are held back for
 that turn). `run_fixer` is refused once only the reserve is left: the dearest patch review so far
 (else `REVIEWER_ESTIMATE_CALLS=15`) plus `LLM_RESERVE_MARGIN_CALLS=10`. The run stops as
-`no_progress` after `NO_PROGRESS_ROUNDS=3` test rounds in a row without a new oracle pass (the
+`no_progress` after `NO_PROGRESS_ROUNDS=3` test rounds in a row without progress (a new best of oracle passes, then suite passes at that oracle count) (the
 baseline counts as the start). The orchestrator sees all of it as `budget` in its first message,
 in `read_blackboard_status` and in every fixer and review result.
 
@@ -205,10 +205,11 @@ CLI, 10 turns, canary `AGENTS.md`) passed every check of `smoke_check.py` on bot
 stopped on their cap before editing code; the pipeline's manifest recall was 1.0 (dspy) and 0.94
 (PraisonAI).
 
-### Candidate v2 subject: dolphinscheduler, fastjson → Jackson (T1c, cs/T1c)
+### Candidate v2 subject: dolphinscheduler, fastjson → Gson (T1c, cs/T1c)
 
-Apache DolphinScheduler moved off fastjson to Jackson by hand in 2020 (#2850, #2960). The base is the
-parent of #2850, on fastjson 1.2.61, which CVE-2022-25845 covers (untrusted data deserialized past the
+Apache DolphinScheduler moved off fastjson to Jackson by hand in 2020 (#2850, #2960). The case study
+migrates it to Gson instead, candidate retrieval's pick (below). The base is the parent of #2850, on
+fastjson 1.2.61, which CVE-2022-25845 covers (untrusted data deserialized past the
 AutoType block). It is reachable over HTTP: `DataSourceController.java:100` hands the `other` request
 parameter to `JSON.parseObject` at `DataSourceService.java:529`. How it was found and measured:
 `notes/repo_search_tpl_v3.md` §5.
@@ -225,8 +226,9 @@ gone. The server modules (about 80 more call sites) are not built.
 `dolphinscheduler/oracle/` is a Maven project of 44 tests (Mockito/PowerMock, no Spring context, no
 services): 42 run all 113 call sites and compare JSON by structure with Jackson; `EnvironmentGuardOracleTest`
 fails while any fastjson class can be loaded (a pom that brings it back, a shaded jar, classes copied
-into the tree) and while Jackson is missing. On the developers' own migration (`11c4c5832`) 41 of 44
-pass; the 3 failures are two behaviour changes in that migration (notes §5.3).
+into the tree) and while Gson is missing. The oracle's asserts use Jackson only to compare JSON, so they
+hold for any target. On the developers' own Jackson migration (`11c4c5832`) 41 of 44 pass; the 3
+failures are two behaviour changes in that migration (notes §5.3).
 
 **The image.** `maven:3.9.9-eclipse-temurin-8` plus PostgreSQL (with DolphinScheduler's schema) and
 ZooKeeper 3.5.10, which `run_suite.sh` starts; PostgreSQL runs as `postgres` when the runner is root.
@@ -237,14 +239,26 @@ tree under test. `install.sh` builds the six modules without test sources; `run_
 (fetches github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central
 blocked this host on 2026-10-17, so the image and the case-study container use Google's mirror of it.
 
-**Pilots.** On gemini-3.8-flash, the full budget (study `t1c-ds-pilot3`): success in 431 calls and 8
-rounds (68 minutes): oracle 44/44, 0 regressions among 294, no fastjson use left, CVE-2022-25845 gone.
+**Pilots.** Run with Jackson as the target, before the switch to Gson. On gemini-3.8-flash, the full
+budget (study `t1c-ds-pilot3`): success in 431 calls and 8 rounds (68 minutes): oracle 44/44, 0
+regressions among 294, no fastjson use left, CVE-2022-25845 gone. The switch changes only the setup
+patch, the SBOMs, the guard's target class and a pre-fetched jar; R and the reference run are unchanged
+(measure-only, study `t1c-ds-measure-gson`), and the preflight resolves `com.google.gson`.
 A DolphinScheduler test writes `dolphinscheduler-common/sql/soft_version` into the tree during the suite,
 so that file appears in `agent.diff`; it is not source, so no metric counts it.
 
-**The migration.** `dolphinscheduler/setup.patch` is the developers' dependency change: fastjson out
-of the root, common, api, alert, dao and remote poms, jackson-databind into remote. SBOMs (compile and
-runtime dependencies of the scope modules, from `mvn dependency:tree`): 209 → 208, only fastjson removed.
+**The target.** Candidate retrieval (notes §5) passed 14 of 73 candidates. It ranks by API coverage:
+jsoniter 0.94, hutool 0.82, kotlinx-serialization 0.82, gson 0.76, ..., jackson-databind 0.53 (7th, the
+developers' choice). Gson 2.14.0 is the pick: the lowest security score of the ten (OpenSSF Scorecard
+maintained 10, security policy 10) and 4 recorded fastjson -> gson migrations; jsoniter, first on
+coverage, has had no release since 2018 (Scorecard maintained 0). Neither has an OSV advisory. Gson
+2.14.0 is Java 8 bytecode.
+
+**The migration.** `dolphinscheduler/setup.patch` replaces fastjson with gson 2.14.0: the version and
+managed dependency in the root pom (it overrides the 2.8.5 Spring Boot's BOM manages), and the
+dependency in the common, api, alert, dao and remote poms. SBOMs (compile and runtime dependencies of
+the scope modules, from `mvn dependency:tree -am`): 213 → 213, fastjson removed, gson 2.8.5 → 2.14.0,
+error_prone_annotations 2.48.0 added.
 
 ## 3. What is measured
 

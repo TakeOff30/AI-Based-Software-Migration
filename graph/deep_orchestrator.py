@@ -310,7 +310,7 @@ def build_orchestrator_initial_message(board: Blackboard, limits: BudgetLimits |
         "budget_guidance": (
             "Every run_* result carries `budget`. A fixer round is capped at next_fixer_round_cap calls; "
             "run_fixer is refused when only the reserve for one patch review is left, and the run stops "
-            "after no_progress_rounds test rounds in a row without a new oracle pass."
+            "after no_progress_rounds test rounds in a row that pass no more oracle tests and, at that oracle count, no more suite tests."
         ),
         "handoff_guidance": (
             "Each run_* subagent tool accepts orchestrator_instructions: a thorough brief with "

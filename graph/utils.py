@@ -755,6 +755,7 @@ def run_migration_tests(board: Blackboard) -> TestRunSnapshot:
     board.last_test = snapshot
     if snapshot.oracle is not None:
         board.oracle_passes.append(snapshot.oracle.passed)
+        board.suite_passes.append(snapshot.passed_tests)
     emit_test_run(snapshot, raw)
     return snapshot
 
@@ -774,10 +775,8 @@ def format_test_failures_as_directives(snapshot: TestRunSnapshot) -> str:
             for failure in _distinct_failures(oracle.failures, message_chars=300)
         )
     if snapshot.failure_kind == "collection" and snapshot.collection_errors:
-        parts.append(
-            f"pytest collection failed with {snapshot.collection_errors} error(s); "
-            "0 tests executed."
-        )
+        failed_step = "The build failed with" if snapshot.build_tool == "maven" else "pytest collection failed with"
+        parts.append(f"{failed_step} {snapshot.collection_errors} error(s); 0 tests executed.")
     if snapshot.stopped_early:
         parts.append(f"{snapshot.stopped_early}.")
     for failure in _distinct_failures(snapshot.failures, message_chars=500):

@@ -244,9 +244,10 @@ def parse_test_counts(raw_output: str, ecosystem: str) -> TestCounts:
         matches = _SUREFIRE.findall(tail)
         if not matches:
             return TestCounts()
-        total, failures, errors, _skipped = (int(x or 0) for x in matches[-1])
-        failed = failures + errors
-        return TestCounts(total=total, passed=total - failed, failed=failed)
+        run, failures, errors, skipped = (int(x or 0) for x in matches[-1])
+        # Skipped tests did not run, as pytest counts them; errors may be build failures, which are no test.
+        total, failed = run - skipped, failures + errors
+        return TestCounts(total=total, passed=max(total - failed, 0), failed=failed)
 
     final_lines = [line for line in tail.splitlines() if _PYTEST_OUTCOME.search(line)]
     if final_lines:

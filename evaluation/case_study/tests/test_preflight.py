@@ -16,15 +16,15 @@ def test_a_maven_subject_is_checked_on_its_tree_and_gets_its_target_root(tmp_pat
 
     def fake_run(command, **kwargs):
         calls.append((command, kwargs["input"]))
-        reply = {"target_roots": {"com.fasterxml.jackson.core:jackson-databind": ["com.fasterxml.jackson.databind"]}, "problems": []}
+        reply = {"target_roots": {"com.google.code.gson:gson": ["com.google.gson"]}, "problems": []}
         return subprocess.CompletedProcess(command, 0, stdout="[INFO] noise\n" + json.dumps(reply) + "\n", stderr="")
 
     monkeypatch.setattr(preflight.subprocess, "run", fake_run)
 
     check = preflight.check_environment(subject, "case_study_x", tmp_path)
 
-    assert check.ok and check.import_roots == ["com.fasterxml.jackson.databind"]
+    assert check.ok and check.import_roots == ["com.google.gson"]
     command, script = calls[0]
     assert f"{tmp_path.resolve()}:/app" in command and "python" not in command
-    assert command[-3:] == ["com.fasterxml.jackson.core:jackson-databind", "com.alibaba:fastjson", ",".join(subject.migration.scope)]
+    assert command[-3:] == [" ".join(subject.migration.target_libraries), "com.alibaba:fastjson", ",".join(subject.migration.scope)]
     assert "dependency:tree" in script

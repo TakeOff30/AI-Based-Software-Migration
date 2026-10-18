@@ -170,26 +170,30 @@ class BudgetTracker:
             available = min(available, self.limits.fixer_round_max_calls)
         return available if available >= MIN_FIXER_ROUND_CALLS else 0
 
-    def rounds_without_oracle_gain(self) -> int:
-        """Test rounds since the oracle last passed more tests than ever before (the baseline counts as the start)."""
-        history = list(self.board.oracle_passes)
-        baseline = self.board.baseline.oracle if self.board.baseline else None
-        if baseline is not None:
-            history.insert(0, baseline.passed)
+    def rounds_without_progress(self) -> int:
+        """Test rounds since the last new best of (oracle passes, suite passes); the baseline counts as the start.
+
+        The suite counts only at an oracle count already reached: once the oracle passes in full it can gain no
+        more, and the rounds that make the rest of the suite pass are the progress left.
+        """
+        baseline = self.board.baseline
+        history = list(zip(self.board.oracle_passes, self.board.suite_passes or [0] * len(self.board.oracle_passes)))
+        if baseline is not None and baseline.oracle is not None:
+            history.insert(0, (baseline.oracle.passed, baseline.passed_tests))
         if not history:
             return 0
         best, since = history[0], 0
-        for passed in history[1:]:
-            if passed > best:
-                best, since = passed, 0
+        for result in history[1:]:
+            if result > best:
+                best, since = result, 0
             else:
                 since += 1
         return since
 
     def check_progress(self) -> None:
-        """Raise `NoProgress` after `no_progress_rounds` test rounds without a new oracle pass."""
+        """Raise `NoProgress` after `no_progress_rounds` test rounds without progress (see `rounds_without_progress`)."""
         rounds = self.limits.no_progress_rounds
-        if rounds and self.rounds_without_oracle_gain() >= rounds:
+        if rounds and self.rounds_without_progress() >= rounds:
             raise NoProgress(self.board, rounds=rounds)
 
     def status(self) -> dict[str, int | float | None]:
@@ -207,7 +211,7 @@ class BudgetTracker:
             "avg_calls_per_review": round(sum(reviews) / len(reviews)) if reviews else None,
             "reserve": self.reserve(),
             "next_fixer_round_cap": self.next_fixer_round_cap(),
-            "test_rounds_without_oracle_gain": self.rounds_without_oracle_gain(),
+            "test_rounds_without_progress": self.rounds_without_progress(),
             "no_progress_rounds": limits.no_progress_rounds or None,
         }
 

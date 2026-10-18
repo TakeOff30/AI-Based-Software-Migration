@@ -94,7 +94,7 @@ def test_manifest_sites_expand_ranges() -> None:
 def test_parse_test_counts_pytest_and_surefire() -> None:
     assert parse_test_counts("=== 12 passed, 2 failed in 1.2s ===", "pypi").model_dump() == {"total": 14, "passed": 12, "failed": 2}
     surefire = "Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\nResults:\nTests run: 40, Failures: 1, Errors: 2, Skipped: 3"
-    assert parse_test_counts(surefire, "maven").model_dump() == {"total": 40, "passed": 37, "failed": 3}
+    assert parse_test_counts(surefire, "maven").model_dump() == {"total": 37, "passed": 34, "failed": 3}
     assert parse_test_counts("", "maven").total == 0
 
 
@@ -295,3 +295,11 @@ def test_a_java_import_block_with_a_removed_blank_line_is_not_off_target() -> No
  class U {}
 """
     assert off_target_edits(diff, set(), "maven") == []
+
+
+def test_surefire_counts_leave_out_skipped_tests_and_never_go_below_zero() -> None:
+    from evaluation.case_study.scoring import parse_test_counts
+
+    assert parse_test_counts("Tests run: 331, Failures: 0, Errors: 0, Skipped: 1\n", "maven").model_dump() == {
+        "total": 330, "passed": 330, "failed": 0}
+    assert parse_test_counts("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0\n", "maven").passed == 0
