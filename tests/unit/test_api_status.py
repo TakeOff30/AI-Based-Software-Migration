@@ -362,6 +362,29 @@ def test_a_substitution_marks_every_use_of_its_source_libraries_removed(monkeypa
     assert result.totals["removed"] == 1
 
 
+def test_a_maven_substitution_marks_every_use_under_its_scanned_packages_removed(monkeypatch):
+    # Maven rows carry the scanned Java package, not the artifact's group:artifact coordinates.
+    monkeypatch.setattr("graph.api_status.surfaces_for", lambda ecosystem, python_version=None: FakeSurfaces({}))
+    spec = minimal_migration_spec().model_copy(update={
+        "ecosystem": "maven", "migration_type": "substitution", "scan_prefixes": ["com.alibaba.fastjson"],
+        "source_libraries": ["com.alibaba:fastjson"], "target_libraries": ["com.google.code.gson:gson"],
+        "sbom_diff": SBOMDiff(removed={"com.alibaba:fastjson": "1.2.61"}),
+    })
+    board = Blackboard(spec=spec)
+    board.manifest = OccurrenceManifest(
+        occurrences=[occ("JSON.parseObject", None, package="com.alibaba.fastjson"),
+                     occ("JSONObject.getString", None, package="com.alibaba.fastjson", line=2),
+                     occ("Lists.newArrayList", None, package="com.google.common", line=3)],
+        search_summary="scan.", empty=False,
+    )
+
+    result = annotate_blackboard_manifest(board)
+
+    assert [o.api_status for o in board.manifest.occurrences] == ["removed", "removed", "unknown"]
+    assert result.totals == {"removed": 2, "kept": 0, "unknown": 0}
+    assert "replaced by the substitution, every use must go (2 rows)" in board.manifest.search_summary
+
+
 PK, KW, VAR_KW = "POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "VAR_KEYWORD"
 
 

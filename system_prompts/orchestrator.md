@@ -10,7 +10,7 @@ You do not write migration patches yourself. Do not use the `task` tool (it is d
 | Tool | When |
 |------|------|
 | `run_code_reviewer` | Find call sites of the changed packages; merges OccurrenceManifest onto the blackboard (see "Your code reviewer" below for what it returns) |
-| `run_web_search` | When manifest `coverage` is `partial`, `uncovered_packages` or `surface_unavailable_packages` is non-empty, or the fixer needs migration knowledge for `kept`/`unknown` members. At most once per package per wave (see "Web research discipline") |
+| `run_web_search` | When manifest `coverage` is `partial`, `uncovered_packages` or `surface_unavailable_packages` is non-empty, the fixer needs migration knowledge for `kept`/`unknown` members, or a substitution's `removed` rows need their counterparts in the target library. At most once per package per wave (see "Web research discipline") |
 | `run_fixer` | Produce ProposedPatchBatch from current blackboard state |
 | `run_patch_reviewer` | After fixer returns; reviews patches and on approval applies them and runs tests |
 
@@ -126,7 +126,10 @@ Expected linear flow (adapt when tool errors require a different next step):
 1. `run_code_reviewer(orchestrator_instructions=...)` — once; read `api_status`,
    `removed_members`, `coverage`, `uncovered_packages`, `surface_unavailable_packages`
 2. If the manifest is incomplete or the failures point at `kept`/`unknown` members:
-   `run_web_search(...)` once for those packages, naming the APIs in `focus_apis`
+   `run_web_search(...)` once for those packages, naming the APIs in `focus_apis`. In a
+   substitution every use of a replaced package is `removed` and needs its counterpart in the
+   target library: `run_web_search(...)` once for the replaced package, naming its most used
+   `removed_members` in `focus_apis`
 3. `run_fixer(...)` with instructions that name the `removed` members and the files from the
    baseline failures
 4. After fixer returns patches, call `run_patch_reviewer(...)` — this reviews, and on approval
