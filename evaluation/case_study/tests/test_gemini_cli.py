@@ -261,6 +261,22 @@ def test_each_run_of_the_test_wrapper_is_a_test_round():
     assert started == "2026-10-17T10:00:00Z" and output == "3 failed, 10 passed in 2s"
 
 
+@pytest.mark.parametrize("command, ran", [
+    ("cat {w}", False), ("less {w}", False), ("grep mvn {w}", False),
+    ("{w}", True), ("cd /app && sh {w} 2>&1 | tail -40", True), ("bash -x {w}", True), ("timeout 600 sh {w}", True),
+])
+def test_only_running_the_test_wrapper_is_a_test_round(command, ran):
+    from evaluation.case_study.gemini_cli import TEST_WRAPPER, test_rounds
+
+    events = [
+        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "a",
+         "parameters": {"command": command.format(w=TEST_WRAPPER)}},
+        {"type": "tool_result", "tool_id": "a", "status": "success", "output": "out"},
+    ]
+
+    assert len(test_rounds(events)) == (1 if ran else 0)
+
+
 def test_a_changed_binary_test_file_is_compared_as_bytes_and_restored(repos: tuple[Path, Path]):
     source, target = repos
     for root in (source, target):

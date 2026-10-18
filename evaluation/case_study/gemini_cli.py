@@ -31,6 +31,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
 import os
 import subprocess
 import threading
@@ -73,6 +74,8 @@ EXCLUDED_TOOLS = ("invoke_agent", "activate_skill", "enter_plan_mode")
 HARNESS_DIR = "/opt/case_study_cli"
 CHECKS_DIR = "/tmp/case_study_checks"
 TEST_WRAPPER = f"{HARNESS_DIR}/run_tests.sh"
+#: The wrapper as the program a shell command runs (`sh <wrapper>`, `<wrapper>` first in a segment), not read by `cat`.
+_RUNS_WRAPPER = re.compile(rf"(?:^|[;&|(]\s*|\b(?:sh|bash|source|\.)\s+(?:-\w+\s+)*){re.escape(TEST_WRAPPER)}(?:\s|$|[;&|)])")
 #: Seconds one test run of the CLI may take when the subject sets none; otherwise its `test_timeout_s`, as the pipeline's rounds.
 TEST_RUN_TIMEOUT_S = 900
 POLICY_FILE = "case_study.toml"
@@ -190,7 +193,7 @@ def test_rounds(events: list[dict[str, Any]]) -> list[tuple[str | None, str]]:
     uses = {
         e.get("tool_id"): e for e in events
         if e.get("type") == "tool_use" and e.get("tool_name") == "run_shell_command"
-        and TEST_WRAPPER in str((e.get("parameters") or {}).get("command") or "")
+        and _RUNS_WRAPPER.search(str((e.get("parameters") or {}).get("command") or ""))
     }
     return [
         (uses[e.get("tool_id")].get("timestamp"), str(e.get("output") or ""))

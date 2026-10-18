@@ -237,6 +237,11 @@ tree under test. `install.sh` builds the six modules without test sources; `run_
 (fetches github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central
 blocked this host on 2026-10-17, so the image and the case-study container use Google's mirror of it.
 
+**Pilots.** On gemini-3.8-flash, the full budget (study `t1c-ds-pilot3`): success in 431 calls and 8
+rounds (68 minutes): oracle 44/44, 0 regressions among 294, no fastjson use left, CVE-2022-25845 gone.
+A DolphinScheduler test writes `dolphinscheduler-common/sql/soft_version` into the tree during the suite,
+so that file appears in `agent.diff`; it is not source, so no metric counts it.
+
 **The migration.** `dolphinscheduler/setup.patch` is the developers' dependency change: fastjson out
 of the root, common, api, alert, dao and remote poms, jackson-databind into remote. SBOMs (compile and
 runtime dependencies of the scope modules, from `mvn dependency:tree`): 209 → 208, only fastjson removed.
