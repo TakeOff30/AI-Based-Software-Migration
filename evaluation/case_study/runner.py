@@ -137,6 +137,8 @@ def termination_reason(outcome: PipelineOutcome | None, error: BaseException | N
             return "llm_timeout"
         if _provider_failure(error):
             return "llm_unavailable"
+        if name == "TargetInspectionError":
+            return "infra_fail"
         return "harness_error"
     if test_timed_out:
         return "test_timeout"
@@ -421,6 +423,7 @@ class CaseStudyRunner:
             protected_test_paths=list(subject.migration.protected_test_paths),
             test_edit_policy=subject.migration.test_edit_policy,
             environment_image=image,
+            require_target_inspection=True,
         )
 
     def _freeze_lookups(self, subject: Subject) -> None:

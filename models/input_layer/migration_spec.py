@@ -31,6 +31,8 @@ class MigrationSpec(BaseModel):
     # substitution are read from it before the migration starts (graph/target_library_node.py);
     # without it `python_executable` is used, and without both they are not read.
     environment_image: str | None = None
+    #: Stop with TargetInspectionError instead of a note when the target libraries cannot be read (the case study).
+    require_target_inspection: bool = False
 
     # Path to the Python interpreter inside the target project's venv.
     # Pre-built by pipeline_setup before the pipeline starts so graph nodes never
