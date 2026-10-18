@@ -11,7 +11,7 @@ from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
 
-from models import Blackboard, MigrationOutcome, RoundProgress
+from models import Blackboard, MigrationOutcome
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 BudgetKind = Literal["llm_calls", "fixer_iterations"]
@@ -172,7 +172,9 @@ class BudgetTracker:
 
     def rounds_without_progress(self) -> int:
         """Test rounds since one last set a new best on any measure: more oracle or project tests passing,
-        fewer collection errors, fewer outgoing-library uses left. The baseline counts as the start.
+        fewer collection errors, fewer outgoing-library uses left. The baseline counts as the start, except
+        for collection errors: it fails before collecting (dspy's conftest is one error, a module that does
+        not build is one), so only the rounds' own counts compare.
 
         Oracle passes alone are not enough: dspy's oracle cannot even load until every outgoing import on
         the package's import path is gone, which takes several rounds that clear imports and pass nothing.
@@ -180,30 +182,26 @@ class BudgetTracker:
         history = list(self.board.round_progress)
         baseline = self.board.baseline
         if baseline is not None:
-            history.insert(0, RoundProgress(
-                oracle_passed=baseline.oracle.passed if baseline.oracle else 0,
-                suite_passed=baseline.passed_tests,
-                collection_errors=baseline.collection_errors,
-            ))
-        if not history:
+            oracle = baseline.oracle.passed if baseline.oracle else 0
+            suite, collection, remaining = baseline.passed_tests, None, None
+        elif history:
+            first = history.pop(0)
+            oracle, suite = first.oracle_passed, first.suite_passed
+            collection, remaining = first.collection_errors, first.remaining_removed
+        else:
             return 0
-        best, since = history[0].model_copy(), 0
-        for measured in history[1:]:
+        since = 0
+        for measured in history:
             improved = (
-                measured.oracle_passed > best.oracle_passed
-                or measured.suite_passed > best.suite_passed
-                or measured.collection_errors < best.collection_errors
-                or (measured.remaining_removed is not None
-                    and (best.remaining_removed is None or measured.remaining_removed < best.remaining_removed))
+                measured.oracle_passed > oracle
+                or measured.suite_passed > suite
+                or (collection is not None and measured.collection_errors < collection)
+                or (measured.remaining_removed is not None and (remaining is None or measured.remaining_removed < remaining))
             )
-            best = RoundProgress(
-                oracle_passed=max(best.oracle_passed, measured.oracle_passed),
-                suite_passed=max(best.suite_passed, measured.suite_passed),
-                collection_errors=min(best.collection_errors, measured.collection_errors),
-                remaining_removed=min(
-                    (v for v in (best.remaining_removed, measured.remaining_removed) if v is not None), default=None
-                ),
-            )
+            oracle, suite = max(oracle, measured.oracle_passed), max(suite, measured.suite_passed)
+            collection = measured.collection_errors if collection is None else min(collection, measured.collection_errors)
+            if measured.remaining_removed is not None:
+                remaining = measured.remaining_removed if remaining is None else min(remaining, measured.remaining_removed)
             since = 0 if improved else since + 1
         return since
 

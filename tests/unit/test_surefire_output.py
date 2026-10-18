@@ -144,3 +144,16 @@ def test_the_fixer_is_told_the_build_failed_not_that_pytest_did():
     directives = format_test_failures_as_directives(snapshot)
 
     assert "The build failed with 2 error(s)" in directives and "pytest" not in directives
+
+
+def test_a_module_that_did_not_build_is_not_counted_as_a_test_that_ran_and_failed():
+    from graph.utils import build_test_run_snapshot
+
+    raw = COMPILE.replace("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0",
+                          "[ERROR] Tests run: 153, Failures: 2, Errors: 0, Skipped: 0\n"
+                          "Tests run: 153, Failures: 2, Errors: 1, Skipped: 0")
+    partial = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": raw})
+    broken = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": COMPILE})
+
+    assert (partial.total_tests, partial.passed_tests, partial.failed_tests) == (153, 151, 2)
+    assert (broken.total_tests, broken.passed_tests, broken.failed_tests) == (0, 0, 0)

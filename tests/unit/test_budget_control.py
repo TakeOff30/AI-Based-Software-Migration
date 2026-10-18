@@ -141,6 +141,14 @@ def test_rounds_that_clear_imports_count_as_progress_while_the_oracle_cannot_loa
     assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
 
 
+def test_fewer_collection_errors_count_against_earlier_rounds_not_the_baseline():
+    """dspy's baseline fails loading conftest, one error; the rounds then fail file by file, 75 down to 73."""
+    conftest_failure = TestRunSnapshot(status="failure", passed=False, collection_errors=1, oracle=OracleRun(passed=0, failed=1))
+    board = _board(baseline=conftest_failure, round_progress=[_round(0, 0, 75, 15), _round(0, 0, 74, 15), _round(0, 0, 73, 15)])
+
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
+
+
 def test_more_project_tests_passing_is_progress():
     board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(0, 100), _round(0, 100), _round(0, 150)])
 

@@ -20,6 +20,10 @@ from dataclasses import dataclass, field
 from models.testing import TestFailure
 
 _SUMMARY = re.compile(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$", re.MULTILINE)
+#: A module's own summary, as Surefire prints it; the run script's summed line has no `[LEVEL]` prefix.
+_MODULE_SUMMARY = re.compile(
+    r"^\[(?:INFO|WARNING|ERROR)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$", re.MULTILINE
+)
 _TEST_HEADER = re.compile(r"^\[ERROR\] (\S+)\(([\w.$]+)\)\s+Time elapsed: .*<<< (FAILURE|ERROR)!\s*$")
 _FRAME = re.compile(r"^\s+at (\S+\(.*\))\s*$")
 _JAVAC = re.compile(r"^\[ERROR\] (/\S+\.java):\[(\d+),(\d+)\] (.+)$")
@@ -49,6 +53,15 @@ def summary_counts(text: str) -> tuple[int, int, int, int] | None:
     """(run, failures, errors, skipped) of the last `Tests run:` line: the run's summed summary."""
     matches = _SUMMARY.findall(text)
     return tuple(int(n) for n in matches[-1]) if matches else None  # type: ignore[return-value]
+
+
+def test_errors(text: str) -> int:
+    """Errors of tests that ran: the summed line also counts each module that failed to build as one error."""
+    modules = _MODULE_SUMMARY.findall(text)
+    if modules:
+        return sum(int(errors) for _, _, errors, _ in modules)
+    run, _, errors, _ = summary_counts(text) or (0, 0, 0, 0)
+    return errors if run else 0
 
 
 def failures(text: str) -> list[SurefireFailure]:

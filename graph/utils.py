@@ -355,9 +355,10 @@ _RE_ERROR_TITLE = re.compile(r"^ERROR (?:at (?:setup|teardown) of|collecting) ")
 
 def _maven_counts(output: str) -> tuple[int, int, int]:
     """(total, passed, failed) of a Surefire summary; skipped tests are left out, as pytest leaves them out."""
-    run, failures, errors, skipped = surefire_output.summary_counts(output) or (0, 0, 0, 0)
+    run, failures, _, skipped = surefire_output.summary_counts(output) or (0, 0, 0, 0)
     total = run - skipped
-    return total, total - failures - errors, failures + errors
+    failed = failures + surefire_output.test_errors(output)
+    return total, total - failed, failed
 
 
 def _maven_snapshot(test_result: dict[str, Any], raw: str, oracle_output: str | None, suite: str) -> TestRunSnapshot:
