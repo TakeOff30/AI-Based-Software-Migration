@@ -36,14 +36,22 @@ FORBIDDEN_MESSAGE = (
 )
 TEST_DATA_MESSAGE = (
     "test data files hold expected values and are never edited; only test source files "
-    "may be migrated, under the oracle check."
+    "may be migrated, under the test-edit gate."
 )
-HARNESS_RULE = (
+_KEEP_RULE = (
     "Migrate only harness code (setup, fixtures, mocks, calls); keep every test name, "
-    "assert, expected value and exception type, and add no skip. Never stand in for a "
-    "library (sys.modules entries, module objects, patches at module scope or in autouse "
-    "fixtures) and never patch the code under test."
+    "assert, expected value and exception type, and add no skip."
 )
+#: What the stand-in check (`graph/oracle/stand_ins.py`) refuses; it has no rules for Maven.
+_STAND_IN_RULE = {
+    "pypi": " Never stand in for a library (sys.modules entries, module objects, patches at module scope "
+            "or in autouse fixtures) and never patch the code under test.",
+}
+
+
+def harness_rule(ecosystem: str) -> str:
+    """The rule for test edits under `harness_only`, as the agents are told it."""
+    return _KEEP_RULE + _STAND_IN_RULE.get(ecosystem, "")
 PROTECTED_MESSAGE = "is protected test infrastructure of this study and is never edited."
 PYTEST_CONFIG_MESSAGE = (
     "pytest configuration decides which tests run and how; it is never edited in this run. "
@@ -197,7 +205,7 @@ class TestEditGate:
         return PatchResult(
             file_path=str(path),
             status="rejected",
-            error=f"Oracle check reverted {relative}: {detail}. {HARNESS_RULE}",
+            error=f"Test-edit gate refused {relative}: {detail}. {harness_rule(self._spec.ecosystem)}",
         )
 
     @staticmethod

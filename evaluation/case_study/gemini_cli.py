@@ -44,7 +44,7 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from graph.deep_orchestrator import _substitution_task
-from graph.test_edit_gate import FORBIDDEN_MESSAGE, HARNESS_RULE, TEST_DATA_MESSAGE, TestEditGate
+from graph.test_edit_gate import FORBIDDEN_MESSAGE, TEST_DATA_MESSAGE, TestEditGate, harness_rule
 from models import MigrationOutcome, PatchResult, PipelineOutcome
 from models.input_layer import MigrationSpec
 from models.testing import TestEditRecord
@@ -119,7 +119,7 @@ def render_task(spec: MigrationSpec, *, test_command: str, baseline_output: str)
         "Migrate the code to the changed dependencies."
     )
     scope = ", ".join(spec.scan_paths) if spec.scan_paths else "the whole repository"
-    test_rule = HARNESS_RULE if spec.test_edit_policy == "harness_only" else FORBIDDEN_MESSAGE
+    test_rule = harness_rule(spec.ecosystem) if spec.test_edit_policy == "harness_only" else FORBIDDEN_MESSAGE
     baseline_tail = "\n".join(baseline_output.strip().splitlines()[-40:])
     return "\n\n".join([
         f"You are migrating the {_LANGUAGE.get(spec.ecosystem, spec.ecosystem)} repository in the current directory. You work unattended: never "

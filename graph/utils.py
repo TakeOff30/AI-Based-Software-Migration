@@ -564,7 +564,7 @@ def _format_rejections_as_directives(report: ExecutionReport) -> str | None:
     return "\n".join(rejected) if rejected else None
 
 
-def _oracle_check_payload(board: Blackboard, report: ExecutionReport) -> dict[str, Any]:
+def _test_edit_gate_payload(board: Blackboard, report: ExecutionReport) -> dict[str, Any]:
     return {
         "policy": board.spec.test_edit_policy,
         "accepted": [
@@ -591,7 +591,7 @@ def apply_approved_batch_and_run_tests(
 
     Sets ``board.fixer_directives`` on apply, rescan or test failure, and when the
     test-edit gate refused or reverted a test file. Returns a structured response for
-    the orchestrator with apply stats, optional test results, ``oracle_check`` and
+    the orchestrator with apply stats, optional test results, ``test_edit_gate`` and
     ``next_action``.
     """
     try:
@@ -637,7 +637,7 @@ def apply_approved_batch_and_run_tests(
         # The rejected test files are back to their pre-apply content; the tests above ran on that tree.
         pending = board.fixer_directives if not snapshot.passed or board.remaining_removed else None
         board.fixer_directives = "\n\n".join(filter(None, [rejections, pending]))
-        response["oracle_check"] = _oracle_check_payload(board, report)
+        response["test_edit_gate"] = _test_edit_gate_payload(board, report)
         response["next_action"] = "run_fixer"
     return response
 

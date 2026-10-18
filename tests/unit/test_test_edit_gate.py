@@ -132,8 +132,8 @@ def test_rejection_reaches_fixer_directives_and_tests_still_run(repo, monkeypatc
     assert response["tests_ran"] is True
     assert response["apply"]["rejected"] == 1
     assert response["next_action"] == "run_fixer"
-    assert response["oracle_check"]["rejected"][0]["file_path"].endswith("tests/test_app.py")
-    assert "Oracle check" in board.fixer_directives
+    assert response["test_edit_gate"]["rejected"][0]["file_path"].endswith("tests/test_app.py")
+    assert "Test-edit gate refused" in board.fixer_directives
     assert "assert_changed" in board.fixer_directives
 
 
@@ -277,3 +277,10 @@ def test_restore_pytest_section_keeps_the_rest_of_the_agents_edit():
     restored = restore_pytest_section("pyproject.toml", edited, PYPROJECT)
 
     assert 'addopts = "-q"' in restored and "any-llm-sdk==1.12.1" in restored and "line-length = 120" in restored
+
+
+def test_java_agents_are_not_told_python_stand_in_rules():
+    from graph.test_edit_gate import harness_rule
+
+    assert "sys.modules" in harness_rule("pypi")
+    assert "sys.modules" not in harness_rule("maven") and "add no skip" in harness_rule("maven")

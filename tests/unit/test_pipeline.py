@@ -1532,7 +1532,7 @@ def test_pending_work_names_test_edits_reverted_by_the_gate():
         last_review=PatchReview(items=[], batch_decision="approve", reviewer_summary="ok"),
         reviewer_rounds=1,
         last_apply=ExecutionReport(
-            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Oracle check reverted")],
+            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Test-edit gate refused")],
             iteration=1,
         ),
         last_test=TestRunSnapshot(status="failure", passed=False),
