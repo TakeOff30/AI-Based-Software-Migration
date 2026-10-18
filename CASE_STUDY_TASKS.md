@@ -12,7 +12,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T2 Gemini CLI arm + smoke tests | done (S1, S2 pass on gemini-3.8-flash) | cs/T2 | `evaluation/case_study/gemini_cli.py`, `gemini_cli/Dockerfile`, `smoke.sh`, `smoke_check.py` |
 | T3 candidate retrieval | in progress | cs/T3 | |
 | T1b repo search v2 | in progress | cs/T1b | |
-| T1c TPL search v3 (Java) | done: dolphinscheduler subject (fastjson → Jackson, 113 sites, oracle 113/113); measure-only and baseline checked | cs/T1c | `evaluation/case_study/notes/repo_search_tpl_v3.md`, `notes/tpl_v3/`, `subjects/dolphinscheduler*` |
+| T1c TPL search v3 (Java) | done: dolphinscheduler subject on the merged harness (fastjson → Jackson, 113 sites, Maven oracle 44 tests); full-budget pipeline pilot `t1c-ds-pilot3` ran end to end (success, 431 calls) | cs/T1c | `evaluation/case_study/notes/repo_search_tpl_v3.md`, `notes/tpl_v3/`, `subjects/dolphinscheduler*`, README "Maven subjects" |
 | T4a smaller subject | todo (after T3) | cs/T4a | |
 | T4b bigger subject | todo (after T3) | cs/T4b | |
 | T5 docs v2, drop nanobot | todo | cs/T5 | |
