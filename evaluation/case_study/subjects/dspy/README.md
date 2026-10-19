@@ -9,7 +9,9 @@ any-llm-sdk 1.12.1 (import root `any_llm`). Background and the choice of target:
 
 - `../dspy.toml`: the subject. `protected_test_paths = ["tests/oracle"]`: the oracle's old place in the
   tree, which no agent may write.
-- `Dockerfile`: the test image. Dependencies come from the frozen PyPI proxy at 2026-03-23.
+- `Dockerfile`: the test image. Dependencies come from the frozen PyPI proxy at 2026-03-23. The suite runs
+  with `--continue-on-collection-errors`, so a test file that still imports litellm fails alone instead of
+  stopping every other test.
 - `setup.patch`: the developer's dependency change: litellm replaced by any-llm-sdk, also in the dev extra.
 - `oracle/`: 21 HTTP-level tests that run every litellm call site against a local OpenAI-compatible
   server (`fake_provider.py`) and assert only on what reaches the wire, so they hold for any client.

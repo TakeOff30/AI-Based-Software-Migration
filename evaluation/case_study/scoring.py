@@ -366,10 +366,11 @@ class RunScores(BaseModel):
     test_count_non_decreasing: bool
     #: No use of the outgoing library is left (substitution), or no upgraded package at its old version.
     outgoing_removed: bool
+    #: Success, the outgoing library gone, and the target library left unpatched.
     landed: bool
     attribution: Attribution
     test_edits: dict[str, Any]
-    #: Writes onto the target library's module that production code added; success does not read them.
+    #: Writes onto the target library's module that production code added; success does not read them, landed does.
     target_library_patches: list[LibraryPatch] = Field(default_factory=list)
     target_library_patched: bool = False
 
@@ -455,7 +456,7 @@ def score_run(
         final_tests=final,
         test_count_non_decreasing=non_decreasing,
         outgoing_removed=removed,
-        landed=bool(success) and removed,
+        landed=bool(success) and removed and not target_library_patches,
         attribution=attribute_failure(manifest_recall, bool(success), leftovers, single_agent=single_agent),
         test_edits=test_edit_summary(test_edits, restored),
         target_library_patches=list(target_library_patches),

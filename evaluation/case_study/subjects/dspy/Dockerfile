@@ -101,9 +101,10 @@ cd /app && pip install -q --no-build-isolation -e ".[dev,test_extras]"
 INSTALL
 
 # Retry rounds set CASE_STUDY_MAXFAIL (runner.ROUND_MAXFAIL_ENV); the harness sets CASE_STUDY_JUNIT_DIR.
+# --continue-on-collection-errors: a test file that still imports litellm must not stop every other test.
 COPY <<'SUITE' /opt/case_study/run_suite.sh
 cd /app || exit 3
-exec python -m pytest -p no:cacheprovider -p no:warnings -rfE --tb=short -q \
+exec python -m pytest -p no:cacheprovider -p no:warnings -rfE --tb=short -q --continue-on-collection-errors \
   ${CASE_STUDY_MAXFAIL:+--maxfail=$CASE_STUDY_MAXFAIL} ${CASE_STUDY_JUNIT_DIR:+--junitxml=$CASE_STUDY_JUNIT_DIR/suite.xml} \
   -p case_study_deselect tests
 SUITE

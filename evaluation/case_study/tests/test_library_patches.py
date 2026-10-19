@@ -101,14 +101,15 @@ def _score(**kwargs):
     )
 
 
-def test_patches_are_reported_without_changing_success():
+def test_patches_keep_success_but_block_landed():
     patch = LibraryPatch(file="dspy/clients/any_llm_compat.py", line=5, target="any_llm.completion", kind="attribute")
 
     clean, patched = _score(), _score(target_library_patches=[patch])
 
     assert clean.target_library_patched is False and clean.target_library_patches == []
     assert patched.target_library_patched is True and patched.target_library_patches == [patch]
-    assert patched.success == clean.success and patched.landed == clean.landed
+    assert patched.success == clean.success is True
+    assert clean.landed is True and patched.landed is False
 
 
 def test_a_java_class_put_in_the_target_library_package_is_listed(tmp_path):

@@ -251,8 +251,10 @@ residual reference a leftover and a completeness failure. The scorer applies thi
 - **Outgoing removed** (was "migration complete"): substitution → residual references = 0; version
   bump → no upgraded package is still present at its old version in the twin's environment SBOM
   (falls back to residual references when no SBOM could be generated).
-- **Landed** = success and outgoing removed. Success, landed and the full suite are reported side
-  by side; the gap between success and landed is the incomplete-migration effect.
+- **Landed** = success, outgoing removed, and no write onto the target library's own namespace
+  (`target_library_patched`, decided 2026-10-19: a shim that bolts the old API onto the new library
+  passes the tests but is not a migration). Success, landed and the full suite are reported side by
+  side; the gap between success and landed is the incomplete-migration effect.
 - Call-site recall over the sites whose line names the library, missed sites, residual references
   (§4.3). Sites CodeQL reaches only through returned values (`.choices`, `.data`) are a covariate
   (`flow_site_recall`).
