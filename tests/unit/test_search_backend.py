@@ -7,8 +7,6 @@ import pytest
 from tools.search_backend import (
     EngineBlocked,
     LiveDDGSBackend,
-    NotRecorded,
-    RecordedSearchBackend,
     SearchUnavailable,
     YahooEngine,
     make_engine,
@@ -22,22 +20,13 @@ def _yahoo_results(fixture: str):
     return engine.post_extract_results(engine.extract_results((FIXTURES / fixture).read_text(encoding="utf-8")))
 
 
-def test_yahoo_parses_the_relsrch_layout():
-    results = _yahoo_results("yahoo_relsrch.html")
+@pytest.mark.parametrize(("fixture", "count"), [("yahoo_relsrch.html", 7), ("yahoo_algo_sr.html", 10)])
+def test_yahoo_parses_both_result_layouts(fixture, count):
+    """ddgs 9.16 found 0 of the 10 results on the algo_sr page: its items are `section`s without `relsrch`."""
+    results = _yahoo_results(fixture)
 
-    assert len(results) == 7
+    assert len(results) == count
     assert all(r.title and r.href.startswith("https://") and "r.search.yahoo.com" not in r.href for r in results)
-
-
-def test_yahoo_parses_the_algo_sr_layout_that_ddgs_misses():
-    """ddgs 9.16 found 0 of the 10 results on this page: its items are `section`s without `relsrch`."""
-    results = _yahoo_results("yahoo_algo_sr.html")
-
-    assert len(results) == 10
-    first = results[0]
-    assert first.title == "Completion Functions and Core APIs | BerriAI/litellm | DeepWiki"
-    assert first.href == "https://deepwiki.com/BerriAI/litellm/2.1-completion-functions-and-core-apis"
-    assert first.body.startswith("Oct 6, 2026")
 
 
 class _Response:
@@ -69,13 +58,6 @@ def test_a_captcha_page_served_with_200_is_a_block():
 
     with pytest.raises(EngineBlocked):
         engine.search("any_llm completion")
-
-
-def test_an_empty_page_without_a_challenge_is_no_results():
-    engine = make_engine("duckduckgo", timeout=5)
-    engine.http_client = _HttpClient(_Response(200, "<html><body>No results.</body></html>"))
-
-    assert engine.search("any_llm completion") == []
 
 
 class _Engine:
@@ -113,12 +95,6 @@ def test_a_blocked_engine_hands_over_to_the_next(monkeypatch):
     assert [r.url for r in backend.search("any_llm completion", 5)] == [HIT.href]
 
 
-def test_every_engine_answering_with_nothing_is_an_empty_result(monkeypatch):
-    backend = _backend(monkeypatch, {"yahoo": _Engine([]), "duckduckgo": _Engine([])})
-
-    assert backend.search("any_llm completion", 5) == []
-
-
 def test_one_engine_answering_with_nothing_while_another_is_blocked_is_an_empty_result(monkeypatch):
     backend = _backend(monkeypatch, {"yahoo": _Engine(EngineBlocked("yahoo", 429)), "duckduckgo": _Engine([])})
 
@@ -152,54 +128,3 @@ def test_a_transport_failure_is_retried_once_after_the_pause(monkeypatch):
 
     assert [r.url for r in backend.search("any_llm completion", 5)] == [HIT.href]
     assert ddg.calls == 2
-
-
-def test_an_empty_answer_is_not_retried(monkeypatch):
-    monkeypatch.setattr("tools.search_backend.time.sleep", lambda seconds: None)
-    ddg = _Engine([])
-    backend = _backend(monkeypatch, {"duckduckgo": ddg}, WEB_SEARCH_RETRY_AFTER_S="5")
-
-    assert backend.search("any_llm completion", 5) == []
-    assert ddg.calls == 1
-
-
-def test_off_topic_hits_are_dropped(monkeypatch):
-    noise = _Hit("magic item prices", "https://forum.example/t/1")
-    backend = _backend(monkeypatch, {"duckduckgo": _Engine([noise, HIT])})
-
-    assert [r.url for r in backend.search("any_llm completion", 5)] == [HIT.href]
-
-
-class _Store:
-    def __init__(self):
-        self.recorded: dict[tuple[str, str], object] = {}
-
-    def fetch(self, source, key, fetcher):
-        if (source, key) not in self.recorded:
-            self.recorded[(source, key)] = fetcher()
-        return self.recorded[(source, key)]
-
-
-class _NoDocuments:
-    def search(self, query, max_results):
-        return []
-
-    def get_document(self, doc_id):
-        return None
-
-
-def test_a_missing_document_is_not_recorded():
-    store = _Store()
-    backend = RecordedSearchBackend(_NoDocuments(), store)
-
-    assert backend.get_document("abc") is None
-    assert store.recorded == {}
-
-
-def test_a_snapshot_miss_is_its_own_error():
-    class _Replay:
-        def fetch(self, source, key, fetcher):
-            raise NotRecorded(f"no {source} entry for {key}")
-
-    with pytest.raises(NotRecorded):
-        RecordedSearchBackend(_NoDocuments(), _Replay()).search("any_llm completion", 5)

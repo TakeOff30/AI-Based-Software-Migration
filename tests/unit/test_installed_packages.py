@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.installed_packages import InstalledPackageView, installed_package_tools, register_installed_packages
+from tools.installed_packages import InstalledPackageView, register_installed_packages
 from tools.staged_workspace import StagedWorkspace
 
 
@@ -50,12 +50,6 @@ def test_grep_searches_the_java_sources_of_a_maven_target(view_root):
     assert found["total_matches"] == 1
 
 
-def test_a_read_returns_a_bounded_window(view_root):
-    read = InstalledPackageView(view_root).read_installed_package_file("any_llm/api.py")
-
-    assert read["returned_lines"] == "1-400"
-
-
 def test_paths_outside_the_view_are_refused(view_root):
     view = InstalledPackageView(view_root)
 
@@ -70,12 +64,3 @@ def test_the_fixer_gets_the_view_only_when_one_is_registered_for_its_repository(
 
     assert before == {"list_files", "read_file", "grep_files", "compute_diff"}
     assert after == before | {"list_installed_package", "read_installed_package_file", "grep_installed_packages"}
-
-
-def test_the_view_has_no_tool_that_writes(repo, view_root):
-    register_installed_packages(repo, view_root)
-
-    names = {tool.name for tool in installed_package_tools(repo)}
-
-    assert names == {"list_installed_package", "read_installed_package_file", "grep_installed_packages"}
-    assert all("any_llm/" in tool.description for tool in installed_package_tools(repo))

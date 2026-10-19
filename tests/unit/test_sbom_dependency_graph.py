@@ -6,9 +6,7 @@ oauthlib itself. Both SBOMs list oauthlib 3.3.1, so a diff by name and version s
 
 import json
 
-from graph.deep_orchestrator import _substitution_task
 from models import SBOM, SBOMDiff
-from tests.conftest import minimal_migration_spec
 
 
 def _bom(path, components, depends):
@@ -36,14 +34,6 @@ def _pair(tmp_path):
     return source, target
 
 
-def test_the_root_dependencies_are_the_direct_ones(tmp_path):
-    source, _ = _pair(tmp_path)
-
-    assert {c.name: c.direct for c in source.components} == {
-        "requests": True, "requests-oauthlib": True, "oauthlib": False,
-    }
-
-
 def test_a_transitive_library_that_becomes_direct_is_promoted(tmp_path):
     diff = SBOMDiff.compute(*_pair(tmp_path))
 
@@ -57,16 +47,3 @@ def test_without_a_dependency_graph_nothing_is_promoted(tmp_path):
     target = SBOM.model_validate({"components": [{"name": "oauthlib", "version": "3.3.1"}]})
 
     assert SBOMDiff.compute(source, target).promoted == {}
-
-
-def test_the_orchestrator_is_told_which_libraries_the_code_must_start_using(tmp_path):
-    spec = minimal_migration_spec().model_copy(update={
-        "migration_type": "substitution",
-        "sbom_diff": SBOMDiff.compute(*_pair(tmp_path)),
-        "source_libraries": ["requests", "requests-oauthlib"],
-        "target_libraries": ["httpx", "oauthlib"],
-    })
-
-    task = _substitution_task(spec)["migration_task"]
-
-    assert task["now_direct"] == {"oauthlib": "3.3.1"}

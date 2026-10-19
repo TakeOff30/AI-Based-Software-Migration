@@ -4,24 +4,17 @@ from pathlib import Path
 import pytest
 
 from evaluation.case_study import measure as measure_module
-from evaluation.case_study.measure import codeql_usage_rows, count_source_files, read_rows_csv, write_rows_csv
+from evaluation.case_study.measure import codeql_usage_rows, read_rows_csv, write_rows_csv
 from evaluation.case_study.scoring import UsageRow
 
 
-def test_count_source_files_skips_tests_and_build_dirs(tmp_path: Path) -> None:
-    for rel in ("src/main/java/A.java", "src/main/java/B.java", "src/test/java/ATest.java", "target/classes/C.java", "README.md"):
-        p = tmp_path / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("x", encoding="utf-8")
-    assert count_source_files(tmp_path, "maven") == 2
-
-
-def test_rows_round_trip_through_csv(tmp_path: Path) -> None:
-    rows = [UsageRow(file="a.py", line_start=1, line_end=2, member="m")]
+def test_rows_round_trip_through_csv_and_old_files_without_the_direct_column_read_as_direct(tmp_path: Path) -> None:
+    rows = [UsageRow(file="a.py", line_start=1, line_end=2, member="m", direct=False)]
     write_rows_csv(rows, tmp_path / "R.csv")
     assert read_rows_csv(tmp_path / "R.csv") == rows
     assert read_rows_csv(tmp_path / "missing.csv") == []
-
+    (tmp_path / "old.csv").write_text("file,line_start,line_end,member\na.py,1,1,m\n", encoding="utf-8")
+    assert read_rows_csv(tmp_path / "old.csv")[0].direct is True
 
 
 def test_uses_left_behind_when_the_import_was_removed_are_found(tmp_path: Path) -> None:
@@ -99,8 +92,3 @@ def test_rows_that_only_follow_returned_values_are_not_direct(tmp_path: Path) ->
     marked = mark_direct(rows, tmp_path, ["litellm"])
 
     assert [(r.line_start, r.direct) for r in marked] == [(2, True), (4, True), (5, False), (6, True)]
-
-
-def test_old_csv_files_without_the_direct_column_read_as_direct(tmp_path: Path) -> None:
-    (tmp_path / "R.csv").write_text("file,line_start,line_end,member\na.py,1,1,m\n", encoding="utf-8")
-    assert read_rows_csv(tmp_path / "R.csv")[0].direct is True

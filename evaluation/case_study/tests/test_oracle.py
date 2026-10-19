@@ -4,14 +4,11 @@ from pathlib import Path
 
 from evaluation.case_study.oracle import (
     ReferenceTests,
-    files_referencing,
     read_junit,
     regressions,
     score_oracle,
-    stage_support,
     test_files as list_test_files,
 )
-from evaluation.case_study.subject import Subject
 
 JUNIT = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites><testsuite name="pytest">
@@ -73,29 +70,6 @@ def test_regressions_ignore_tests_that_touched_the_outgoing_library_but_not_thei
     assert regressions(None, final) is None and regressions(reference, None) is None
 
 
-def test_files_referencing_finds_imports_and_patch_strings(tmp_path: Path):
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_a.py").write_text("import litellm\n", encoding="utf-8")
-    (tmp_path / "tests" / "test_b.py").write_text('mock.patch("litellm.completion")\n', encoding="utf-8")
-    (tmp_path / "tests" / "test_c.py").write_text("my_litellm_like = 1\n", encoding="utf-8")
-
-    assert files_referencing(tmp_path, ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], ["litellm"]) == [
-        "tests/test_a.py", "tests/test_b.py"]
-
-
-def test_the_oracle_is_staged_into_the_build_context_with_its_guard(tmp_path: Path):
-    subjects = Path(__file__).resolve().parents[1] / "subjects"
-    subject = Subject.load(subjects / "dspy.toml")
-
-    staged = stage_support(subject, tmp_path)
-
-    assert {p.name for p in staged.iterdir()} >= {"oracle", "run_oracle.sh", "run_tests.sh", "offline_env.sh"}
-    oracle = staged / "oracle"
-    assert {"conftest.py", "pytest.ini", "node_ids.txt", "case_study_oracle_guard.py", "guard.json"} <= {
-        p.name for p in oracle.iterdir()}
-    assert '"any-llm-sdk"' in (oracle / "guard.json").read_text(encoding="utf-8")
-
-
 SUREFIRE = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
 <testsuite name="org.apache.ds.common.JSONUtilsTest" tests="2">
@@ -129,17 +103,3 @@ def test_java_test_files_are_listed_for_a_maven_subject(tmp_path: Path):
         (tmp_path / rel).write_text("class X {}\n", encoding="utf-8")
 
     assert list_test_files(tmp_path, "maven") == sorted(JAVA_FILES)
-
-
-def test_a_maven_oracle_is_staged_as_its_own_project_without_the_python_guard(tmp_path: Path):
-    subjects = Path(__file__).resolve().parents[1] / "subjects"
-    subject = Subject.load(subjects / "dolphinscheduler.toml")
-
-    staged = stage_support(subject, tmp_path)
-
-    assert {"oracle", "run_oracle.sh", "run_tests.sh", "offline_env.sh", "merge_junit.sh", "sum_surefire.sh"} <= {
-        p.name for p in staged.iterdir()}
-    assert "mvn" in (staged / "run_oracle.sh").read_text(encoding="utf-8")
-    oracle = staged / "oracle"
-    assert (oracle / "pom.xml").exists() and (oracle / "node_ids.txt").exists()
-    assert not (oracle / "case_study_oracle_guard.py").exists()

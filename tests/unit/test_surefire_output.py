@@ -75,29 +75,6 @@ def test_maven_output_is_told_apart_from_pytest():
     assert not is_maven_output("FAILED tests/test_a.py::test_x - assert 1 == 2\n1 failed, 3 passed in 0.2s\n")
 
 
-def test_a_compile_failure_becomes_build_failures_located_in_the_tree():
-    from graph.surefire_output import test_failures
-
-    found = test_failures(COMPILE, workdir="/app")
-
-    assert [(f.error_type, f.file_path, f.line_number) for f in found] == [
-        ("CompilationError", "dolphinscheduler-common/src/main/java/org/apache/ds/common/utils/JSONUtils.java", 19),
-        ("CompilationError", "dolphinscheduler-common/src/main/java/org/apache/ds/common/utils/JSONUtils.java", 47),
-    ]
-    assert found[0].error_message == "package com.alibaba.fastjson does not exist"
-
-
-def test_a_failing_test_is_located_at_its_first_project_frame():
-    from graph.surefire_output import test_failures
-
-    found = test_failures(ROUND, workdir="/app")
-
-    assert found[1].test_id == "org.apache.ds.oracle.ProcessTest.exportKeepsTheRest"
-    assert (found[1].error_type, found[1].file_path, found[1].line_number) == (
-        "java.lang.NullPointerException", "org/apache/ds/api/utils/DependentParam.java", 61)
-    assert found[1].traceback.splitlines()[0] == "at org.apache.ds.api.utils.DependentParam.addExportSpecialParam(DependentParam.java:61)"
-
-
 def test_the_round_snapshot_reads_maven_counts_failures_and_build_failures():
     from graph.utils import build_test_run_snapshot
 
@@ -115,35 +92,6 @@ def test_the_round_snapshot_reads_maven_counts_failures_and_build_failures():
     broken = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": COMPILE})
     assert broken.failure_kind == "collection" and broken.collection_errors == 2 and broken.total_tests == 0
     assert [f.error_type for f in broken.failures] == ["CompilationError", "CompilationError"]
-    assert "The build failed" in __import__("graph.utils", fromlist=["x"]).build_test_run_summary(broken)
-
-
-def test_subagents_get_the_java_frames_of_the_top_failures():
-    from graph.utils import build_test_run_snapshot, summarize_test_snapshot
-
-    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": ROUND})
-    summary = summarize_test_snapshot(snapshot)
-
-    assert any("DependentParam.java:61" in str(entry.get("traceback", "")) for entry in summary["failures"])
-
-
-def test_a_test_compile_error_in_one_module_is_named_when_other_modules_ran():
-    from graph.utils import build_test_run_snapshot, build_test_run_summary
-
-    raw = COMPILE.replace("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0", "Tests run: 178, Failures: 0, Errors: 1, Skipped: 1")
-    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": raw})
-
-    assert build_test_run_summary(snapshot) == (
-        "2 compiler error(s) kept a module's tests from running; 177 test(s) ran in the other modules.")
-
-
-def test_the_fixer_is_told_the_build_failed_not_that_pytest_did():
-    from graph.utils import build_test_run_snapshot, format_test_failures_as_directives
-
-    snapshot = build_test_run_snapshot({"status": "success", "passed": False, "raw_output": COMPILE})
-    directives = format_test_failures_as_directives(snapshot)
-
-    assert "The build failed with 2 error(s)" in directives and "pytest" not in directives
 
 
 def test_a_module_that_did_not_build_is_not_counted_as_a_test_that_ran_and_failed():

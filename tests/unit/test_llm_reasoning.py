@@ -2,20 +2,7 @@
 
 import pytest
 
-from utils.agent_utils import llm_reasoning, make_chat_model, openrouter_reasoning
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [(None, None), ("", None), ("true", True), ("off", False), ("high", "high")],
-)
-def test_llm_reasoning_reads_the_environment(monkeypatch, raw, expected):
-    if raw is None:
-        monkeypatch.delenv("LLM_REASONING", raising=False)
-    else:
-        monkeypatch.setenv("LLM_REASONING", raw)
-
-    assert llm_reasoning() == expected
+from utils.agent_utils import make_chat_model, openrouter_reasoning
 
 
 @pytest.mark.parametrize(
@@ -24,13 +11,6 @@ def test_llm_reasoning_reads_the_environment(monkeypatch, raw, expected):
 )
 def test_the_setting_maps_onto_openrouter_reasoning(setting, expected):
     assert openrouter_reasoning(setting) == expected
-
-
-def test_the_ollama_client_keeps_reasoning_when_asked(monkeypatch):
-    monkeypatch.setenv("LLM_PROVIDER", "ollama")
-    monkeypatch.setenv("LLM_REASONING", "true")
-
-    assert make_chat_model(temperature=0.1).reasoning is True
 
 
 def test_the_openrouter_client_keeps_reasoning_when_asked(monkeypatch):

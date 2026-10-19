@@ -74,7 +74,7 @@ def test_the_untouched_tree_has_no_setup_patch(tmp_path: Path):
     assert untouched.name == "acme__app"
 
 
-def test_the_agents_tree_has_one_commit_and_nothing_after_the_base(tmp_path: Path):
+def test_the_agents_tree_has_one_commit_nothing_after_the_base_and_nothing_from_the_previous_rep(tmp_path: Path):
     repo, base = _upstream(tmp_path)
     workspace = SubjectWorkspace(tmp_path / "ws", _subject(tmp_path, repo, base, "any-llm-sdk 1.12.1"))
 
@@ -86,15 +86,8 @@ def test_the_agents_tree_has_one_commit_and_nothing_after_the_base(tmp_path: Pat
     assert "upstream fix" not in _git("log", "--all", "--format=%s", cwd=target)
     assert _git("rev-list", "--all", "--count", cwd=workspace.source()) == "1"
 
-
-def test_a_fresh_target_replaces_the_previous_one(tmp_path: Path):
-    repo, base = _upstream(tmp_path)
-    workspace = SubjectWorkspace(tmp_path / "ws", _subject(tmp_path, repo, base, "any-llm-sdk 1.12.1"))
-    target, _ = workspace.fresh_target(1)
     (target / "leftover.py").write_text("x = 1\n", encoding="utf-8")
-
     again, _ = workspace.fresh_target(1)
-
     assert again == target and not (again / "leftover.py").exists()
 
 

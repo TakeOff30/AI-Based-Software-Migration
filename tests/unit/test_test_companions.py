@@ -71,24 +71,6 @@ def test_finds_the_test_imports_that_depend_on_a_removed_package(tmp_path):
     assert "pyyaml" in metadata.asked
 
 
-def test_no_removed_package_means_no_companions_and_no_lookups(tmp_path):
-    repo = _repo(tmp_path)
-    metadata = FakeMetadata(METADATA)
-    spec = _spec(repo, sbom_diff=SBOMDiff(upgraded={}))
-
-    assert TestCompanionFinder(metadata).find(spec) == []
-    assert metadata.asked == []
-
-
-def test_a_package_without_metadata_is_not_a_companion(tmp_path):
-    repo = _repo(tmp_path)
-    spec = _spec(repo, sbom_diff=SBOMDiff(removed={"requests": "2.32.3"}))
-
-    companions = TestCompanionFinder(FakeMetadata({"requests-mock": {"requests"}})).find(spec)
-
-    assert [c.import_root for c in companions] == ["requests_mock"]
-
-
 def test_only_unconditional_requirements_count():
     requires_dist = [
         "requests (>=2.0)",

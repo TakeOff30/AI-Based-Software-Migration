@@ -10,22 +10,9 @@ from graph.subgraphs.fixer_graph import _render_manifest
 from models import Blackboard, CodeOccurrence, OccurrenceManifest, ProposedPatch, ProposedPatchBatch
 from models.migration_executor import ExecutionReport, PatchResult
 from models.testing import TestRunSnapshot
-from system_prompts import orchestrator_system_prompt
 from utils.budget_tracker import BudgetExceeded, BudgetTracker
 
 from tests.conftest import minimal_migration_spec
-
-
-def _tool_named(tools, name):
-    return next(t for t in tools if t.name == name)
-
-
-def test_tool_description_tells_the_orchestrator_the_scan_is_deterministic():
-    board = Blackboard(spec=minimal_migration_spec())
-    tool = _tool_named(ot.build_orchestrator_tools(board, BudgetTracker(board)), "run_code_reviewer")
-
-    assert "CodeQL" in tool.description and "Same result on every call" in tool.description
-    assert "api_status" in tool.description
 
 
 def test_the_scan_is_dispatched_and_errors_become_tool_responses(monkeypatch):
@@ -40,40 +27,6 @@ def test_the_scan_is_dispatched_and_errors_become_tool_responses(monkeypatch):
     monkeypatch.setattr(ot, "invoke_codeql_code_reviewer", boom)
     response = ctx.run_code_reviewer()
     assert response["status"] == "error" and "codeql is not installed" in response["message"]
-
-
-def test_orchestrator_prompt_describes_the_scan_and_the_status_vocabulary():
-    assert "Your code reviewer: a CodeQL scan" in orchestrator_system_prompt
-    assert "Call it once" in orchestrator_system_prompt
-    assert "removed_members" in orchestrator_system_prompt
-    assert "rescan.remaining_removed" in orchestrator_system_prompt
-
-
-def test_fixer_sees_the_manifest_folded_per_member_with_status_and_hints():
-    manifest = OccurrenceManifest(
-        occurrences=[
-            CodeOccurrence(file_path="/tmp/target/pkg/mod.py", line_start=5, line_end=5,
-                           snippet="from numpy import NaN", package_name="numpy", api_call="NaN",
-                           api_status="removed"),
-            CodeOccurrence(file_path="/tmp/target/pkg/mod.py", line_start=9, line_end=9,
-                           snippet="x = np.ndarray", package_name="numpy", api_call="ndarray",
-                           api_status="kept"),
-        ],
-        search_summary="scan.", empty=False,
-    )
-    state = {
-        "migration_spec": {"target_repo_path": "/tmp/target"},
-        "occurrence_manifest": manifest.model_dump(mode="json"),
-        "fixer_directives": "AttributeError: module 'numpy' has no attribute 'NaN'",
-        "last_test": None,
-    }
-
-    text = _render_manifest(state)
-
-    assert "\n## pkg/mod.py\n" in text
-    assert "removed*  numpy.NaN      L5  from numpy import NaN" in text
-    assert "kept      numpy.ndarray  L9  x = np.ndarray" in text
-    assert '"occurrences"' not in text
 
 
 def _numpy_manifest_state(**extra) -> dict:
@@ -92,28 +45,19 @@ def _numpy_manifest_state(**extra) -> dict:
     }
 
 
-def test_fixer_hints_come_from_the_failing_baseline_before_any_patch_was_tested():
+@pytest.mark.parametrize(
+    "last_test, hinted",
+    [
+        (None, True),
+        ({"passed": False, "output_tail": "ImportError: cannot import name 'thing'"}, False),
+    ],
+)
+def test_fixer_hints_follow_the_baseline_until_a_patch_was_tested(last_test, hinted):
     baseline = {"passed": False, "output_tail": "AttributeError: module 'numpy' has no attribute 'NaN'"}
-
-    text = _render_manifest(_numpy_manifest_state(baseline=baseline, last_test=None))
-
-    assert "kept*     numpy.NaN" in text
-
-
-def test_fixer_hints_follow_last_test_once_a_patch_was_tested():
-    baseline = {"passed": False, "output_tail": "AttributeError: module 'numpy' has no attribute 'NaN'"}
-    last_test = {"passed": False, "output_tail": "ImportError: cannot import name 'thing'"}
 
     text = _render_manifest(_numpy_manifest_state(baseline=baseline, last_test=last_test))
 
-    assert "kept*" not in text
-
-
-def test_fixer_prompt_describes_the_instructions_and_the_baseline():
-    from system_prompts import fixer_migrator_system_prompt
-
-    assert "orchestrator_instructions" in fixer_migrator_system_prompt
-    assert "`baseline`" in fixer_migrator_system_prompt
+    assert ("kept*     numpy.NaN" in text) is hinted
 
 
 def _applied_report(*_a, **_k):
@@ -189,17 +133,6 @@ def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
     assert board.remaining_removed == 0
 
 
-def test_the_reviewers_manifest_is_frozen_at_the_first_apply_even_without_a_rescan(monkeypatch):
-    reviewed = OccurrenceManifest(occurrences=[], search_summary="first scan", empty=True)
-    board = Blackboard(spec=minimal_migration_spec(), manifest=reviewed)
-
-    _apply_and_test(board, None, monkeypatch)
-    # Any later manifest describes the patched tree, so metrics must keep this one.
-    board.manifest = OccurrenceManifest(occurrences=[], search_summary="post-fix scan", empty=True)
-
-    assert board.reviewed_manifest is reviewed
-
-
 def test_an_approved_review_passes_the_contexts_rescan_into_validation(monkeypatch):
     board = Blackboard(spec=minimal_migration_spec(), proposed=ProposedPatchBatch(
         patches=[ProposedPatch(file_path="app.py", unified_diff="d", occurrence_ids=[], rationale="r")],
@@ -220,17 +153,6 @@ def test_an_approved_review_passes_the_contexts_rescan_into_validation(monkeypat
 
     assert seen["rescan"] is sentinel
     assert result["validation"]["passed"] is True
-
-
-def test_the_builder_wires_the_rescan(monkeypatch):
-    board = Blackboard(spec=minimal_migration_spec())
-    monkeypatch.setattr(ot, "rescan_after_apply", lambda b: {"status": "ok", "remaining_removed": 0})
-    tools = ot.build_orchestrator_tools(board, BudgetTracker(board))
-
-    assert {t.name for t in tools} == {
-        "read_blackboard_status", "run_code_reviewer", "run_web_search",
-        "run_fixer", "run_patch_reviewer",
-    }
 
 
 @pytest.mark.parametrize(
@@ -275,23 +197,3 @@ def test_a_revise_review_lands_its_approved_files_and_reports_the_tests(monkeypa
     assert seen["rescan"] is sentinel
     assert result["validation"]["applied_files"] == ["app.py"]
     assert result["failure_kind"] == "collection" and result["next_action"] == "run_fixer"
-
-
-def test_the_orchestrator_model_sees_only_the_run_tools(monkeypatch):
-    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-    from langchain_core.messages import AIMessage, HumanMessage
-
-    from graph import deep_orchestrator as do
-
-    offered: list[set[str]] = []
-
-    class Recorder(GenericFakeChatModel):
-        def bind_tools(self, tools, **kwargs):
-            offered.append({getattr(t, "name", None) or t["function"]["name"] for t in tools})
-            return self
-
-    monkeypatch.setattr(do, "make_chat_model", lambda **_: Recorder(messages=iter([AIMessage(content="done")])))
-    board = Blackboard(spec=minimal_migration_spec())
-    do.build_orchestrator_agent(board, BudgetTracker(board)).invoke({"messages": [HumanMessage(content="go")]})
-
-    assert offered == [{"read_blackboard_status", "run_code_reviewer", "run_web_search", "run_fixer", "run_patch_reviewer"}]

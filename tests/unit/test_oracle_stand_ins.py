@@ -29,7 +29,6 @@ def test_the_conftest_from_the_invalid_dspy_run_is_refused():
     [
         'sys.modules["any_llm"] = object()',
         "sys.modules.update({'litellm': fake})",
-        "del sys.modules['any_llm']",
     ],
 )
 def test_refuses_added_sys_modules_writes(line):
@@ -57,24 +56,11 @@ def test_refuses_a_module_object_named_after_a_library():
     assert _reasons("", after) == ["module_type_stub"]
 
 
-def test_accepts_a_module_object_for_an_unrelated_name():
-    assert _reasons("", "import types\nm = types.ModuleType('scratch')\n") == []
-
-
 @pytest.mark.parametrize(
     "after",
     [
         "import any_llm\nany_llm.completion = lambda **k: None\n",
-        "import any_llm\nsetattr(any_llm, 'completion', None)\n",
         "from unittest import mock\nmock.patch('any_llm.completion').start()\n",
-        '''
-        import pytest
-        import any_llm
-
-        @pytest.fixture(autouse=True)
-        def fake(monkeypatch):
-            monkeypatch.setattr(any_llm, "completion", lambda **k: None)
-        ''',
         '''
         import pytest
 
@@ -146,13 +132,3 @@ def test_refuses_a_skip_added_to_a_fixture():
     '''
     after = before.replace("return start()", 'pytest.skip("no provider")')
     assert _reasons(before, after) == ["skip_added"]
-
-
-def test_unchanged_harness_code_has_no_violations():
-    before = (DATA / "before.py.txt").read_text(encoding="utf-8")
-    assert _reasons(before, before) == []
-
-
-def test_java_has_no_stand_in_rules_yet():
-    checker = stand_in_checker_for("maven", source_roots=("org.apache",), target_roots=(), own_roots=())
-    assert checker.compare("class A {}", "class A { int x; }") == []

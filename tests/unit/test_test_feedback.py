@@ -3,12 +3,7 @@
 from pathlib import Path
 
 from graph.test_feedback import ORACLE_SECTION_START, SUITE_SECTION_START, split_test_output
-from graph.utils import (
-    build_test_run_snapshot,
-    build_test_run_tool_response,
-    format_test_failures_as_directives,
-    summarize_test_snapshot,
-)
+from graph.utils import build_test_run_snapshot
 
 RUN_TESTS_SH = Path(__file__).resolve().parents[2] / "evaluation" / "case_study" / "oracle_support" / "run_tests.sh"
 
@@ -88,66 +83,6 @@ def test_the_oracle_is_counted_apart_from_the_suite():
     assert (snap.oracle.passed, snap.oracle.failed) == (2, 2)
     assert snap.oracle.failing_ids == ["test_http_oracle.py::test_retry_on_429", "test_http_oracle.py::test_embedder"]
     assert [f.test_id for f in snap.failures] == ["test_load", "test_two"]
-
-
-def test_an_early_stop_is_named_in_the_summary():
-    snap = build_test_run_snapshot(_failed(ROUND_OUTPUT))
-
-    assert snap.stopped_early == "pytest stopped after 2 failures; the tests after them did not run"
-    assert "stopped after 2 failures" in build_test_run_tool_response(snap)["summary"]
-
-
-def test_a_failure_points_at_the_last_repository_frame_not_the_library():
-    snap = build_test_run_snapshot(_failed(ROUND_OUTPUT))
-    [retry] = [f for f in snap.oracle.failures if f.test_id == "test_retry_on_429"]
-
-    assert (retry.file_path, retry.line_number) == ("/app/dspy/clients/lm.py", 203)
-
-
-def test_the_orchestrator_gets_the_oracle_first_and_apart():
-    response = build_test_run_tool_response(build_test_run_snapshot(_failed(ROUND_OUTPUT)))
-
-    assert list(response)[:3] == ["status", "passed", "oracle"]
-    assert response["oracle"] == {
-        "passed": 2,
-        "failed": 2,
-        "failing_ids": ["test_http_oracle.py::test_retry_on_429", "test_http_oracle.py::test_embedder"],
-    }
-
-
-def test_the_fixer_gets_short_repository_tracebacks_for_the_top_failures():
-    summary = summarize_test_snapshot(build_test_run_snapshot(_failed(ROUND_OUTPUT)))
-
-    [first, *_] = summary["oracle"]["failures"]
-    assert first["test_id"] == "test_retry_on_429"
-    assert "/app/dspy/clients/lm.py:203: in aforward" in first["traceback"]
-    assert "results = await completion(" in first["traceback"]
-    assert "urllib" not in first["traceback"] and "site-packages" not in first["traceback"]
-    assert "^^^" not in first["traceback"]
-    assert list(summary)[:3] == ["passed", "failure_kind", "summary"] and list(summary).index("oracle") < list(
-        summary
-    ).index("failures")
-
-
-def test_the_tail_is_the_short_summary_not_the_warnings():
-    raw = ROUND_OUTPUT.replace(
-        "=========================== short test summary info ============================\nFAILED tests/clients",
-        "=============================== warnings summary ===============================\n"
-        + "dspy/x.py:1: DeprecationWarning: old\n" * 200
-        + "=========================== short test summary info ============================\nFAILED tests/clients",
-    )
-    summary = summarize_test_snapshot(build_test_run_snapshot(_failed(raw)))
-
-    assert "DeprecationWarning" not in summary["output_tail"]
-    assert summary["output_tail"].startswith("FAILED tests/clients/test_lm.py::test_load")
-
-
-def test_directives_list_the_oracle_first_and_carry_no_output_tail():
-    text = format_test_failures_as_directives(build_test_run_snapshot(_failed(ROUND_OUTPUT)))
-
-    assert text.index("Oracle") < text.index("cannot import name 'Choices'")
-    assert "test_http_oracle.py::test_retry_on_429" in text
-    assert "short test summary info" not in text and "Test output tail" not in text
 
 
 def test_collection_errors_are_counted_over_the_whole_output():

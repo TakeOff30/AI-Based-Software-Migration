@@ -46,30 +46,17 @@ def environment(tmp_path, monkeypatch) -> LocalInterpreter:
     return LocalInterpreter(sys.executable)
 
 
-def test_the_import_root_comes_from_the_installed_distribution_not_the_name(environment, tmp_path):
-    inspection = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work")
-
-    [surface] = inspection.surfaces
-    assert surface.import_roots == ["any_llm"]
-    assert surface.installed_version == "1.12.1"
-
-
-def test_the_surface_lists_functions_with_signatures_classes_and_exceptions(environment, tmp_path):
+def test_the_surface_comes_from_the_installed_distribution_not_the_name(environment, tmp_path):
     [surface] = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work").surfaces
 
+    assert surface.import_roots == ["any_llm"]
+    assert surface.installed_version == "1.12.1"
     assert surface.kinds["any_llm"] == "module"
     assert surface.kinds["any_llm.completion"] == "function"
     assert surface.signatures["any_llm.completion"].startswith("(model: str, messages: list, *, provider")
     assert surface.kinds["any_llm.AnyLLM"] == "class"
     assert surface.kinds["any_llm.AnyLLM.create"] == "function"
     assert surface.kinds["any_llm.ProviderError"] == "exception"
-
-
-def test_the_distribution_files_are_copied_out_for_reading(environment, tmp_path):
-    inspection = inspect_target_libraries(environment, {"any-llm-sdk": "1.12.1"}, tmp_path / "work")
-
-    assert (inspection.packages_dir / "any_llm" / "api.py").read_text(encoding="utf-8").startswith("def completion")
-    assert (inspection.packages_dir / "any_llm_sdk-1.12.1.dist-info" / "METADATA").is_file()
 
 
 def test_a_target_that_is_not_installed_is_reported(environment, tmp_path):

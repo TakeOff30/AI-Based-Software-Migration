@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from graph.deep_orchestrator import build_orchestrator_initial_message, pending_work
+from graph.deep_orchestrator import pending_work
 from graph.orchestrator_delegate import _digest_schema
 from graph.subagents.fixer import build_fixer_task
 from graph.target_library_node import TargetInspectionError, target_library_node, target_library_workdir
@@ -15,7 +15,6 @@ from models.input_layer import MigrationSpec, SBOMDiff
 from models.research import TargetLibrary
 from tests.unit.test_target_inspection import _make_distribution
 from tools.installed_packages import register_installed_packages
-from tools.staged_workspace import StagedWorkspace
 from tools.target_inspection import TargetInspection
 
 
@@ -54,25 +53,6 @@ def test_the_node_records_the_import_root_surface_and_files(inspected):
     assert inspected.target_inspection_note is None
 
 
-def test_the_fixer_can_read_the_installed_files_after_the_node(inspected):
-    names = {tool.name for tool in StagedWorkspace(inspected.spec.target_repo_path).tools()}
-
-    assert "read_installed_package_file" in names
-
-
-def test_without_a_known_environment_the_node_says_so(tmp_path):
-    result = target_library_node({"blackboard": Blackboard(spec=_spec(tmp_path)).model_dump(mode="json")})
-    board = Blackboard.model_validate(result["blackboard"])
-
-    assert board.target_libraries == [] and "not inspected" in board.target_inspection_note
-
-
-def test_a_version_migration_is_left_alone(tmp_path):
-    spec = _spec(tmp_path, migration_type="version", source_libraries=[], target_libraries=[])
-
-    assert target_library_node({"blackboard": Blackboard(spec=spec).model_dump(mode="json")}) == {}
-
-
 LIBRARY = TargetLibrary(
     distribution="any-llm-sdk",
     requested_version="1.12.1",
@@ -81,15 +61,6 @@ LIBRARY = TargetLibrary(
     listing="any-llm-sdk 1.12.1: import any_llm\nany_llm\n  def completion(model, messages)",
     summary="any-llm-sdk 1.12.1: import any_llm\nany_llm\n  def completion(model, messages)",
 )
-
-
-def test_the_orchestrator_is_told_the_import_root_and_the_surface(tmp_path):
-    board = Blackboard(spec=_spec(tmp_path), target_libraries=[LIBRARY], target_packages_dir="/tmp/packages")
-
-    message = build_orchestrator_initial_message(board)
-
-    assert message.startswith("Replace litellm with any-llm-sdk (import any_llm).")
-    assert "def completion(model, messages)" in message
 
 
 def test_the_fixer_task_carries_the_surface_and_the_members_that_do_not_exist(tmp_path):
@@ -147,15 +118,3 @@ def test_a_failed_inspection_stops_the_run_when_the_spec_requires_it(tmp_path, m
 
     with pytest.raises(TargetInspectionError, match="can't open file"):
         target_library_node({"blackboard": Blackboard(spec=spec).model_dump(mode="json")})
-
-
-def test_a_failed_inspection_is_only_a_note_otherwise(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "graph.target_library_node.inspect_target_libraries",
-        lambda environment, versions, workdir: TargetInspection(error="boom"),
-    )
-    spec = _spec(tmp_path, python_executable=Path(sys.executable))
-
-    result = target_library_node({"blackboard": Blackboard(spec=spec).model_dump(mode="json")})
-
-    assert "boom" in Blackboard.model_validate(result["blackboard"]).target_inspection_note

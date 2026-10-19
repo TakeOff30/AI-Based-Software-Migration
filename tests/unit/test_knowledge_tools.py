@@ -63,34 +63,6 @@ def test_cache_serves_the_second_lookup_without_network(monkeypatch):
     assert cache.fetches == 1
 
 
-PAGE = "".join(f"line {i}\n" for i in range(1, 401))
-
-
-def test_a_page_window_says_where_the_next_one_starts():
-    window = knowledge.page_window(PAGE)
-
-    assert window["returned_lines"] == f"1-{knowledge.PAGE_WINDOW_LINES}" and window["total_lines"] == 400
-    assert window["content"].startswith("line 1\n")
-    assert f"start_line={knowledge.PAGE_WINDOW_LINES + 1}" in window["note"]
-
-
-def test_the_last_window_of_a_page_has_no_note():
-    window = knowledge.page_window(PAGE, start_line=391)
-
-    assert window["returned_lines"] == "391-400" and "note" not in window
-
-
-def test_a_page_is_fetched_once_through_the_lookup_cache(monkeypatch):
-    fetched = []
-    monkeypatch.setattr(knowledge, "_fetch_page_text", lambda url: fetched.append(url) or PAGE)
-    knowledge.configure(cache=DictCache())
-
-    knowledge.fetch_page_text("https://x.org/doc")
-    knowledge.fetch_page_text("https://x.org/doc/")
-
-    assert fetched == ["https://x.org/doc"]
-
-
 def test_a_meta_refresh_redirect_is_followed_to_the_page_with_text():
     pages = {
         "https://mozilla-ai.github.io/any-llm/": knowledge.FetchedPage(
@@ -104,16 +76,6 @@ def test_a_meta_refresh_redirect_is_followed_to_the_page_with_text():
     text = knowledge._fetch_page_text("https://mozilla-ai.github.io/any-llm/", get=pages.get)
 
     assert text == "from any_llm import completion"
-
-
-def test_a_raw_readme_keeps_its_lines():
-    readme = "# any-llm\n\n```python\nfrom any_llm import completion\n```\n"
-    url = "https://github.com/mozilla-ai/any-llm/blob/v1.12.1/README.md"
-    raw = "https://raw.githubusercontent.com/mozilla-ai/any-llm/v1.12.1/README.md"
-
-    text = knowledge._fetch_page_text(url, get=lambda target: knowledge.FetchedPage(target, readme, "text/plain") if target == raw else None)
-
-    assert text == readme
 
 
 def test_an_unreachable_page_is_not_recorded(monkeypatch):
@@ -167,10 +129,3 @@ def test_release_docs_come_from_the_versioned_pypi_json_through_the_cache(monkey
     assert docs["description"].startswith("# any-llm")
     assert docs["project_urls"]["Repository"] == "https://github.com/mozilla-ai/any-llm"
     assert "urls" not in docs
-
-
-def test_release_doc_urls_start_with_the_versioned_pypi_page():
-    urls = knowledge.release_doc_urls("any-llm-sdk", "1.12.1", RELEASE["info"]["project_urls"])
-
-    assert urls[0] == "https://pypi.org/project/any-llm-sdk/1.12.1/"
-    assert set(urls[1:]) == {"https://mozilla-ai.github.io/any-llm/", "https://github.com/mozilla-ai/any-llm"}

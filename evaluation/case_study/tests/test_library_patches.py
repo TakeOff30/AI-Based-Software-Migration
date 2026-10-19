@@ -62,7 +62,7 @@ def test_aliases_submodules_setattr_and_sys_modules_are_listed(tmp_path):
     ]
 
 
-def test_reads_calls_other_libraries_and_local_objects_are_not_patches(tmp_path):
+def test_reads_calls_other_libraries_local_objects_and_unparsable_files_are_not_patches(tmp_path):
     code = (
         "import any_llm\nimport openai\n"
         "client = any_llm.AnyLLM.create('openai')\n"
@@ -71,7 +71,7 @@ def test_reads_calls_other_libraries_and_local_objects_are_not_patches(tmp_path)
         "result = any_llm.completion(model='m', messages=[])\n"
         "result.extra = 1\n"
     )
-    source, target = _trees(tmp_path, {"pkg/a.py": code})
+    source, target = _trees(tmp_path, {"pkg/a.py": code, "pkg/broken.py": "import any_llm\nany_llm.x = (\n"})
 
     assert target_library_patches(source, target, ["pkg"], ["any_llm"]) == []
 
@@ -83,12 +83,6 @@ def test_tests_out_of_scope_files_and_patches_already_there_are_left_out(tmp_pat
         {"pkg/old.py": patch, "pkg/tests/test_a.py": patch, "tests/conftest.py": patch, "other/b.py": patch},
         before={"pkg/old.py": patch},
     )
-
-    assert target_library_patches(source, target, ["pkg"], ["any_llm"]) == []
-
-
-def test_a_file_that_no_longer_parses_is_skipped(tmp_path):
-    source, target = _trees(tmp_path, {"pkg/a.py": "import any_llm\nany_llm.x = (\n"})
 
     assert target_library_patches(source, target, ["pkg"], ["any_llm"]) == []
 
@@ -120,6 +114,7 @@ def test_a_java_class_put_in_the_target_library_package_is_listed(tmp_path):
         "dolphinscheduler-common/src/main/java/com/google/gson/internal/$Gson$Types.java": shadow,
         "dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java": own,
         "dolphinscheduler-common/src/test/java/com/google/gson/FakeGson.java": "package com.google.gson;\nclass FakeGson {}\n",
+        "dolphinscheduler-common/src/main/java/com/google/gsonx/A.java": "package com.google.gsonx;\nclass A {}\n",
     })
 
     patches = target_library_patches(source, target, ["dolphinscheduler-common"], ["com.google.gson"], ecosystem="maven")
@@ -128,9 +123,3 @@ def test_a_java_class_put_in_the_target_library_package_is_listed(tmp_path):
         "dolphinscheduler-common/src/main/java/com/google/gson/internal/$Gson$Types.java", 2,
         "com.google.gson.internal.$Gson$Types", "package",
     )]
-
-
-def test_a_java_package_that_only_shares_a_prefix_is_not_the_library(tmp_path):
-    source, target = _trees(tmp_path, {"m/src/main/java/com/google/gsonx/A.java": "package com.google.gsonx;\nclass A {}\n"})
-
-    assert target_library_patches(source, target, ["m"], ["com.google.gson"], ecosystem="maven") == []

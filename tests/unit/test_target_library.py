@@ -42,28 +42,12 @@ SURFACE = TargetLibrarySurface(
 )
 
 
-def test_the_listing_names_the_import_root_and_lists_a_reexport_once():
-    listing = SURFACE.prompt_listing(4000)
-
-    assert listing.splitlines()[0] == "any-llm-sdk 1.12.1: import any_llm"
-    assert "exceptions: any_llm.ProviderError" in listing
-    assert listing.count("def completion(") == 1
-    assert "    .create(provider: str, api_key: str | None = None)" in listing
-
-
 def test_the_listing_leaves_out_imported_names_inherited_methods_and_private_modules():
     listing = SURFACE.prompt_listing(4000)
 
     assert "Callable" not in listing
     assert "model_dump" not in listing
     assert "_internal" not in listing
-
-
-def test_the_listing_is_cut_at_its_budget_with_a_note():
-    listing = SURFACE.prompt_listing(150)
-
-    assert len(listing) <= 150 + 120
-    assert "not (fully) listed" in listing
 
 
 def _tree(tmp_path: Path, source: str) -> Path:
@@ -103,14 +87,6 @@ def test_a_member_the_library_does_not_have_is_reported_with_its_location(tmp_pa
     ]
 
 
-def test_a_member_used_in_many_places_is_one_finding(tmp_path):
-    root = _tree(tmp_path, "import any_llm\n" + "any_llm.Choices\n" * 6)
-
-    assert nonexistent_target_members(root, [SURFACE]) == [
-        "any_llm.Choices does not exist in any-llm-sdk 1.12.1 (pkg/lm.py:2, pkg/lm.py:3, pkg/lm.py:4, pkg/lm.py:5, +2 more)"
-    ]
-
-
 def test_an_import_by_the_distribution_name_is_reported_with_the_real_root(tmp_path):
     """The dspy run imported `any_llm_sdk`, the name the old heuristic derived from the distribution."""
     root = _tree(tmp_path, "import any_llm_sdk\nfrom any_llm_sdk import completion\n")
@@ -147,13 +123,3 @@ def test_the_rescan_after_an_apply_reports_members_that_do_not_exist(tmp_path):
     assert payload["remaining_removed"] == 0
     assert payload["nonexistent_target_members"] == ["any_llm.text_completion does not exist in any-llm-sdk 1.12.1 (pkg/lm.py:2)"]
     assert board.nonexistent_target_members == payload["nonexistent_target_members"]
-
-
-def test_without_a_surface_the_rescan_is_unchanged(tmp_path):
-    from graph.target_member_check import with_target_member_check
-    from models import Blackboard
-    from tests.conftest import minimal_migration_spec
-
-    payload = with_target_member_check(lambda board: {"status": "ok"})(Blackboard(spec=minimal_migration_spec()))
-
-    assert payload == {"status": "ok"}

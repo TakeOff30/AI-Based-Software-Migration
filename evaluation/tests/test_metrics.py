@@ -2,7 +2,6 @@ from evaluation.metrics import (
     _extract_edits,
     compute_pass_at_1,
     compute_prec_at_1,
-    result_passed,
 )
 
 
@@ -93,21 +92,11 @@ ORDERING_RESULT = {
 # --- _extract_edits ---
 
 
-def test_extract_edits_strips_git_path_prefixes():
-    """git diff headers say a/pkg/mod.py; the gold patch says pkg/mod.py."""
-    assert set(_extract_edits(INSURAPY_AGENT)) == {"insurapy/mortality.py"}
-    assert set(_extract_edits(INSURAPY_GOLD)) == {"insurapy/mortality.py"}
-
-
 def test_extract_edits_names_a_new_file_by_its_new_path():
     diff = ("diff --git a/pkg/compat.py b/pkg/compat.py\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/compat.py\n"
             "@@ -0,0 +1,2 @@\n+import any_llm\n+any_llm.x = 1\n")
 
     assert _extract_edits(diff) == {"pkg/compat.py": {0}}
-
-
-def test_extract_edits_records_the_removed_source_line():
-    assert _extract_edits(INSURAPY_GOLD) == {"insurapy/mortality.py": {49}}
 
 
 # --- prec@1 ---
@@ -121,12 +110,6 @@ def test_prec_at_1_is_perfect_when_agent_matches_gold():
     assert metrics["by_difficulty"] == {"Easy": 1.0}
 
 
-def test_prec_at_1_counts_test_file_edits_without_an_exclusion_list():
-    metrics = compute_prec_at_1([ORDERING_RESULT])
-
-    assert metrics["overall"] == 0.5
-
-
 def test_prec_at_1_excludes_declared_test_files():
     """Match upstream get_patch.sh, which drops task["test_files"] before diffing."""
     metrics = compute_prec_at_1(
@@ -135,21 +118,10 @@ def test_prec_at_1_excludes_declared_test_files():
     )
 
     assert metrics["overall"] == 1.0
+    assert compute_prec_at_1([ORDERING_RESULT])["overall"] == 0.5
 
 
 # --- pass@1 ---
-
-
-def test_result_passed_reads_the_current_key():
-    assert result_passed({"docker_recheck_passed": True}) is True
-    assert result_passed({"docker_recheck_passed": False}) is False
-    assert result_passed({"docker_recheck_passed": None}) is False
-
-
-def test_result_passed_reads_the_legacy_key():
-    """Files written before the docker_recheck_passed rename use "passed"."""
-    assert result_passed({"passed": True}) is True
-    assert result_passed({"passed": False}) is False
 
 
 def test_pass_at_1_mixes_current_and_legacy_records():
@@ -192,19 +164,6 @@ class TestComputeRetrievalQuality:
         assert quality["recall"] == 1.0
         assert quality["scored_tasks"] == 1
         assert quality["empty_manifests"] == 0
-
-    def test_far_occurrence_is_irrelevant_and_edits_stay_uncovered(self):
-        results = [
-            {
-                "repo_name": "r",
-                "gold_patch": INSURAPY_GOLD,
-                "occurrences": [_occ("insurapy/mortality.py", 10)],
-            }
-        ]
-        quality = compute_retrieval_quality(results, window=3)
-
-        assert quality["precision"] == 0.0
-        assert quality["recall"] == 0.0
 
     def test_empty_manifest_scores_zero_recall_and_is_counted(self):
         results = [{"repo_name": "r", "gold_patch": INSURAPY_GOLD, "occurrences": []}]

@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import json
 
+import httpx
+import ollama
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from openrouter import errors as openrouter_errors
 
-from utils.agent_middleware import RepeatedFailingCallGuard
+from models import Blackboard
+from tests.conftest import minimal_migration_spec
+from utils.agent_middleware import RepeatedFailingCallGuard, is_retryable_model_error
+from utils.budget_tracker import BudgetExceeded, BudgetLimits
 
 EDIT = {"file_path": "auth.py", "old_string": '\\"\\"\\"Get', "new_string": '"""Get'}
 FAILED = json.dumps({"status": "error", "reason": "old_string_not_found"})
@@ -54,20 +61,19 @@ def test_the_loop_ends_when_a_blocked_call_is_sent_again():
     assert isinstance(update["messages"][-1], AIMessage) and update["messages"][-1].content.startswith("Stopped")
 
 
-def test_a_call_that_failed_fewer_times_or_succeeded_goes_ahead():
+@pytest.mark.parametrize(
+    "results, next_args",
+    [
+        pytest.param([FAILED, FAILED, json.dumps({"status": "success"})], EDIT, id="last-attempt-succeeded"),
+        pytest.param([FAILED] * 3, {**EDIT, "old_string": '"""Get'}, id="different-call"),
+    ],
+)
+def test_a_call_that_did_not_fail_three_times_in_a_row_goes_ahead(results, next_args):
     history = [HumanMessage(content="task")]
-    history += _attempt(0, EDIT, FAILED) + _attempt(1, EDIT, FAILED)
-    history += _attempt(2, EDIT, json.dumps({"status": "success"}))
+    for n, result in enumerate(results):
+        history += _attempt(n, EDIT, result)
 
-    assert _after_model(history + [_next_call(EDIT)]) is None
-
-
-def test_a_different_call_after_failures_goes_ahead():
-    history = [HumanMessage(content="task")]
-    for n in range(3):
-        history += _attempt(n, EDIT, FAILED)
-
-    assert _after_model(history + [_next_call({**EDIT, "old_string": '"""Get'})]) is None
+    assert _after_model(history + [_next_call(next_args)]) is None
 
 
 def test_the_guard_ends_a_real_agent_loop():
@@ -99,26 +105,30 @@ def test_the_guard_ends_a_real_agent_loop():
     assert result["messages"][-1].content.startswith("Stopped")
 
 
-def test_transient_model_errors_are_retryable_and_budget_stops_are_not():
-    import httpx
-    import ollama
+def _openrouter_response(status: int) -> httpx.Response:
+    return httpx.Response(status, request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"))
 
-    from utils.agent_middleware import is_retryable_model_error
-    from utils.budget_tracker import BudgetExceeded, BudgetLimits
-    from models import Blackboard
-    from tests.conftest import minimal_migration_spec
 
-    assert is_retryable_model_error(httpx.ReadTimeout("timed out"))
-    assert is_retryable_model_error(ollama.ResponseError("busy", 503))
-    assert is_retryable_model_error(ollama.ResponseError("slow down", 429))
-    assert not is_retryable_model_error(ollama.ResponseError("bad request", 400))
-    assert not is_retryable_model_error(ValueError("bad tool args"))
-    board = Blackboard(spec=minimal_migration_spec())
-    assert not is_retryable_model_error(BudgetExceeded("llm_calls", limits=BudgetLimits(), board=board))
+@pytest.mark.parametrize(
+    "error, retryable",
+    [
+        (httpx.ReadTimeout("timed out"), True),
+        (ollama.ResponseError("busy", 503), True),
+        (ollama.ResponseError("slow down", 429), True),
+        (ollama.ResponseError("Internal Server Error (ref: 6006b831)", -1), True),
+        (openrouter_errors.OpenRouterError("busy", _openrouter_response(429)), True),
+        (openrouter_errors.NoResponseError("no response"), True),
+        (ollama.ResponseError("bad request", 400), False),
+        (openrouter_errors.OpenRouterError("bad", _openrouter_response(400)), False),
+        (ValueError("bad tool args"), False),
+        (BudgetExceeded("llm_calls", limits=BudgetLimits(), board=Blackboard(spec=minimal_migration_spec())), False),
+    ],
+)
+def test_transient_model_errors_are_retryable_and_budget_stops_are_not(error, retryable):
+    assert is_retryable_model_error(error) is retryable
 
 
 def test_a_model_call_that_times_out_is_retried_and_a_lasting_failure_ends_the_loop_quietly():
-    import httpx
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
@@ -143,14 +153,10 @@ def test_a_model_call_that_times_out_is_retried_and_a_lasting_failure_ends_the_l
 
 
 def test_a_budget_stop_inside_a_model_call_is_not_turned_into_a_reply():
-    import pytest
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-    from models import Blackboard
-    from tests.conftest import minimal_migration_spec
     from utils.agent_middleware import TransientModelRetry
-    from utils.budget_tracker import BudgetExceeded, BudgetLimits
 
     board = Blackboard(spec=minimal_migration_spec())
 
@@ -163,18 +169,8 @@ def test_a_budget_stop_inside_a_model_call_is_not_turned_into_a_reply():
         agent.invoke({"messages": [HumanMessage(content="task")]})
 
 
-def test_an_ollama_internal_server_error_without_status_is_retryable():
-    import ollama
-
-    from utils.agent_middleware import is_retryable_model_error
-
-    assert is_retryable_model_error(ollama.ResponseError("Internal Server Error (ref: 6006b831)", -1))
-
-
 def test_the_orchestrator_raises_once_retries_are_exhausted():
     """A provider that stays down must fail the run, not end it as a pipeline decision."""
-    import httpx
-    import pytest
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
@@ -190,19 +186,7 @@ def test_the_orchestrator_raises_once_retries_are_exhausted():
         agent.invoke({"messages": [HumanMessage(content="task")]})
 
 
-def test_openrouter_sdk_failures_are_retryable():
-    import httpx
-    from openrouter import errors
-
-    from utils.agent_middleware import is_retryable_model_error
-
-    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
-    assert is_retryable_model_error(errors.OpenRouterError("busy", httpx.Response(429, request=request)))
-    assert is_retryable_model_error(errors.NoResponseError("no response"))
-    assert not is_retryable_model_error(errors.OpenRouterError("bad", httpx.Response(400, request=request)))
-
-
-def test_a_reply_the_provider_marks_as_error_is_retried():
+def test_a_reply_the_provider_marks_as_error_is_retried_and_a_lasting_one_ends_the_loop_with_its_reason():
     """OpenRouter answered failed Gemini calls with an empty message and finish_reason 'error'."""
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -210,56 +194,14 @@ def test_a_reply_the_provider_marks_as_error_is_retried():
     from utils.agent_middleware import TransientModelRetry
 
     failed = AIMessage(content="", response_metadata={"finish_reason": "error"})
-    model = GenericFakeChatModel(messages=iter([failed, AIMessage(content="done")]))
-    agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
 
-    assert agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content == "done"
+    def run(replies):
+        agent = create_agent(model=GenericFakeChatModel(messages=iter(replies)), tools=[],
+                             middleware=[TransientModelRetry(initial_delay=0)])
+        return agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content
 
-
-def test_a_provider_error_reply_that_persists_ends_the_loop_with_its_reason():
-    from langchain.agents import create_agent
-    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-
-    from utils.agent_middleware import TransientModelRetry
-
-    failed = AIMessage(content="", response_metadata={"finish_reason": "error"})
-    model = GenericFakeChatModel(messages=iter([failed] * 3))
-    agent = create_agent(model=model, tools=[], middleware=[TransientModelRetry(initial_delay=0)])
-
-    assert "finish_reason 'error'" in agent.invoke({"messages": [HumanMessage(content="task")]})["messages"][-1].content
-
-
-def test_the_model_is_offered_only_the_allowed_tools():
-    """Gemini sent malformed calls in 7 of 8 orchestrator turns while the unused Deep Agents
-    tools (filesystem, execute, task, write_todos) were offered; 0 of 8 with only the run_* tools."""
-    from langchain.agents import create_agent
-    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-    from langchain_core.tools import tool
-
-    from utils.agent_middleware import OfferedTools
-
-    offered: list[list[str]] = []
-
-    class Recorder(GenericFakeChatModel):
-        def bind_tools(self, tools, **kwargs):
-            offered.append([getattr(t, "name", None) or t["function"]["name"] for t in tools])
-            return self
-
-    @tool
-    def run_fixer(orchestrator_instructions: str) -> str:
-        """Run the fixer."""
-        return "ok"
-
-    @tool
-    def ls(path: str) -> str:
-        """List files."""
-        return ""
-
-    agent = create_agent(model=Recorder(messages=iter([AIMessage(content="done")])), tools=[run_fixer, ls],
-                         middleware=[OfferedTools({"run_fixer"})])
-    agent.invoke({"messages": [HumanMessage(content="task")]})
-
-    assert offered == [["run_fixer"]]
+    assert run([failed, AIMessage(content="done")]) == "done"
+    assert "finish_reason 'error'" in run([failed] * 3)
 
 
 def test_a_read_only_call_made_before_is_not_run_again_even_when_it_succeeded():

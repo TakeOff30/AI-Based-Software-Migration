@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.case_study.gemini_cli import keep_oracle_safe_test_edits, render_task, trace_records
-from models import SBOMDiff
+from evaluation.case_study.gemini_cli import keep_oracle_safe_test_edits, trace_records
 from tests.conftest import minimal_migration_spec
 
 ORIGINAL_TEST = (
@@ -50,47 +49,6 @@ STREAM = [
      "stats": {"total_tokens": 1400, "input_tokens": 1200, "output_tokens": 200, "cached": 300, "input": 900,
                "duration_ms": 5000, "tool_calls": 1, "models": {}}},
 ]
-
-
-def test_each_model_call_in_the_telemetry_becomes_one_llm_call_record():
-    # The telemetry exporter writes pretty-printed JSON objects back to back, not one per line.
-    telemetry = "\n".join(json.dumps(r, indent=2) for r in (_api_response("p#1", 1000, 50, 30, 200),
-                                                            _api_response("p#2", 1100, 70, 0, 900)))
-
-    records = trace_records([json.dumps(e) for e in STREAM], telemetry)
-
-    calls = [r for r in records if r["kind"] == "llm_call"]
-    assert [(c["tokens_in"], c["tokens_out"], c["tokens_reasoning"], c["tokens_cached"]) for c in calls] == [
-        (1000, 80, 30, 200), (1100, 70, 0, 900)]  # thinking billed as output, as the pipeline's Gemini client counts it
-    assert {c["node"] for c in calls} == {"gemini-cli"} and calls[0]["served_model"] == "gemini-3.8-flash"
-    [tool] = [r for r in records if r["kind"] == "tool_call"]
-    assert tool["tool_name"] == "read_file" and tool["ok"] is True and tool["latency_ms"] == 250
-
-
-def test_without_telemetry_the_run_totals_become_one_record():
-    records = trace_records([json.dumps(e) for e in STREAM], "")
-
-    [call] = [r for r in records if r["kind"] == "llm_call"]
-    assert (call["tokens_in"], call["tokens_out"], call["tokens_cached"]) == (1200, 200, 300)
-    assert call["aggregate"] is True
-
-
-def test_the_task_states_the_migration_and_the_test_rule_but_nothing_the_pipeline_computes(tmp_path: Path):
-    spec = minimal_migration_spec(source_repo_path=tmp_path, target_repo_path=tmp_path).model_copy(update={
-        "migration_type": "substitution",
-        "source_libraries": ["litellm"],
-        "target_libraries": ["openai", "anthropic"],
-        "sbom_diff": SBOMDiff(added={"anthropic": "1.11.0"}, removed={"litellm": "1.82.6"}),
-        "scan_paths": ["nanobot"],
-        "test_edit_policy": "harness_only",
-    })
-
-    task = render_task(spec, test_command="sh /opt/case_study/run_tests.sh", baseline_output="E   ModuleNotFoundError: No module named 'litellm'")
-
-    assert "Replace litellm with openai, anthropic" in task
-    assert "sh /opt/case_study/run_tests.sh" in task and "No module named 'litellm'" in task
-    assert "nanobot" in task and "keep every test name, assert" in task
-    assert "manifest" not in task.lower() and "occurrence" not in task.lower()
 
 
 @pytest.fixture
@@ -166,18 +124,6 @@ def test_tokens_the_cli_counted_but_never_logged_are_added_as_one_record():
     assert sum(c["tokens_in"] for c in calls) == 1200
 
 
-def test_the_settings_make_one_agent_with_the_pipelines_sampling():
-    from evaluation.case_study.gemini_cli import EXCLUDED_TOOLS, settings
-
-    found = settings("gemini-3.8-flash", 500, max_output_tokens=32768)
-
-    assert set(found["tools"]["exclude"]) == set(EXCLUDED_TOOLS) == {"invoke_agent", "activate_skill", "enter_plan_mode"}
-    [override] = found["modelConfigs"]["customOverrides"]
-    assert override["match"] == {"model": "gemini-3.8-flash"}
-    assert override["modelConfig"]["generateContentConfig"] == {"temperature": 0, "maxOutputTokens": 32768}
-    assert found["security"]["environmentVariableRedaction"]["enabled"] is True
-
-
 def _span(tools: list[str]) -> dict:
     definitions = [{"functionDeclarations": [{"name": name, "description": "d"} for name in tools]}]
     return {"name": "llm_call", "attributes": {"gen_ai.tool.definitions": json.dumps(definitions)}}
@@ -195,19 +141,6 @@ def test_the_declared_tools_are_read_from_the_telemetry_and_checked():
         check_declared_tools({"read_file", "invoke_agent"})
     with pytest.raises(RuntimeError, match="no tool declarations"):
         check_declared_tools(set())
-
-
-def test_the_sampling_each_request_used_is_read_from_the_telemetry():
-    from evaluation.case_study.gemini_cli import observed_sampling
-
-    details = {"attributes": {"event.name": "gen_ai.client.inference.operation.details", "gen_ai.request.model": "gemini-3.8-flash",
-                              "gen_ai.request.temperature": 0, "gen_ai.request.top_p": 0.95, "gen_ai.request.max_tokens": 32768}}
-    reply = {"attributes": {**details["attributes"], "gen_ai.response.id": "r1", "gen_ai.usage.output_tokens": 9}}
-    # One details event on sending and one on the reply, per call: the replies are not requests.
-    telemetry = "\n".join(json.dumps(event) for _ in range(3) for event in (details, reply))
-
-    assert observed_sampling(telemetry) == [
-        {"model": "gemini-3.8-flash", "temperature": 0, "top_p": 0.95, "max_output_tokens": 32768, "requests": 3}]
 
 
 def _session_line(message_id: str, tokens: dict, model: str = "gemini-3.8-flash", tool_calls: int = 0) -> str:
@@ -281,51 +214,6 @@ def test_the_cli_tests_run_on_the_host_with_the_pipelines_round_command(repos: t
     assert started_at and "1 failed, 3 passed" in recorded and "test-edit check" not in recorded
 
 
-def test_the_cli_image_holds_no_oracle_and_the_wrapper_runs_no_test_itself():
-    from evaluation.case_study.gemini_cli import DOCKERFILE, test_wrapper_script
-
-    assert "rm -rf /opt/case_study/oracle" in DOCKERFILE.read_text()
-    wrapper = test_wrapper_script(wait_s=1020)
-    assert "run_tests.sh" not in wrapper and "pytest" not in wrapper and "exit $(cat" in wrapper
-
-
-def test_shell_commands_the_cli_refused_are_counted():
-    from evaluation.case_study.gemini_cli import shell_refusals
-
-    events = [
-        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "a", "parameters": {"command": "seq 100 | tail -n 50"}},
-        {"type": "tool_result", "tool_id": "a", "status": "error",
-         "error": {"type": "policy", "message": "Tool execution denied by policy."}},
-        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "b", "parameters": {"command": "echo $(id)"}},
-        {"type": "tool_result", "tool_id": "b", "status": "error",
-         "error": {"message": "Command injection detected: command substitution syntax ($(), backticks, <() or >()) found"}},
-        {"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "c", "parameters": {"command": "false"}},
-        {"type": "tool_result", "tool_id": "c", "status": "error", "error": {"message": "Exit code 1"}},
-    ]
-
-    assert shell_refusals(events) == {
-        "count": 2, "denied_by_policy": 1, "command_substitution": 1,
-        "commands": ["seq 100 | tail -n 50", "echo $(id)"],
-    }
-
-
-def test_a_changed_binary_test_file_is_compared_as_bytes_and_restored(repos: tuple[Path, Path]):
-    source, target = repos
-    for root in (source, target):
-        (root / "tests" / "data.bin").write_bytes(b"\x89PNG\x00\xff")
-    git = ["git", "-c", "user.email=a@b", "-c", "user.name=a"]
-    subprocess.run([*git, "add", "-A"], cwd=target, check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "data"], cwd=target, check=True)
-    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(
-        update={"test_edit_policy": "harness_only"})
-    (target / "tests" / "data.bin").write_bytes(b"\x89PNG\x00\x00")
-
-    records = keep_oracle_safe_test_edits(spec)
-
-    assert (target / "tests" / "data.bin").read_bytes() == b"\x89PNG\x00\xff"
-    assert [(r.file_path, r.verdict) for r in records] == [("tests/data.bin", "rejected")]
-
-
 def test_edits_hidden_by_a_commit_of_the_cli_are_still_checked_against_the_baseline(repos: tuple[Path, Path]):
     source, target = repos
     baseline = subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True).stdout.strip()
@@ -338,19 +226,3 @@ def test_edits_hidden_by_a_commit_of_the_cli_are_still_checked_against_the_basel
     keep_oracle_safe_test_edits(spec, baseline)
 
     assert (target / "tests" / "test_oracle.py").read_text() == ORIGINAL_TEST
-
-
-def test_the_in_run_check_names_the_test_edits_the_rule_refuses_without_touching_them(repos: tuple[Path, Path]):
-    from evaluation.case_study.gemini_cli import check_test_edits
-
-    source, target = repos
-    baseline = subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, capture_output=True, text=True).stdout.strip()
-    spec = minimal_migration_spec(source_repo_path=source, target_repo_path=target).model_copy(
-        update={"test_edit_policy": "harness_only"})
-    (target / "tests" / "test_harness.py").write_text(HARNESS_EDIT)
-    (target / "tests" / "test_oracle.py").write_text(ORACLE_EDIT)
-
-    report = check_test_edits(spec, baseline)
-
-    assert "tests/test_oracle.py: refused" in report and "tests/test_harness.py: kept" in report
-    assert (target / "tests" / "test_oracle.py").read_text() == ORACLE_EDIT

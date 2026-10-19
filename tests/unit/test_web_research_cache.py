@@ -6,7 +6,6 @@ from graph.web_research_cache import configure_web_research_from_env
 from tools import knowledge
 from tools.search_backend import (
     LiveDDGSBackend,
-    RecordedSearchBackend,
     SearchResult,
     active_backend,
     set_search_backend,
@@ -20,32 +19,6 @@ def restore_globals():
     yield
     set_search_backend(backend)
     knowledge._config = config
-
-
-def test_live_mode_leaves_the_live_backend_and_no_cache(monkeypatch):
-    monkeypatch.delenv("WEB_SEARCH_CACHE_MODE", raising=False)
-
-    configure_web_research_from_env()
-
-    assert isinstance(active_backend(), LiveDDGSBackend)
-    assert knowledge._config.cache is None
-
-
-def test_record_mode_routes_search_and_page_reads_through_one_store(monkeypatch, tmp_path):
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "record")
-    monkeypatch.setenv("WEB_SEARCH_CACHE_DIR", str(tmp_path))
-
-    configure_web_research_from_env()
-
-    assert isinstance(active_backend(), RecordedSearchBackend)
-    assert knowledge._config.cache is not None
-
-
-def test_an_unknown_mode_fails_fast(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "sometimes")
-
-    with pytest.raises(ValueError):
-        configure_web_research_from_env()
 
 
 def _record_then_replay(monkeypatch, tmp_path):

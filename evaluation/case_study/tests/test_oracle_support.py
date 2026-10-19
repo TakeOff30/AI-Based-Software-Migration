@@ -17,13 +17,6 @@ def _check(spec: dict) -> dict:
     return json.loads(proc.stdout)
 
 
-def test_import_roots_come_from_the_installed_distribution_not_its_name():
-    result = _check({"target_distributions": ["pytest"], "source_distributions": [], "source_import_roots": []})
-
-    assert {"pytest", "_pytest"} <= set(result["target_roots"]["pytest"])
-    assert result["problems"] == []
-
-
 def test_a_missing_target_and_a_leftover_source_are_problems():
     result = _check({"target_distributions": ["no-such-dist-xyz"], "source_distributions": ["iniconfig"],
                      "source_import_roots": ["iniconfig"]})

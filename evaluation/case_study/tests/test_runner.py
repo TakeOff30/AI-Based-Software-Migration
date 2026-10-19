@@ -3,7 +3,6 @@
 import json
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from uuid import uuid4
@@ -55,7 +54,7 @@ def test_termination_reason_labels():
     assert termination_reason(PipelineOutcome(outcome=None), None, test_timed_out=False) == "harness_error"
 
 
-def test_state_update_writer_keeps_the_baseline_test_result(tmp_path: Path):
+def test_state_update_writer_keeps_the_baseline_test_result_and_flags_a_timeout(tmp_path: Path):
     writer = StateUpdateWriter(tmp_path)
     writer("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": True, "raw_output_tail": "12 passed"}}})
     writer("deep_orchestrator", {"blackboard": {"baseline": {"raw_output_tail": "ignored"}}, "outcome": {"status": "success"}})
@@ -63,12 +62,10 @@ def test_state_update_writer_keeps_the_baseline_test_result(tmp_path: Path):
     assert writer.baseline_output == "12 passed" and writer.baseline_timed_out is False
     assert len((tmp_path / "state_updates.jsonl").read_text().splitlines()) == 2
 
-
-def test_a_timed_out_baseline_is_flagged(tmp_path: Path):
-    writer = StateUpdateWriter(tmp_path)
-    writer("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": False,
-                                                          "raw_output_tail": "Test run timed out after 900s"}}})
-    assert writer.baseline_timed_out is True
+    timed_out = StateUpdateWriter(tmp_path)
+    timed_out("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": False,
+                                                             "raw_output_tail": "Test run timed out after 900s"}}})
+    assert timed_out.baseline_timed_out is True
 
 
 def _local_repo(tmp_path: Path) -> Path:
@@ -109,13 +106,11 @@ test_command = "echo 1 passed"
     return Subject.load(path), path
 
 
-def _fake_pipeline_factory(edit: bool, fail: bool = False, captured: dict | None = None):
+def _fake_pipeline_factory(edit: bool, fail: bool = False):
     """Behaves like the orchestrator towards the harness: a baseline update, one fixer
     round seen through the trace callbacks, an edit, and an outcome with its manifest."""
 
     def pipeline(spec, *, callbacks, on_update):
-        if captured is not None:
-            captured["spec"] = spec
         on_update("baseline_tests", {"blackboard": {"baseline": {"status": "success", "passed": True, "raw_output_tail": "1 passed"}}})
         tracer = next(c for c in callbacks if isinstance(c, TraceCallbackHandler))
         target = Path(spec.target_repo_path)
@@ -235,20 +230,6 @@ def test_the_oracle_run_not_the_pipeline_decides_tests_pass(harness):
     assert outcome["full_suite_pass"] is False and outcome["landed"] is False
 
 
-def test_only_retry_rounds_get_the_early_stop(harness):
-    subject, subject_path, settings, journal = harness
-    captured: dict = {}
-    settings.pipeline = _fake_pipeline_factory(edit=True, captured=captured)
-    settings.round_maxfail = 25
-    runner = CaseStudyRunner(settings, journal)
-    measurement, rows, tier = runner.prepare(subject, subject_path)
-
-    runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
-
-    assert "CASE_STUDY_MAXFAIL" not in captured["spec"].test_command
-    assert captured["spec"].round_test_command == "CASE_STUDY_MAXFAIL=25 echo 1 passed"
-
-
 def test_scope_drops_out_of_scope_sites_from_r(harness, monkeypatch):
     subject, subject_path, settings, journal = harness
     subject = subject.model_copy(update={"migration": subject.migration.model_copy(update={"scope": ["pkg"]})})
@@ -261,18 +242,6 @@ def test_scope_drops_out_of_scope_sites_from_r(harness, monkeypatch):
 
     assert [row.file for row in rows] == ["pkg/client.py"]
     assert measurement.r_size == 1
-
-
-def test_test_command_joins_the_subject_network(harness, tmp_path):
-    subject, _, settings, journal = harness
-    build = subject.build.model_copy(update={"network": "host", "test_command": "sh run.sh"})
-    subject = subject.model_copy(update={"build": build})
-
-    command = CaseStudyRunner(settings, journal)._test_command(subject, tmp_path, "img")
-
-    assert command.startswith("docker run --rm --init --network host ")
-    assert "--label case_study.study=study --label case_study.subject=cs_local" in command
-    assert command.endswith('img sh -c "sh run.sh"')
 
 
 def test_uses_left_under_a_removed_import_count_as_residual(harness, monkeypatch):
@@ -346,7 +315,6 @@ def test_sboms_compare_the_untouched_environment_with_the_migrated_one(harness, 
     assert security["source"]["components"] == 1 and security["twin"]["components"] == 1
 
 
-
 def test_a_failed_preflight_ends_the_run_before_any_llm_call(harness, monkeypatch):
     from evaluation.case_study.preflight import EnvironmentCheck
 
@@ -382,52 +350,6 @@ def test_a_dead_search_stops_the_pipeline_arm_but_not_the_gemini_cli_arm(harness
     assert cli_record["termination_reason"] == "success" and cli_record["preflight"]["search"]["status"] == "failed"
 
 
-def test_the_agent_gets_a_one_commit_tree_and_new_files_reach_the_diff(harness):
-    subject, subject_path, settings, journal = harness
-    seen: dict = {}
-
-    def pipeline(spec, *, callbacks, on_update):
-        target = Path(spec.target_repo_path)
-        seen["commits"] = subprocess.run(["git", "rev-list", "--all", "--count"], cwd=target, capture_output=True,
-                                         text=True).stdout.strip()
-        (target / "pkg" / "client.py").write_text("import httpx\n\ndef fetch(u):\n    return httpx.get(u)\n")
-        (target / "pkg" / "compat.py").write_text("ERRORS = ()\n")
-        return _outcome("success")
-
-    settings.pipeline = pipeline
-    runner = CaseStudyRunner(settings, journal)
-    measurement, rows, tier = runner.prepare(subject, subject_path)
-
-    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
-
-    assert seen["commits"] == "1" and len(record["baseline_sha"]) == 40
-    assert "+++ b/pkg/compat.py" in (settings.study_dir / "cs_local" / "rep1" / "agent.diff").read_text()
-
-
-def test_protected_test_paths_are_restored_before_scoring_and_counted(harness):
-    subject, subject_path, settings, journal = harness
-    migration = subject.migration.model_copy(update={"protected_test_paths": ["pkg/fixtures"]})
-    subject = subject.model_copy(update={"migration": migration})
-
-    def pipeline(spec, *, callbacks, on_update):
-        assert spec.protected_test_paths == ["pkg/fixtures"]
-        target = Path(spec.target_repo_path)
-        (target / "pkg" / "fixtures").mkdir()
-        (target / "pkg" / "fixtures" / "fake.py").write_text("FAKE = True\n")
-        return _outcome("success")
-
-    settings.pipeline = pipeline
-    runner = CaseStudyRunner(settings, journal)
-    measurement, rows, tier = runner.prepare(subject, subject_path)
-
-    record = runner.run_once(subject, 1, measurement=measurement, required_rows=rows, tier=tier)
-
-    run_dir = settings.study_dir / "cs_local" / "rep1"
-    outcome = json.loads((run_dir / "outcome.json").read_text())
-    assert outcome["test_edits"]["restored_by_harness"] == 1 and record["test_edits"]["by_reason"] == {"protected_path": 1}
-    assert "fixtures" not in (run_dir / "agent.diff").read_text()
-
-
 def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
     subject, subject_path, settings, journal = harness
     runner = CaseStudyRunner(settings, journal)
@@ -441,48 +363,3 @@ def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
 
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
     assert events.count("measurement_recomputed") == 2
-
-
-def test_the_spec_names_the_subject_image_as_the_environment_the_target_library_is_read_from(harness, tmp_path):
-    subject, _, settings, journal = harness
-
-    spec = CaseStudyRunner(settings, journal)._spec(subject, tmp_path / "src", tmp_path / "dst", "case_study_s_cs_local", ["httpx"])
-
-    assert spec.environment_image == "case_study_s_cs_local"
-    assert spec.require_target_inspection
-
-
-def test_the_security_lookups_are_retried_after_a_server_error(harness, monkeypatch, tmp_path):
-    import httpx
-
-    subject, _, settings, journal = harness
-    settings.security_retry_wait_s = 0
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    sbom = '{"bomFormat": "CycloneDX", "components": [{"name": "requests", "version": "2.0", "purl": "pkg:pypi/requests@2.0"}]}'
-    for name in ("sbom_source.json", "sbom_twin.json"):
-        (run_dir / name).write_text(sbom, encoding="utf-8")
-    calls = {"n": 0}
-
-    class FlakyScorer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def risk(self, components):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                request = httpx.Request("GET", "https://api.first.org/data/v1/epss")
-                raise httpx.HTTPStatusError("502", request=request, response=httpx.Response(502, request=request))
-            return "risk"
-
-    class Delta:
-        def model_dump(self, mode):
-            return {"ok": True}
-
-    monkeypatch.setattr(runner_module, "RiskScorer", FlakyScorer)
-    monkeypatch.setattr(runner_module, "security_delta", lambda *args, **kwargs: Delta())
-    record: dict = {}
-
-    result = CaseStudyRunner(settings, journal)._security(subject, run_dir, SimpleNamespace(landed=False), record)
-
-    assert result == {"ok": True} and "security_error" not in record

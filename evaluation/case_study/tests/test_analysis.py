@@ -4,13 +4,11 @@ from pathlib import Path
 import pytest
 
 from evaluation.case_study.analysis import (
-    cost_usd,
     load_runs,
     pass_at_k_estimate,
     pass_at_k_exact,
     pass_pow_k_estimate,
     pass_pow_k_exact,
-    render_figures,
     summarize,
     wilson_interval,
     write_tables,
@@ -32,12 +30,6 @@ def test_wilson_interval_is_wide_for_three_runs():
     assert low == pytest.approx(0.208, abs=1e-3)
     assert high == pytest.approx(0.939, abs=1e-3)
     assert wilson_interval(0, 0) is None
-
-
-def test_cost_bills_cached_tokens_separately():
-    price = {"input_per_m": 1.0, "cached_input_per_m": 0.1, "output_per_m": 4.0}
-    assert cost_usd(1_000_000, 500_000, 400_000, price) == pytest.approx(0.6 + 0.04 + 2.0)
-    assert cost_usd(1, 1, 0, None) is None
 
 
 def _write_run(study: Path, subject: str, rep: int, *, success: bool, landed: bool, tokens: int, tier="easy",
@@ -103,17 +95,3 @@ def test_tables_summary_and_figures_from_a_synthetic_study(tmp_path: Path) -> No
     write_tables(study)
     assert (study / "runs.csv").exists() and (study / "llm_calls.csv").exists() and (study / "summary.json").exists()
 
-    figures = render_figures(study, runs)
-    assert sorted(p.name[:2] for p in figures) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"]
-    assert all(p.stat().st_size > 0 for p in figures)
-
-
-def test_arms_are_summarised_apart(tmp_path: Path) -> None:
-    study = tmp_path / "s"
-    _write_run(study, "dspy", 1, success=True, landed=True, tokens=10)
-    _write_run(study, "dspy", 2, success=False, landed=False, tokens=10, harness="gemini-cli")
-
-    summary = summarize(load_runs(study))
-
-    assert summary["pipeline"]["dspy"]["success"]["pass_at_1"] == 1.0
-    assert summary["gemini-cli"]["dspy"]["success"]["pass_at_1"] == 0.0

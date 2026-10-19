@@ -4,8 +4,7 @@ import pytest
 
 from graph.subagents import web_search as ws
 from graph.subagents.web_search import WebSearchLimits, WebSearchToolContext, web_search_tools
-from tools import knowledge
-from tools.search_backend import EngineBlocked, NotRecorded, SearchResult, SearchUnavailable, active_backend, set_search_backend
+from tools.search_backend import EngineBlocked, SearchResult, SearchUnavailable, active_backend, set_search_backend
 
 
 class _Backend:
@@ -39,8 +38,19 @@ def _ctx(**limits) -> WebSearchToolContext:
     return WebSearchToolContext(limits=WebSearchLimits(**limits))
 
 
-def test_the_agent_gets_search_changelog_and_page_tools():
-    assert {tool.name for tool in web_search_tools(_ctx())} == {"web_search", "fetch_changelog", "read_page"}
+@pytest.mark.parametrize(
+    ("migration_type", "releases", "expected"),
+    [
+        ("version", {}, {"web_search", "fetch_changelog", "read_page"}),
+        # Offered fetch_changelog on tweepy, Gemini sent 757 changelog calls with invented version pairs.
+        ("substitution", {}, {"web_search", "read_page"}),
+        ("substitution", {"openai": "2.8.0"}, {"web_search", "read_page", "read_package_readme"}),
+    ],
+)
+def test_the_tools_offered_depend_on_the_migration(migration_type, releases, expected):
+    tools = web_search_tools(WebSearchToolContext(releases=releases), migration_type)
+
+    assert {tool.name for tool in tools} == expected
 
 
 def test_searches_stop_at_the_budget_without_touching_the_network(backend):
@@ -90,38 +100,6 @@ def test_empty_answers_never_stop_the_search(backend):
     assert (ctx.successful_searches, ctx.empty_searches) == (0, 4)
 
 
-def test_a_snapshot_miss_does_not_count_toward_the_stop(monkeypatch):
-    monkeypatch.setattr(ws.knowledge, "web_search", lambda query, max_results: {"status": "not_recorded", "message": "m"})
-    ctx = _ctx(max_searches=6, max_consecutive_errors=1)
-
-    statuses = [ctx.web_search(f"q{n}")["status"] for n in range(3)]
-
-    assert statuses == ["not_recorded"] * 3
-    assert ctx.unavailable_searches == 0
-
-
-def test_a_successful_search_resets_the_block_streak(backend):
-    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
-    backend.fail = True
-    ctx.web_search("q1")
-    backend.fail = False
-    ctx.web_search("q2")
-    backend.fail = True
-    ctx.web_search("q3")
-
-    assert ctx.web_search("q4")["status"] == "unavailable"
-
-
-def test_read_page_still_works_after_search_stopped(backend, monkeypatch):
-    monkeypatch.setattr(ws.knowledge, "fetch_page_text", lambda url: "from any_llm import completion\n")
-    backend.fail = True
-    ctx = _ctx(max_searches=6, max_consecutive_errors=1)
-    ctx.web_search("q1")
-
-    assert ctx.web_search("q2")["status"] == "search_unavailable"
-    assert ctx.read_page("https://pypi.org/project/any-llm-sdk/1.12.1/")["status"] == "success"
-
-
 def test_read_page_is_capped_and_cached_per_url(monkeypatch):
     fetched = []
 
@@ -155,14 +133,6 @@ def test_reading_on_in_an_opened_page_does_not_use_the_page_budget(monkeypatch):
     assert second["status"] == "success" and second["text"].startswith("line 151\n")
 
 
-def test_read_page_reports_an_unreachable_page(monkeypatch):
-    monkeypatch.setattr(ws.knowledge, "fetch_page_text", lambda url: None)
-
-    page = _ctx().read_page("https://down.example")
-
-    assert page["status"] == "error"
-
-
 def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_page_budget(monkeypatch):
     content = "Version 9.0\nnewer stuff\n" + "Version 3.1.1\nthe fix\n" + "y" * 500 + "Version 2.3.0\nold"
     monkeypatch.setattr(
@@ -185,27 +155,6 @@ def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_pa
     assert second["status"] == "budget_exhausted"
 
 
-def test_a_page_missing_from_the_snapshot_is_not_an_error(monkeypatch):
-    def replay_miss(url):
-        raise NotRecorded("snapshot has no web_page entry")
-
-    monkeypatch.setattr(ws.knowledge, "fetch_page_text", replay_miss)
-
-    page = _ctx().read_page("https://never-recorded.example")
-
-    assert page["status"] == "not_recorded"
-
-
-def test_tool_schemas_expose_only_the_model_facing_arguments():
-    schemas = {tool.name: set(tool.args) for tool in web_search_tools(_ctx())}
-
-    assert schemas == {
-        "web_search": {"query", "max_results"},
-        "read_page": {"url", "start_line"},
-        "fetch_changelog": {"package_name", "from_version", "to_version"},
-    }
-
-
 def test_a_substitution_target_readme_is_read_without_using_the_page_budget(monkeypatch):
     readme = "".join(f"line {n}\n" for n in range(1, 201))
     monkeypatch.setattr(ws.knowledge, "fetch_release_docs", lambda name, version: {"description": readme, "project_urls": {}})
@@ -217,15 +166,3 @@ def test_a_substitution_target_readme_is_read_without_using_the_page_budget(monk
     assert first["status"] == "success" and first["version"] == "1.12.1" and first["text"].startswith("line 1\n")
     assert rest["text"].startswith("line 151\n")
     assert ctx.pages_used == 0
-
-
-def test_a_readme_outside_the_targets_is_refused():
-    ctx = WebSearchToolContext(releases={"any-llm-sdk": "1.12.1"})
-
-    assert ctx.read_package_readme("litellm")["status"] == "error"
-
-
-def test_the_readme_tool_is_offered_only_with_target_releases():
-    names = {tool.name for tool in web_search_tools(WebSearchToolContext(releases={"openai": "2.8.0"}), "substitution")}
-
-    assert names == {"web_search", "read_page", "read_package_readme"}

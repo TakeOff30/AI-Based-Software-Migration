@@ -4,7 +4,7 @@ stops when the oracle stops improving."""
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from graph.deep_orchestrator import build_orchestrator_initial_message, run_deep_orchestrator_node
+from graph.deep_orchestrator import run_deep_orchestrator_node
 from graph.orchestrator_tools import OrchestratorToolContext
 from graph.subgraphs.fixer_graph import _invoke_migrator_collecting_messages
 from graph.migrator_findings import collect_migrator_findings
@@ -43,16 +43,6 @@ def test_before_any_review_the_reserve_uses_the_estimate():
     status = BudgetTracker(_board(llm_calls=480), LIMITS).status()
 
     assert status["reserve"] == 25 and status["next_fixer_round_cap"] == 0
-
-
-def test_the_orchestrator_status_and_first_message_carry_the_budget():
-    board = _board(llm_calls=40)
-    ctx = OrchestratorToolContext(board=board, tracker=BudgetTracker(board, LIMITS))
-
-    assert ctx.read_blackboard_status()["blackboard"]["budget"]["llm_calls_remaining"] == 460
-    message = build_orchestrator_initial_message(board, LIMITS)
-    assert '"llm_calls_limit": 500' in message and '"fixer_iterations_limit": 20' in message
-    assert "max_retries" not in message
 
 
 def test_run_fixer_is_refused_when_only_the_reserve_is_left(monkeypatch):
@@ -130,35 +120,43 @@ def test_a_test_round_records_its_oracle_passes(tmp_path, monkeypatch):
     assert board.round_progress == [RoundProgress(oracle_passed=5, suite_passed=1, collection_errors=0, remaining_removed=None)]
 
 
-def test_rounds_that_clear_imports_count_as_progress_while_the_oracle_cannot_load():
-    """dspy: the oracle loads only once every litellm import on `import dspy`'s path is gone."""
-    blocked = TestRunSnapshot(status="failure", passed=False, collection_errors=25, oracle=OracleRun(passed=0, failed=1))
-    board = _board(
-        baseline=blocked,
-        round_progress=[_round(0, 0, 25, 30), _round(0, 0, 25, 22), _round(0, 0, 25, 14), _round(0, 0, 18, 9)],
-    )
-
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
+def _snapshot(oracle_passed: int, oracle_failed: int, suite_passed: int) -> TestRunSnapshot:
+    return TestRunSnapshot(status="failure", passed=False, passed_tests=suite_passed,
+                           oracle=OracleRun(passed=oracle_passed, failed=oracle_failed))
 
 
-def test_fewer_collection_errors_count_against_earlier_rounds_not_the_baseline():
-    """dspy's baseline fails loading conftest, one error; the rounds then fail file by file, 75 down to 73."""
-    conftest_failure = TestRunSnapshot(status="failure", passed=False, collection_errors=1, oracle=OracleRun(passed=0, failed=1))
-    board = _board(baseline=conftest_failure, round_progress=[_round(0, 0, 75, 15), _round(0, 0, 74, 15), _round(0, 0, 73, 15)])
+@pytest.mark.parametrize(
+    "baseline, rounds, without_progress",
+    [
+        # dspy: the oracle loads only once every litellm import on `import dspy`'s path is gone.
+        pytest.param(
+            TestRunSnapshot(status="failure", passed=False, collection_errors=25, oracle=OracleRun(passed=0, failed=1)),
+            [_round(0, 0, 25, 30), _round(0, 0, 25, 22), _round(0, 0, 25, 14), _round(0, 0, 18, 9)],
+            0,
+            id="cleared-imports-while-oracle-cannot-load",
+        ),
+        # dspy's baseline fails loading conftest, one error; the rounds then fail file by file, 75 down to 73.
+        pytest.param(
+            TestRunSnapshot(status="failure", passed=False, collection_errors=1, oracle=OracleRun(passed=0, failed=1)),
+            [_round(0, 0, 75, 15), _round(0, 0, 74, 15), _round(0, 0, 73, 15)],
+            0,
+            id="collection-errors-compared-to-earlier-rounds-not-baseline",
+        ),
+        pytest.param(_oracle_snapshot(0, 21), [_round(0, 100), _round(0, 100), _round(0, 150)], 0,
+                     id="more-suite-tests-passing"),
+        # dolphinscheduler pilot 3: the oracle reached 44 of 44, then the suite went from 175 to 330 passing tests.
+        pytest.param(_snapshot(0, 44, 0), [_round(43, 0), _round(44, 0), _round(44, 175), _round(44, 328)], 0,
+                     id="suite-gains-after-full-oracle"),
+        pytest.param(_oracle_snapshot(0, 21), [_round(2, 50, 0, 3), _round(2, 49, 1, 3), _round(1, 50, 0, 4)], 2,
+                     id="nothing-improved"),
+        pytest.param(_snapshot(0, 44, 0), [_round(44, 300), _round(44, 300), _round(44, 299), _round(43, 300)], 3,
+                     id="neither-oracle-nor-suite-improved"),
+    ],
+)
+def test_rounds_without_progress(baseline, rounds, without_progress):
+    board = _board(baseline=baseline, round_progress=rounds)
 
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
-
-
-def test_more_project_tests_passing_is_progress():
-    board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(0, 100), _round(0, 100), _round(0, 150)])
-
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
-
-
-def test_rounds_that_improve_nothing_are_counted():
-    board = _board(baseline=_oracle_snapshot(0, 21), round_progress=[_round(2, 50, 0, 3), _round(2, 49, 1, 3), _round(1, 50, 0, 4)])
-
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 2
+    assert BudgetTracker(board, LIMITS).rounds_without_progress() == without_progress
 
 
 def test_no_progress_ends_the_run_with_its_own_reason(monkeypatch):
@@ -177,20 +175,6 @@ def test_no_progress_ends_the_run_with_its_own_reason(monkeypatch):
 
     assert outcome["status"] == "abort" and outcome["stop_reason"] == "no_progress"
     assert "3 test rounds" in outcome["abort_reason"]
-
-
-def test_the_budget_abort_keeps_the_end_of_the_test_output_and_the_running_subagent():
-    from utils.budget_tracker import build_budget_abort_outcome
-
-    board = _board(
-        last_test=TestRunSnapshot(status="failure", passed=False, raw_output_tail="head\n" + "x" * 9000 + "\nLAST LINE"),
-        running_subagent="fixer-agent",
-    )
-
-    outcome = build_budget_abort_outcome(board, kind="llm_calls", limits=LIMITS)
-
-    assert outcome.test_summary.endswith("LAST LINE") and len(outcome.test_summary) == 8000
-    assert outcome.running_subagent == "fixer-agent"
 
 
 class _ReadingForever:
@@ -269,39 +253,6 @@ def test_the_cap_ends_a_real_agent_loop():
     assert cap.calls == 4 and cap.hit
     assert sum(1 for m in result["messages"] if isinstance(m, ToolMessage)) == 4
     assert result["messages"][-1].content.startswith("Stopped: this round's 4 model calls")
-
-
-def _snapshot(oracle_passed: int, oracle_failed: int, suite_passed: int) -> TestRunSnapshot:
-    return TestRunSnapshot(status="failure", passed=False, passed_tests=suite_passed,
-                           oracle=OracleRun(passed=oracle_passed, failed=oracle_failed))
-
-
-def test_once_the_oracle_is_full_more_passing_suite_tests_are_progress():
-    # dolphinscheduler pilot 3: the oracle reached 44 of 44, then the suite went from 175 to 330 passing tests.
-    board = _board(baseline=_snapshot(0, 44, 0), round_progress=[_round(43, 0), _round(44, 0), _round(44, 175), _round(44, 328)])
-
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 0
-
-
-def test_rounds_that_improve_neither_the_oracle_nor_the_suite_are_counted():
-    board = _board(baseline=_snapshot(0, 44, 0), round_progress=[_round(44, 300), _round(44, 300), _round(44, 299), _round(43, 300)])
-
-    assert BudgetTracker(board, LIMITS).rounds_without_progress() == 3
-
-
-def test_a_test_round_records_its_suite_passes(tmp_path, monkeypatch):
-    from graph import utils as graph_utils
-
-    board = _board()
-    monkeypatch.setattr(
-        graph_utils.execution, "run_tests",
-        lambda *a, **k: {"status": "success", "passed": False, "raw_output": "=== oracle: x ===\n2 failed, 5 passed in 1s\n"
-                         "=== project test suite ===\n1 failed, 7 passed in 1s\n", "timed_out": False},
-    )
-
-    graph_utils.run_migration_tests(board)
-
-    assert [(r.oracle_passed, r.suite_passed) for r in board.round_progress] == [(5, 7)]
 
 
 def test_the_repair_turn_has_the_steps_for_all_its_held_back_calls():

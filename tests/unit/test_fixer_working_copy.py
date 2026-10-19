@@ -85,13 +85,10 @@ def test_list_files_shows_the_repository_and_nothing_outside_it(repo):
     assert copy.list_files(str(repo.parent))["reason"] == "outside_repository"
 
 
-def test_the_fixer_gets_the_working_copy_tools(repo, monkeypatch):
-    monkeypatch.setenv("FIXER_MAX_READS", "7")
-    tools = {t.name: t for t in fixer_migrator_tools(StagedWorkspace(repo))}
+def test_the_fixer_gets_the_working_copy_tools(repo):
+    tools = {t.name for t in fixer_migrator_tools(StagedWorkspace(repo))}
 
-    assert set(tools) == {"list_files", "read_file", "grep_files", "compute_diff"}
-    assert "working copy" in tools["compute_diff"].description
-    assert "7 reads" in tools["read_file"].description
+    assert tools == {"list_files", "read_file", "grep_files", "compute_diff"}
 
 
 def test_every_successful_edit_is_kept_however_many_calls_follow(repo):
@@ -133,14 +130,6 @@ def test_a_full_file_diff_of_an_excerpt_becomes_an_edit_at_the_right_line(repo):
     assert "@@ -3,4 +3,4 @@" in patch.unified_diff or "@@ -2,5 +2,5 @@" in patch.unified_diff
 
 
-def test_a_full_file_diff_of_text_not_in_the_file_is_refused(repo):
-    result = StagedWorkspace(repo).compute_diff(
-        "pkg/request_objects.py", original_content="nothing like this\n", modified_content="x\n"
-    )
-
-    assert result["status"] == "error" and result["reason"] == "original_content_not_found"
-
-
 def test_an_edit_that_deletes_a_line_is_proposed(repo):
     """gpt-oss removed `import github3.null` with an empty new_string; compute_diff refused it as
     invalid_args five times and the pass ended without a patch."""
@@ -153,17 +142,20 @@ def test_an_edit_that_deletes_a_line_is_proposed(repo):
     assert "-import re" in patch.unified_diff
 
 
-def test_a_deletion_of_absent_text_is_not_reported_as_already_applied(repo):
-    """An empty new_string is in every file, so it cannot show that the edit was made."""
-    result = StagedWorkspace(repo).compute_diff("pkg/request_objects.py", "import json\n", "")
+@pytest.mark.parametrize(
+    "args, kwargs, reason",
+    [
+        pytest.param((), {"original_content": "nothing like this\n", "modified_content": "x\n"},
+                     "original_content_not_found", id="full-file-diff-of-absent-text"),
+        # An empty new_string is in every file, so it cannot show that the edit was made.
+        pytest.param(("import json\n", ""), {}, "old_string_not_found", id="deletion-of-absent-text"),
+        pytest.param(("", "import json\n"), {}, "invalid_args", id="no-text-to-replace"),
+    ],
+)
+def test_an_edit_that_cannot_be_located_is_refused(repo, args, kwargs, reason):
+    result = StagedWorkspace(repo).compute_diff("pkg/request_objects.py", *args, **kwargs)
 
-    assert result["reason"] == "old_string_not_found"
-
-
-def test_an_edit_still_needs_the_text_it_replaces(repo):
-    result = StagedWorkspace(repo).compute_diff("pkg/request_objects.py", "", "import json\n")
-
-    assert result["reason"] == "invalid_args"
+    assert result["status"] == "error" and result["reason"] == reason
 
 
 def test_the_read_tool_shows_the_model_the_text_it_must_quote_back(repo):

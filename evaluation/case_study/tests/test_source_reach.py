@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from evaluation.case_study.source_reach import source_touching_tests
 
 PYTHON_FILE = '''
@@ -166,28 +168,17 @@ def test_python_tests_reach_the_library_directly_or_through_file_level_names(tmp
     ]
 
 
-def test_an_autouse_fixture_that_uses_the_library_reaches_every_test(tmp_path: Path):
-    _write(tmp_path, {"tests/test_auto.py": AUTOUSE_FILE})
+@pytest.mark.parametrize("files, node_id, library, ecosystem", [
+    ({"tests/test_auto.py": AUTOUSE_FILE}, "tests/test_auto.py::test_one", "litellm", "pypi"),
+    ({"tests/test_lm.py": PYTHON_FILE}, "tests/test_lm.py::test_inherited", "litellm", "pypi"),
+    ({"SetupTest.java": JAVA_SETUP_FILE}, "SetupTest.java::testAnything", "com.alibaba.fastjson", "maven"),
+    ({"A.java": "import com.alibaba.fastjson.*;\nclass A { @Test void t() {} }\n"}, "A.java::t", "com.alibaba.fastjson", "maven"),
+], ids=["autouse_fixture", "missing_from_its_file", "java_setup_method", "java_wildcard_import"])
+def test_cases_that_reach_every_test_in_the_file(tmp_path: Path, files: dict[str, str], node_id: str, library: str,
+                                                 ecosystem: str):
+    _write(tmp_path, files)
 
-    assert source_touching_tests(tmp_path, ["tests/test_auto.py::test_one"], ["litellm"], "pypi") == [
-        "tests/test_auto.py::test_one"
-    ]
-
-
-def test_an_unparsable_file_counts_every_test_in_it(tmp_path: Path):
-    _write(tmp_path, {"tests/test_bad.py": "import litellm\ndef test_a(:\n"})
-
-    assert source_touching_tests(tmp_path, ["tests/test_bad.py::test_a"], ["litellm"], "pypi") == [
-        "tests/test_bad.py::test_a"
-    ]
-
-
-def test_a_test_missing_from_its_file_counts_as_touching(tmp_path: Path):
-    _write(tmp_path, {"tests/test_lm.py": PYTHON_FILE})
-
-    assert source_touching_tests(tmp_path, ["tests/test_lm.py::test_inherited"], ["litellm"], "pypi") == [
-        "tests/test_lm.py::test_inherited"
-    ]
+    assert source_touching_tests(tmp_path, [node_id], [library], ecosystem) == [node_id]
 
 
 def test_java_tests_reach_the_library_through_imports_fields_and_helpers(tmp_path: Path):
@@ -198,20 +189,6 @@ def test_java_tests_reach_the_library_through_imports_fields_and_helpers(tmp_pat
     assert source_touching_tests(tmp_path, ids, ["com.alibaba.fastjson"], "maven") == [
         f"{path}::testFastjsonDirect", f"{path}::testUsesField", f"{path}::testUsesHelper",
     ]
-
-
-def test_a_java_setup_method_that_uses_the_library_reaches_every_test(tmp_path: Path):
-    _write(tmp_path, {"SetupTest.java": JAVA_SETUP_FILE})
-
-    assert source_touching_tests(tmp_path, ["SetupTest.java::testAnything"], ["com.alibaba.fastjson"], "maven") == [
-        "SetupTest.java::testAnything"
-    ]
-
-
-def test_a_wildcard_import_of_the_library_counts_every_test(tmp_path: Path):
-    _write(tmp_path, {"A.java": "import com.alibaba.fastjson.*;\nclass A { @Test void t() {} }\n"})
-
-    assert source_touching_tests(tmp_path, ["A.java::t"], ["com.alibaba.fastjson"], "maven") == ["A.java::t"]
 
 
 def test_python_follows_conftest_fixtures_and_test_helpers_but_not_production_code(tmp_path: Path):

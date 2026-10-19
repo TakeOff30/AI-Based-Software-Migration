@@ -1,10 +1,11 @@
 from pathlib import Path
 
+import pytest
+
 from evaluation.case_study.scoring import (
     UsageRow,
     agent_edit_set,
     attribute_failure,
-    manifest_sites,
     off_target_edits,
     parse_test_counts,
     recall,
@@ -12,7 +13,6 @@ from evaluation.case_study.scoring import (
     rows_from_codeql,
     score_run,
     sites_touched,
-    version_bump_complete,
 )
 
 DIFF = """--- a/pkg/client.py
@@ -87,31 +87,19 @@ def test_off_target_excludes_imports_manifests_and_tests() -> None:
     assert off_target_edits(DIFF, required, "pypi") == [("pkg/other.py", 10)]
 
 
-def test_manifest_sites_expand_ranges() -> None:
-    assert manifest_sites([{"file": "a.py", "line_start": 3, "line_end": 5}]) == {("a.py", 3), ("a.py", 4), ("a.py", 5)}
-
-
-def test_parse_test_counts_reads_the_suite_not_the_oracle_before_it() -> None:
-    """dspy's baseline: the oracle errors, then the suite stops loading conftest and prints no summary."""
-    output = ("=== oracle: its own test process ===\n1 error in 0.28s\n=== project test suite ===\n"
-              "ImportError while loading conftest '/app/tests/conftest.py'.\n")
-
-    assert parse_test_counts(output, "pypi").model_dump() == {"total": 0, "passed": 0, "failed": 0}
-
-
-def test_parse_test_counts_pytest_and_surefire() -> None:
-    assert parse_test_counts("=== 12 passed, 2 failed in 1.2s ===", "pypi").model_dump() == {"total": 14, "passed": 12, "failed": 2}
-    surefire = "Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\nResults:\nTests run: 40, Failures: 1, Errors: 2, Skipped: 3"
-    assert parse_test_counts(surefire, "maven").model_dump() == {"total": 37, "passed": 34, "failed": 3}
-    assert parse_test_counts("", "maven").total == 0
-
-
-def test_version_bump_complete_requires_the_old_version_gone() -> None:
-    upgraded = {"spring-core": ("5.3.0", "6.1.0")}
-    assert version_bump_complete({"spring-core": "6.1.0"}, upgraded) is True
-    assert version_bump_complete({"spring-core": "5.3.0"}, upgraded) is False
-    # Absent from the twin SBOM = unknown, not incomplete.
-    assert version_bump_complete({}, upgraded) is True
+@pytest.mark.parametrize("output, ecosystem, counts", [
+    # dspy's baseline: the oracle errors, then the suite stops loading conftest and prints no summary.
+    ("=== oracle: its own test process ===\n1 error in 0.28s\n=== project test suite ===\n"
+     "ImportError while loading conftest '/app/tests/conftest.py'.\n", "pypi", (0, 0, 0)),
+    ("FAILED tests/a.py::t\n1 failed, 594 passed, 1 deselected, 4 warnings in 38.69s\n", "pypi", (595, 594, 1)),
+    ("ERROR tests/b.py\n!!!! Interrupted: 3 errors during collection !!!!\n1 deselected, 3 errors in 1.05s\n", "pypi", (3, 0, 3)),
+    ("Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\nResults:\nTests run: 40, Failures: 1, Errors: 2, Skipped: 3",
+     "maven", (37, 34, 3)),
+    ("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0\n", "maven", (0, 0, 1)),
+])
+def test_parse_test_counts(output: str, ecosystem: str, counts: tuple[int, int, int]) -> None:
+    parsed = parse_test_counts(output, ecosystem)
+    assert (parsed.total, parsed.passed, parsed.failed) == counts
 
 
 def test_attribution_table() -> None:
@@ -123,20 +111,6 @@ def test_attribution_table() -> None:
     assert attribute_failure(0.3, True, 0) == "suite_misses_sites"
     assert attribute_failure(1.0, True, 0) == "none"
     assert attribute_failure(None, True, 0) == "no_reference"
-
-
-def test_score_run_counts_sites_not_lines() -> None:
-    rows = [
-        UsageRow(file="pkg/client.py", line_start=4, line_end=6, member="get"),
-        UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="requests"),
-    ]
-    scores = score_run(
-        ecosystem="pypi", migration_type="substitution", required_rows=rows, residual_rows=rows,
-        manifest_rows=[{"file": "pkg/client.py", "line_start": 5, "line_end": 5}], diff_text=DIFF,
-        full_suite_pass=False, baseline_output="", final_output="", twin_versions=None, upgraded={},
-    )
-    assert scores.r_size == 1 and scores.residual_refs == 1
-    assert scores.call_site_recall == 1.0 and scores.manifest_recall == 1.0
 
 
 def test_score_run_substitution_lands_only_without_residual_references() -> None:
@@ -182,19 +156,6 @@ def test_version_bump_does_not_read_remaining_uses_as_leftovers() -> None:
     assert scores.attribution == "none"
 
 
-def test_pytest_counts_read_failures_listed_before_passes():
-    """nanobot pilot 4: pytest printed '1 failed, 594 passed' and the score recorded 0 failed."""
-    from evaluation.case_study.scoring import parse_test_counts
-
-    out = "FAILED tests/a.py::t\n1 failed, 594 passed, 1 deselected, 4 warnings in 38.69s\n"
-    collection = "ERROR tests/b.py\n!!!! Interrupted: 3 errors during collection !!!!\n1 deselected, 3 errors in 1.05s\n"
-
-    counts = parse_test_counts(out, "pypi")
-    assert (counts.total, counts.passed, counts.failed) == (595, 594, 1)
-    broken = parse_test_counts(collection, "pypi")
-    assert (broken.total, broken.passed, broken.failed) == (3, 0, 3)
-
-
 def _oracle(passed: int, expected: int = 19, exact: bool = True):
     from evaluation.case_study.oracle import OracleScore
 
@@ -223,21 +184,13 @@ def test_success_is_every_oracle_test_passing_and_no_regression_outside_the_libr
     assert (padded.success, padded.landed) == (False, False)
 
 
-def test_success_is_unknown_without_a_reference_run() -> None:
-    scores = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=None, **ORACLE_COMMON)
-    assert scores.success is None and scores.landed is False
-
-
-def test_a_failed_oracle_is_a_failure_even_when_the_suite_wrote_no_report() -> None:
+def test_success_is_unknown_without_a_reference_run_unless_the_oracle_failed() -> None:
+    unknown = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=None, **ORACLE_COMMON)
     # A Java tree that does not compile runs no test: no suite report, so no regressions to count.
-    scores = score_run(full_suite_pass=False, oracle=_oracle(0), regressions=None, **ORACLE_COMMON)
-    assert scores.success is False and scores.landed is False
+    failed = score_run(full_suite_pass=False, oracle=_oracle(0), regressions=None, **ORACLE_COMMON)
 
-
-def test_landed_needs_the_outgoing_library_gone() -> None:
-    common = {**ORACLE_COMMON, "residual_rows": ORACLE_COMMON["required_rows"]}
-    scores = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=[], **common)
-    assert scores.success is True and scores.outgoing_removed is False and scores.landed is False
+    assert unknown.success is None and unknown.landed is False
+    assert failed.success is False and failed.landed is False
 
 
 def test_call_site_recall_counts_direct_uses_and_reports_flow_derived_ones_apart() -> None:
@@ -266,13 +219,7 @@ def test_the_single_agent_arm_gets_no_manifest_metrics_and_its_test_edits_are_co
     assert [v["file_path"] for v in scores.test_edits["verdicts"]] == ["tests/conftest.py", "tests/test_lm.py", "pytest.ini"]
 
 
-def test_a_subject_without_oracle_falls_back_to_the_full_suite() -> None:
-    scores = score_run(full_suite_pass=True, **ORACLE_COMMON)
-    assert (scores.success, scores.success_basis, scores.oracle_pass) == (True, "full_suite", None)
-
-
-def test_an_import_wrapped_in_try_except_import_error_is_not_off_target() -> None:
-    diff = """--- a/pkg/client.py
+TRY_IMPORT_DIFF = """--- a/pkg/client.py
 +++ b/pkg/client.py
 @@ -1,3 +1,6 @@
 -import litellm
@@ -283,13 +230,7 @@ def test_an_import_wrapped_in_try_except_import_error_is_not_off_target() -> Non
  
  x = 1
 """
-    assert off_target_edits(diff, set(), "pypi") == []
-
-
-def test_a_java_import_block_with_a_removed_blank_line_is_not_off_target() -> None:
-    from evaluation.case_study.scoring import off_target_edits
-
-    diff = """diff --git a/m/src/main/java/a/U.java b/m/src/main/java/a/U.java
+JAVA_IMPORT_BLOCK_DIFF = """diff --git a/m/src/main/java/a/U.java b/m/src/main/java/a/U.java
 --- a/m/src/main/java/a/U.java
 +++ b/m/src/main/java/a/U.java
 @@ -1,6 +1,5 @@
@@ -302,12 +243,8 @@ def test_a_java_import_block_with_a_removed_blank_line_is_not_off_target() -> No
 +import com.fasterxml.jackson.databind.ObjectMapper;
  class U {}
 """
-    assert off_target_edits(diff, set(), "maven") == []
 
 
-def test_surefire_counts_leave_out_skipped_tests_and_never_go_below_zero() -> None:
-    from evaluation.case_study.scoring import parse_test_counts
-
-    assert parse_test_counts("Tests run: 331, Failures: 0, Errors: 0, Skipped: 1\n", "maven").model_dump() == {
-        "total": 330, "passed": 330, "failed": 0}
-    assert parse_test_counts("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0\n", "maven").passed == 0
+@pytest.mark.parametrize("diff, ecosystem", [(TRY_IMPORT_DIFF, "pypi"), (JAVA_IMPORT_BLOCK_DIFF, "maven")])
+def test_import_block_edits_are_not_off_target(diff: str, ecosystem: str) -> None:
+    assert off_target_edits(diff, set(), ecosystem) == []

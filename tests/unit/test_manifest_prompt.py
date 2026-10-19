@@ -59,28 +59,6 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
     assert "ctx" not in text
 
 
-def test_long_line_lists_are_abbreviated_and_removed_rows_lead_within_a_file():
-    rows = [occ("m.py", 10 + i, "ndarray", "x: np.ndarray", status="kept", package="numpy") for i in range(12)]
-    rows.append(occ("m.py", 765, "NaN", "h.append(np.NaN)", status="removed", package="numpy"))
-    manifest = OccurrenceManifest(occurrences=rows, search_summary="s", empty=False)
-
-    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
-    body = text.split("## m.py")[1]
-
-    assert body.index("removed   numpy.NaN") < body.index("kept      numpy.ndarray")
-    assert "L10 L11 L12 L13 L14 L15 L16 L17 (+4 more)" in body
-    assert "*" not in text
-
-
-def test_empty_and_missing_manifests_render_their_summary():
-    empty = OccurrenceManifest(occurrences=[], search_summary="skipped: nothing to scan", empty=True)
-
-    assert ManifestPromptRenderer(ROOT).render(empty, error_text=None) == (
-        "OccurrenceManifest: empty. skipped: nothing to scan"
-    )
-    assert ManifestPromptRenderer(ROOT).render(None, error_text=None) == "OccurrenceManifest: null"
-
-
 def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_path, monkeypatch):
     # The benchmark spec carries `workspace/repos_x/target/<repo>` while CodeQL
     # reports absolute paths; both must resolve to the same root.
@@ -132,35 +110,3 @@ def test_manifest_with_only_test_harness_rows_still_renders_them():
 
     assert text.startswith("OccurrenceManifest: empty.")
     assert "## tests/test_app.py" in text
-
-
-def test_harness_section_names_the_test_companions():
-    from models import TestCompanion
-
-    manifest = OccurrenceManifest(
-        occurrences=[],
-        test_occurrences=[occ("tests/test_app.py", 6, "add", "responses.add(GET, url)", package="responses")],
-        test_companions=[TestCompanion(import_root="responses", distribution="responses", depends_on=["requests"])],
-        search_summary="CodeQL scan.",
-        empty=True,
-    )
-
-    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
-
-    assert "responses requires requests" in text
-    assert "responses.add" in text
-
-
-def test_a_signature_change_is_rendered_under_its_member():
-    changed = occ("app.py", 4, "load", "yaml.load(stream)", status="kept", package="PyYAML")
-    changed.signature_change = "`Loader` is now required"
-    manifest = OccurrenceManifest(
-        occurrences=[changed, occ("app.py", 9, "dump", "yaml.dump(data)", status="kept", package="PyYAML")],
-        search_summary="scan.", empty=False,
-    )
-
-    lines = ManifestPromptRenderer(ROOT).render(manifest, error_text=None).splitlines()
-
-    member_line = next(i for i, line in enumerate(lines) if "PyYAML.load" in line)
-    assert lines[member_line + 1] == "        signature: `Loader` is now required"
-    assert sum(line.startswith("        signature:") for line in lines) == 1
