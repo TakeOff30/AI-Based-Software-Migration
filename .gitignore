@@ -39,3 +39,17 @@ logs/
 snapshots/
 evaluation/results/*
 workspace/case_study/
+
+# Case-study run logs: they stay in the local run folders (evaluation/results/), never in git
+*.log
+test_round*.txt
+final_tests*.txt
+baseline_tests.txt
+oracle_tests.txt
+trace.jsonl
+state_updates.jsonl
+journal.jsonl
+llm_calls.csv
+**/rep[0-9]*/junit/
+**/rep[0-9]*/messages/
+**/rep[0-9]*/gemini_cli/

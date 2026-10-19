@@ -1,7 +1,0 @@
-# Frozen for the case study: shell commands, redirection included, run without asking under yolo.
-[[rule]]
-toolName = "run_shell_command"
-decision = "allow"
-priority = 999
-modes = ["yolo"]
-allowRedirection = true
