@@ -298,7 +298,7 @@ PraisonAI (litellm plus 5 packages; aiohttp, urllib3 and chromadb are direct dep
 ## 7. Candidate retrieval (2026-10-17)
 
 Run on the host with `recon-pipeline` at `426dd47`, CodeQL 2.27.0, DeepSeek v4 flash through
-OpenRouter; details in `candidates_dspy.md` and `candidates_praisonai.md`.
+OpenRouter; details in `candidates_dspy.md`.
 
 - **dspy:** 10 passed the gate. Substitutes: `portkey-ai` (coverage 0.66, +3 dependencies), `openai`
   (0.59, +0 dependencies, the lowest security score 0.25), `freellmpool` (0.59, little known). The rest
@@ -357,8 +357,7 @@ no pipeline change. Result: `candidates_dspy_anyllm.json`.
 > any-llm-sdk was never installed in the test image (`runner.py:191-201` never re-applies changed
 > patches). The `any_llm` module the agents and tests saw was the empty stand-in their own
 > `tests/conftest.py` creates. Point 1 below ("cannot read installed packages") is therefore not the
-> cause: there was nothing to read. Search failure and the conftest faking stand. Full audit:
-> `e2e_audit.md`.
+> cause: there was nothing to read. Search failure and the conftest faking stand (CHANGELOG.md records the fixes).
 
 Study `pipeline-dspy-anyllm-20261017T152724`, cs/T2 harness (`b4f7b78`), gemini-3.8-flash, reasoning
 default, budget 500 LLM calls / 20 fixer rounds, one rep. Evidence: `supply_chain/runs/<study>/`

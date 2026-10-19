@@ -2,7 +2,7 @@
 
 This module runs the agentic migration pipeline against the **TimeMachine-bench** benchmark and computes evaluation metrics.
 
-A second evaluation, the **case study** on a few real repositories with cost, retry and security metrics, lives in [`case_study/`](case_study/README.md). Its design is in `CASE_STUDY_PLAN.md` at the repository root.
+A second evaluation, the **case study** on a few real repositories with cost, retry and security metrics, lives in [`case_study/`](case_study/README.md).
 
 ## Credits
 

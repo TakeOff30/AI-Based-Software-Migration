@@ -1,14 +1,15 @@
 # Case-study harness
 
-This module runs the migration pipeline on one real repository, several times, and saves
-everything needed to explain what it cost and why it failed. It is the second evaluation next to the
-TimeMachine-bench runner in `evaluation/`. The research design lives in `CASE_STUDY_PLAN.md` at the
-repository root; this file explains the setting and how to operate the harness.
+This module runs a migration agent on a real repository and saves everything needed to explain what
+it cost and why it failed. It is the second evaluation next to the TimeMachine-bench runner in
+`evaluation/`. Two arms (the multi-agent pipeline and Gemini CLI as a single agent) migrate two
+subjects (dspy and DolphinScheduler), one run per cell; this file explains the setting and how to
+operate the harness.
 
 ## 1. What this harness does
 
 One subject is one repository plus one migration. The harness clones the repository, measures it,
-runs the migration orchestrator `n` times with nothing changed between runs, and writes one folder
+runs the migration agent with nothing changed between runs, and writes one folder
 per run. A run folder holds the trace of every LLM and tool call, the diff, the manifest the agents
 saw, the test result of every retry round, the harness's own final test run, two CodeQL passes and
 the scores. A failed run is a data point, not a problem to fix.
@@ -25,12 +26,10 @@ files_total = production source files in the repository   (how big is the code b
 Both come from the untouched tree. `|R|` is the number of call sites CodeQL reports for the
 prefixes named in the subject file, inside its `scope`, with no caps, on files git lists in the
 checkout. The git check is case-sensitive: on macOS CodeQL also extracts files under case variants of
-their real path (anomalib's `models/image/Ganomaly/` next to `ganomaly/`), which raised anomalib's
-`|R|` from 1116 to 1546. A call site is one use of the
+their real path (`models/image/Ganomaly/` next to `ganomaly/`), which would count those sites twice. A call site is one use of the
 library, keyed by the line where it starts; a call spread over several lines counts once. Three
 tiers; the higher tier wins when the two numbers disagree. The thresholds are frozen in `study.json`. File bounds are multiples of the
-TimeMachine-bench median (14 files); the easy call-site bound is 40 (raised from 20 after the
-candidate search, see `CASE_STUDY_PLAN.md` §3.1):
+TimeMachine-bench median (14 files); the easy call-site bound is 40:
 
 | Tier   | files_total | \|R\|     |
 | ------ | ----------- | --------- |
@@ -43,58 +42,15 @@ only), `version_maximal` (runtime plus every dependency to its latest major) or 
 (library replaced). It is reported as a covariate and drawn as the marker shape in the plots. It is
 not an axis.
 
-**Design.** One subject (since 2026-10-10; the first design had one per tier). It runs 5 times.
-The tier is still measured and recorded, for comparison with the benchmark point only. Held fixed for the
+**Design.** Two subjects, two arms, one run per cell; the evaluation is qualitative, so each run is
+read from its trace and no rates are computed. The tier is measured and recorded, for comparison
+with the benchmark point only. Held fixed for the
 whole study: model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
 (LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot of external lookups,
 tier thresholds. The runner refuses to start when any of these differs from the
 frozen `study.json`.
 
-### The subject: nanobot, litellm → openai + anthropic
-
-| Subject | Migration (replace → with) | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
-| ------- | -------------------------- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
-| nanobot | `litellm` → `openai`, `anthropic` | 74   | 26    | 3          | 595 passed, 1 deselected (14 s) | collection fails: no `litellm` |
-
-**What it is.** [nanobot](https://github.com/HKUDS/nanobot) is a personal AI assistant framework,
-MIT, about 49k stars. It talks to chat channels (Telegram, Slack, Matrix and others) and sends every
-model call through one provider class. Before the migration that class was `LiteLLMProvider`, built
-on `litellm.acompletion`.
-
-**Why this migration.** On 2026-03-24 litellm 1.82.7 and 1.82.8 were published with a credential
-stealer (GHSA-5mg7-485q-xm76). nanobot pinned `litellm<=1.82.6` that day (`38ce054`, the base
-commit), and the next upstream commit (`3dfdab704e`) replaced litellm with the official SDKs. That
-commit is the human reference. The pinned 1.82.6 is not itself trojanised, so the subject has no
-`target_cve`; OSV lists 33 advisories on it, all in the litellm proxy server, which nanobot does not
-run.
-
-**The migration.** In `nanobot/`, remove every use of litellm: `providers/litellm_provider.py`
-(the provider: completion, streaming, response parsing), `cli/models.py` (context-window and
-model-name lookups through `litellm.model_cost`) and one call in `cli/commands.py`. `openai` is
-already a dependency (`custom_provider.py` uses `AsyncOpenAI`); `anthropic` is added by the setup
-patch at the snapshot's 1.11.0. The scope excludes `bridge/` and `tests/`.
-
-**Tests.** 596 unit tests, offline, 14 s. One Matrix test fails on the untouched tree because the
-snapshot's `nh3` strips `mxc://` image sources; the image deselects it. Six test files import
-litellm or `LiteLLMProvider` (`test_litellm_kwargs.py` patches `litellm.acompletion`), so the
-subject sets `test_edit_policy = "harness_only"`: the pipeline may migrate test setup, and reverts
-any edit to test names, asserts, expected values or skips.
-
-**Threats.**
-
-- **The provider registry is built on litellm's model prefixes.** `providers/registry.py` maps
-  providers through `litellm_prefix` strings. CodeQL sees no litellm use there, so they are not in
-  `R`, but upstream rewrote that file. A run can pass while leaving dead routing behind.
-- **Cost and context-window data has no counterpart.** `litellm.model_cost` gives prices and token
-  limits per model. Neither SDK has it. Upstream deleted most of `cli/models.py` (−206 lines);
-  the tests cover only part of that behaviour.
-- **The tests mock the old library.** `test_litellm_kwargs.py` asserts on the keyword arguments
-  passed to `litellm.acompletion`. After the migration those tests must mock the new client while
-  keeping their asserts, which the harness-only rule allows only for setup code.
-- **Contamination.** The upstream migration is public since 2026-03-24; the model cutoff is
-  recorded and the diff is compared with `3dfdab704e`.
-- **The replacement was hand-picked.** Candidate retrieval ranked only litellm upgrades; its gate
-  dropped `openai` and `anthropic` (API coverage 0.00). See `CASE_STUDY_PLAN.md` §3.4.
+### Run settings
 
 **Where a run starts.** The pipeline runs after the developer has picked the replacement (in the
 candidate-retrieval step) and changed the project's dependencies. Each subject's `setup.patch`
@@ -107,8 +63,8 @@ choosing such bundles automatically is future work.
 **Test count.** Because the baseline in the target environment can count no tests, "test count not
 decreasing" is checked against `reference_tests`: the passed tests on the untouched environment.
 
-Every image installs from the frozen PyPI proxy at the snapshot date 2026-10-01 and reinstalls the
-mounted tree at test time, so a dependency the migration adds or bumps takes effect.
+Every Python image installs from the frozen PyPI proxy at the subject's base-commit date and reinstalls
+the mounted tree at test time, so a dependency the migration adds or bumps takes effect.
 
 **No per-agent limits, except a runaway guard.** The case study measures what the agents can do
 in a realistic setting, so `run.py` lifts the recursion limits of all four agents out of reach
@@ -166,56 +122,45 @@ on Ollama cloud; `nvidia/nemotron-3-super-120b-a12b:free` on OpenRouter), free o
 call tools. It is used to test and debug the setup; the model of the final evaluation is not chosen
 yet. Keep all repetitions of a subject on one provider: `run.json` records `provider`.
 
-### Candidate v2 subjects: dspy (litellm → any-llm-sdk) and PraisonAI (litellm → openai) (T1b, cs/T1b)
+### Subject: dspy, litellm → any-llm-sdk
 
-Two more subjects move off litellm after the 2026-03-24 compromise (litellm 1.82.7/1.82.8 shipped a
-credential stealer, GHSA-5mg7-485q-xm76). Both repositories' ranges accepted those releases that day;
-the releases are deleted, so the images install 1.82.6. How they were found and why: 
+dspy moves off litellm after the 2026-03-24 compromise (litellm 1.82.7/1.82.8 shipped a credential
+stealer, GHSA-5mg7-485q-xm76). Its range accepted those releases that day; the releases are deleted, so
+the image installs 1.82.6. How they were found and why: 
 `notes/repo_search_supply_chain.md`.
 
 | Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
 | ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
 | dspy | `a3874e34` (2026-03-23, parent of the litellm pin) | `dspy` | 141 | 29 | 11 | 734 passed, 47 deselected | collection fails: `import litellm` in a test helper |
-| praisonai | `dbcd36ed` (2026-03-26, parent of the litellm cap) | `src/praisonai-agents/praisonaiagents/llm/llm.py` | 1846 | 88 | 1 | 5154 passed, 650 deselected | 136 failed (litellm is imported lazily) |
 
-**The oracle is added, not found.** Both projects' own tests reach the litellm call sites only by
-patching litellm (dspy: 9 of 29 sites by litellm-free tests; PraisonAI: 0 of 88), so a test that
-patches the old library cannot judge the new one. The first setup patch of each subject,
-`<id>/oracle_tests.patch`, adds `tests/oracle/`: a local OpenAI-compatible HTTP server
-(`fake_provider.py`) and tests that assert only on the reply the caller gets and the request the
-provider receives. Any client that speaks the OpenAI HTTP API passes them, before and after the
-migration. Coverage of R by passing litellm-free tests: dspy 29 of 29, PraisonAI 78 of 88 (the other
-10 cannot run at the base commit; two of them sit behind PraisonAI bugs). Breaking each site in turn is
-caught for 31 of 33 (dspy) and 72 of 86 (PraisonAI) mutants. Tooling: `notes/supply_chain/coverage/`.
+**The oracle is added, not found.** dspy's own tests reach the litellm call sites only by patching
+litellm (9 of 29 sites by litellm-free tests), so a test that patches the old library cannot judge the
+new one. `dspy/oracle/` holds a local OpenAI-compatible HTTP server (`fake_provider.py`) and 21 tests
+that assert only on the reply the caller gets and the request the provider receives. Any client that
+speaks the OpenAI HTTP API passes them, before and after the migration. They run all 29 sites; breaking
+each site in turn is caught for 31 of 33 mutants.
 
-**The images.** Dependencies come from the PyPI time machine at the base-commit date
-(`/snapshot/2026-03-23`, `/snapshot/2026-03-26`), not the shared 2026-10-01. Tests run offline: a dead
+**The image.** Dependencies come from the PyPI time machine at the base-commit date
+(`/snapshot/2026-03-23`). Tests run offline: a dead
 proxy for outbound traffic, loopback exempt for the fake provider. Tests that fail on the untouched
 tree are listed in the Dockerfile and dropped by a small pytest plugin, because `--deselect` matches
 node-id prefixes (`test_x` also drops `test_x_async`); a listed path without `::` skips a file that
-fails to import. dspy needs `libsndfile1` (soundfile); PraisonAI replaces its `pytest.ini` addopts
-(a thread timeout aborts the whole run; a signal timeout fails one test).
+fails to import. dspy needs `libsndfile1` (soundfile). The suite runs with `--continue-on-collection-errors`, so a
+test file that still imports litellm fails alone.
 
-**The migration.** `<id>/setup.patch` is the developer's dependency change. dspy: litellm is
+**The migration.** `dspy/setup.patch` is the developer's dependency change: litellm is
 replaced by `any-llm-sdk>=1.12.1` in the runtime dependencies and removed from the dev extra; the
 user picked any-llm-sdk over `openai` because it keeps multi-provider routing (scored by hand in
 `notes/repo_search_supply_chain.md` §7.1; retrieval never generated it). 1.12.1 is the newest release
-in the base-date snapshot (1.13.0 came out later on 2026-03-23). PraisonAI: litellm is removed from
-the `llm` and `memory` extras, and the target is `openai`, already a dependency (pending the user's
-pick). SBOMs: dspy 66 → 37 packages (any-llm-sdk and openresponses-types added; aiohttp and 29 others
-leave with litellm), PraisonAI 95 → 89.
+in the base-date snapshot (1.13.0 came out later on 2026-03-23). SBOMs: 66 → 37 packages (any-llm-sdk and
+openresponses-types added; aiohttp and 29 others leave with litellm).
 
 **A trap in any-llm 1.12.1.** It raises `any_llm.ContextLengthExceededError` for OpenAI's
 `context_length_exceeded` 400 only when `ANY_LLM_UNIFIED_EXCEPTIONS=1` is set; otherwise the raw
 `openai.BadRequestError` comes through. dspy's ReAct truncation and the chat adapter depend on
 recognising that error; the oracle tests check the behaviour, not the exception type.
 
-**Smoke runs (2026-10-17, cs/T2 harness, gemini-3.8-flash).** S1 (pipeline, 30 calls) and S2 (Gemini
-CLI, 10 turns, canary `AGENTS.md`) passed every check of `smoke_check.py` on both subjects. All four
-stopped on their cap before editing code; the pipeline's manifest recall was 1.0 (dspy) and 0.94
-(PraisonAI).
-
-### Candidate v2 subject: dolphinscheduler, fastjson → Gson (T1c, cs/T1c)
+### Subject: DolphinScheduler, fastjson → Gson
 
 Apache DolphinScheduler moved off fastjson to Jackson by hand in 2020 (#2850, #2960). The case study
 migrates it to Gson instead, candidate retrieval's pick (below). The base is the parent of #2850, on
@@ -226,7 +171,7 @@ parameter to `JSON.parseObject` at `DataSourceService.java:529`. How it was foun
 
 | Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
 | ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
-| dolphinscheduler | `c8ab27ac` (2020-05-31, parent of #2850) | common, api, alert, dao, remote, service | 480 | 113 | 16 | 331 run: 330 passed, 1 skipped; 16 test files reference fastjson | compilation fails: `package com.alibaba.fastjson does not exist` |
+| dolphinscheduler | `c8ab27ac` (2020-05-31, parent of #2850) | common, api, alert, dao, remote, service | 480 | 135 | 18 | 331 run: 330 passed, 1 skipped; 16 test files reference fastjson | compilation fails: `package com.alibaba.fastjson does not exist` |
 
 **Scope.** `common` and `api` hold the HTTP-reachable parses and the `JSONUtils` wrapper; `alert`,
 `dao`, `remote` and `service` are the modules `api` is built on and stop compiling once fastjson is
@@ -249,11 +194,6 @@ tree under test. `install.sh` builds the six modules without test sources; `run_
 (fetches github.com) and `OSUtilsTest` (needs host metrics and sudo) are excluded. Maven Central
 blocked this host on 2026-10-17, so the image and the case-study container use Google's mirror of it.
 
-**Pilots.** Run with Jackson as the target, before the switch to Gson. On gemini-3.8-flash, the full
-budget (study `t1c-ds-pilot3`): success in 431 calls and 8 rounds (68 minutes): oracle 44/44, 0
-regressions among 294, no fastjson use left, CVE-2022-25845 gone. The switch changes only the setup
-patch, the SBOMs, the guard's target class and a pre-fetched jar; R and the reference run are unchanged
-(measure-only, study `t1c-ds-measure-gson`), and the preflight resolves `com.google.gson`.
 A DolphinScheduler test writes `dolphinscheduler-common/sql/soft_version` into the tree during the suite;
 every test run deletes the untracked files it wrote outside ignored paths (`tools/execution.run_tests`), so
 it no longer appears in `agent.diff`.
@@ -273,17 +213,17 @@ error_prone_annotations 2.48.0 added.
 
 ## 3. What is measured
 
-| Group | Metrics | Defined in |
+| Group | Metrics | Code |
 | ----- | ------- | ---------- |
-| Success | every oracle test passes, with exactly its node ids collected, and no regression among the suite's tests that passed on the untouched environment outside the test files that reference the outgoing library (decision of 2026-10-17); `success_basis = "full_suite"` for a subject without an oracle. Secondary: the full suite passes. `outgoing_removed`: no residual reference, or old version gone. `landed` = success, outgoing removed and the target library left unpatched (decision of 2026-10-19) | `CASE_STUDY_PLAN.md` §5A |
-| Localisation | call-site recall `|A ∩ R_direct| / |R_direct|` over the sites whose line names the library; flow-derived sites (`.choices`, `.data`) apart as `flow_site_recall`; file recall, missed sites, off-target edits (imports and optional-import guards excluded) | §4.3 |
-| Retrieval | manifest recall against the uncapped `R`; pipeline only | §4.3, §4.4 |
-| Completeness | residual references: CodeQL hits on the migrated tree | §4.3 |
-| Cost | tokens in / out / cached / reasoning per call, per agent, per fixer round; wall time per graph node and per orchestrator tool; USD from `prices.toml` | §7 |
-| Retry behaviour | fixer rounds, termination reason, test result of every round | §5C, RQ4 |
-| Security | vuln count, CVSS sum, EPSS sum, KEV hits, component count for source and twin; introduced, eliminated, shared; realised gain gated on `landed` | §6 |
-| Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none; the Gemini CLI has no manifest stage, so its failures are `migrator` | §4.4 |
-| Test edits | per arm: accepted, rejected, forbidden, restored by the harness after the run, reasons, one line per verdict | §5B |
+| Success | every oracle test passes, with exactly its node ids collected, and no regression among the suite's tests that passed on the untouched environment outside the test files that reference the outgoing library (decision of 2026-10-17); `success_basis = "full_suite"` for a subject without an oracle. Secondary: the full suite passes. `outgoing_removed`: no residual reference, or old version gone. `landed` = success, outgoing removed and the target library left unpatched (decision of 2026-10-19) | `scoring.py` |
+| Localisation | call-site recall `|A ∩ R_direct| / |R_direct|` over the sites whose line names the library; flow-derived sites (`.choices`, `.data`) apart as `flow_site_recall`; file recall, missed sites, off-target edits (imports and optional-import guards excluded) | |
+| Retrieval | manifest recall against the uncapped `R`; pipeline only | |
+| Completeness | residual references: CodeQL hits on the migrated tree | |
+| Cost | tokens in / out / cached / reasoning per call, per agent, per fixer round; wall time per graph node and per orchestrator tool; USD from `prices.toml` | |
+| Retry behaviour | fixer rounds, termination reason, test result of every round | |
+| Security | vuln count, CVSS sum, EPSS sum, KEV hits, component count for source and twin; introduced, eliminated, shared; realised gain gated on `landed` | |
+| Attribution | manifest / migrator / incomplete_weak_suite / suite_misses_sites / none; the Gemini CLI has no manifest stage, so its failures are `migrator` | |
+| Test edits | per arm: accepted, rejected, forbidden, restored by the harness after the run, reasons, one line per verdict | |
 | Target-library patches | per arm, a flag that does not enter success but blocks `landed` (2026-10-19): writes onto the target library's namespace that the migrated production code added (`measure.target_library_patches`). Python: an assignment to an attribute reached through a name bound by importing the library (`any_llm.completion = wrapped`), a `setattr` on such a name, or a `sys.modules` entry under its import roots. Java: a class declared in the library's own package (`package com.google.gson.internal;`), which joins or shadows the library on the classpath; writes the untouched tree already had, test files and files outside the scope are left out. `outcome.json`: `target_library_patches` (file, line, target, kind) and `target_library_patched`; `runs.csv` and `summary.json` count them. The Gemini CLI pilot passed every oracle test through a shim that patched `any_llm` 41 times; the pipeline pilot patched it 0 times | `measure.py` |
 
 **Call-site recall misses edits made by a type change.** A site counts as edited only when the agent's
@@ -412,7 +352,7 @@ which has no call and so was in neither R nor the manifest (the fixer met it as 
 pilot 3's round 2), and +12 type uses, two of them the only lines of `ProcessAddTaskParam.java`. The tier
 stays medium. Pilots 1-3 ran against the old R and manifest. `api_breadth` went from 13 to 19 because it
 counts every member; the query reports each row's kind (`useKind`), but `R_pre.csv` does not keep it yet,
-so call members alone are not counted. Details in `notes/t1c_r_annotations.md`.
+so call members alone are not counted.
 
 The pipeline reads Maven rounds with `graph/surefire_output.py` (compiler errors as build failures
 located in the tree, failing tests at their first project frame; the runs pass `-DtrimStackTrace=false`
@@ -543,7 +483,7 @@ docker compose up -d pypi-timemachine
 ```
 
 ```bash
-docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/nanobot.toml --reps 5 --reasoning on
+docker compose run --rm --no-deps case-study --study s1 --subject evaluation/case_study/subjects/dspy.toml --reps 1 --reasoning default
 ```
 
 From a git worktree, first `export GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)`,
@@ -558,10 +498,10 @@ Measure a subject and see its tier, without running the pipeline:
 uv run python -m evaluation.case_study.run --study s1 --subject cs1 --measure-only
 ```
 
-Run the subject for three repetitions (the first call freezes `study.json`):
+Run the subject once (the first call freezes `study.json`):
 
 ```bash
-uv run python -m evaluation.case_study.run --study s1 --subject cs1 --reps 3
+uv run python -m evaluation.case_study.run --study s1 --subject cs1 --reps 1
 ```
 
 Resume from repetition 4, or redo a repetition after an infrastructure failure (the reason is
@@ -764,12 +704,23 @@ run is `infra_fail`. A failed preflight is `infra_fail` with `infra_reason` and 
 - **Infrastructure failures are rerun, pipeline failures are not.** Infrastructure means Docker or
   network errors, a harness bug, a host timeout. "The pipeline did not manage to migrate" is never
   infrastructure. Every rerun goes through `--rerun REASON`, which writes the journal line.
-- **Label after all runs are done.** Failed runs get one label from the codebook fixed in
-  `CASE_STUDY_PLAN.md` §5C.1 plus a pointer to the evidence file. Passing runs get the two-field
+- **Label after all runs are done.** Failed runs get one label from the codebook below plus a
+  pointer to the evidence file. Passing runs get the two-field
   check (residual references zero? real migration, yes/no and why). One annotator; stated as a
   threat.
-- **Assisted continuation is a separate phase.** One failed run per subject, at most three hints
-  from the fixed menu, logged under `assisted/`, never a point on the cost curves.
+
+| Label | Meaning |
+| ----- | ------- |
+| `hallucinated_api` | The patch calls an API that does not exist in the target library |
+| `incomplete_migration` | The agent declared it was done while sites remained (`residual_refs > 0`, tests fail) |
+| `stopped_early_budget` | `termination_reason` is `max_retries`, `llm_budget` or `recursion_limit` while progress was still being made |
+| `stopped_early_decision` | `termination_reason = pipeline_abort` while progress was still being made |
+| `import_only_edit` | Only import lines were changed |
+| `broken_unrelated_code` | The patch broke code outside `R` |
+| `infinite_reformat` | Iterations rewrite formatting without changing behaviour |
+| `build_or_environment` | The migrated tree does not build or its environment cannot resolve |
+| `reviewer_misjudgement` | The patch reviewer's verdict contradicts the test output or the diff |
+| `harness_error` | The harness, not the pipeline, failed (rerun; kept only if it recurs) |
 
 ## 9. Reproducing the figures
 

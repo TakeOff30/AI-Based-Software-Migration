@@ -34,7 +34,7 @@ LangGraph orchestrator workflow and Deep Agents subagents.
 
 ## Round control and feedback
 
-Changed after the first full dspy run (`notes/e2e_audit.md` on `cs/T1b`, items H1-H3, H5, H7-H9):
+Changed after the first full dspy run (see CHANGELOG.md):
 452 of its 500 calls went to five fixer rounds of ~120 calls, the last round started with 47 calls
 left and produced nothing, and the agents saw truncated, warning-filled test output.
 
