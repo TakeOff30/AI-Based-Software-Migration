@@ -1,0 +1,477 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] -----------< org.apache.dolphinscheduler:case-study-oracle >------------
+[INFO] Building case-study-oracle 1.2.1-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:1.4.1:enforce (enforce-maven-version) @ case-study-oracle ---
+[INFO] 
+[INFO] --- jacoco:0.8.4:prepare-agent (jacoco-initialize) @ case-study-oracle ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- remote-resources:1.5:process (process-resource-bundles) @ case-study-oracle ---
+[INFO] 
+[INFO] --- resources:3.1.0:resources (default-resources) @ case-study-oracle ---
+[INFO] Using 'UTF-8' encoding to copy filtered resources.
+[INFO] skip non existing resourceDirectory /tmp/case_study_oracle/src/main/resources
+[INFO] Copying 3 resources
+[INFO] 
+[INFO] --- compiler:3.3:compile (default-compile) @ case-study-oracle ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- checkstyle:3.0.0:check (default) @ case-study-oracle ---
+[INFO] 
+[INFO] --- resources:3.1.0:testResources (default-testResources) @ case-study-oracle ---
+[INFO] Using 'UTF-8' encoding to copy filtered resources.
+[INFO] skip non existing resourceDirectory /tmp/case_study_oracle/src/test/resources
+[INFO] Copying 3 resources
+[INFO] 
+[INFO] --- compiler:3.3:testCompile (default-testCompile) @ case-study-oracle ---
+[INFO] Changes detected - recompiling the module!
+[INFO] Compiling 8 source files to /tmp/case_study_oracle/target/test-classes
+[INFO] /tmp/case_study_oracle/src/test/java/org/apache/dolphinscheduler/oracle/DataSourceServiceOracleTest.java: /tmp/case_study_oracle/src/test/java/org/apache/dolphinscheduler/oracle/DataSourceServiceOracleTest.java uses unchecked or unsafe operations.
+[INFO] /tmp/case_study_oracle/src/test/java/org/apache/dolphinscheduler/oracle/DataSourceServiceOracleTest.java: Recompile with -Xlint:unchecked for details.
+[INFO] 
+[INFO] --- surefire:2.22.1:test (default-test) @ case-study-oracle ---
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running org.apache.dolphinscheduler.oracle.DataSourceServiceOracleTest
+23:41:50.380 [main] INFO ru.yandex.clickhouse.ClickHouseDriver - Driver registered
+23:41:50.568 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:postgresql://127.0.0.1:5432","database":"db","jdbcUrl":"jdbc:postgresql://127.0.0.1:5432/db","user":"pguser","password":"pgpass","other":"ssl\u003dfalse"}
+23:41:50.572 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:mysql://127.0.0.1:3306","database":"test","jdbcUrl":"jdbc:mysql://127.0.0.1:3306/test","user":"root","password":"secret","other":"useSSL\u003dfalse"}
+23:41:50.578 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:hive2://127.0.0.1:10000","database":"default","jdbcUrl":"jdbc:hive2://127.0.0.1:10000/default","user":"hive","password":"pw","other":"a\u003d1;b\u003d2"}
+23:41:50.578 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:db2://127.0.0.1:50000","database":"sample","jdbcUrl":"jdbc:db2://127.0.0.1:50000/sample","user":"db2","password":"pw","other":"a\u003d1;"}
+23:41:50.578 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:oracle:thin:@127.0.0.1:1521","database":"orcl","jdbcUrl":"jdbc:oracle:thin:@127.0.0.1:1521:orcl","user":"scott","password":"tiger"}
+23:41:50.579 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:mysql://127.0.0.1:3306","database":"test","jdbcUrl":"jdbc:mysql://127.0.0.1:3306/test","user":"root","password":"secret","other":"useSSL\u003dfalse"}
+23:41:50.587 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:mysql://127.0.0.1:3306","database":"db","jdbcUrl":"jdbc:mysql://127.0.0.1:3306/db","user":"u-MYSQL","password":"p-MYSQL"}
+23:41:50.587 [main] ERROR org.apache.dolphinscheduler.api.service.DataSourceService - com.mysql.jdbc.Driver
+java.lang.ClassNotFoundException: com.mysql.jdbc.Driver
+	at java.net.URLClassLoader.findClass(URLClassLoader.java:387)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:418)
+	at sun.misc.Launcher$AppClassLoader.loadClass(Launcher.java:352)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:351)
+	at java.lang.Class.forName0(Native Method)
+	at java.lang.Class.forName(Class.java:264)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.getConnection(DataSourceService.java:388)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.checkConnection(DataSourceService.java:447)
+	at org.apache.dolphinscheduler.oracle.DataSourceServiceOracleTest.checkConnectionParsesTheParameterOfEveryDatabaseType(DataSourceServiceOracleTest.java:202)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.internal.runners.statements.RunAfters.evaluate(RunAfters.java:27)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.mockito.internal.runners.DefaultInternalRunner$1.run(DefaultInternalRunner.java:79)
+	at org.mockito.internal.runners.DefaultInternalRunner.run(DefaultInternalRunner.java:85)
+	at org.mockito.junit.MockitoJUnitRunner.run(MockitoJUnitRunner.java:163)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+23:41:50.588 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:hive2://127.0.0.1:10000","database":"db","jdbcUrl":"jdbc:hive2://127.0.0.1:10000/db","user":"u-HIVE","password":"p-HIVE"}
+23:41:50.588 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:hive2://127.0.0.1:10000","database":"db","jdbcUrl":"jdbc:hive2://127.0.0.1:10000/db","user":"u-SPARK","password":"p-SPARK"}
+23:41:50.588 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:clickhouse://127.0.0.1:8123","database":"db","jdbcUrl":"jdbc:clickhouse://127.0.0.1:8123/db","user":"u-CLICKHOUSE","password":"p-CLICKHOUSE"}
+23:41:50.588 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:oracle:thin:@//127.0.0.1:1521","database":"db","jdbcUrl":"jdbc:oracle:thin:@//127.0.0.1:1521/db","user":"u-ORACLE","password":"p-ORACLE"}
+23:41:50.589 [main] ERROR org.apache.dolphinscheduler.api.service.DataSourceService - oracle.jdbc.driver.OracleDriver
+java.lang.ClassNotFoundException: oracle.jdbc.driver.OracleDriver
+	at java.net.URLClassLoader.findClass(URLClassLoader.java:387)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:418)
+	at sun.misc.Launcher$AppClassLoader.loadClass(Launcher.java:352)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:351)
+	at java.lang.Class.forName0(Native Method)
+	at java.lang.Class.forName(Class.java:264)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.getConnection(DataSourceService.java:414)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.checkConnection(DataSourceService.java:447)
+	at org.apache.dolphinscheduler.oracle.DataSourceServiceOracleTest.checkConnectionParsesTheParameterOfEveryDatabaseType(DataSourceServiceOracleTest.java:202)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.internal.runners.statements.RunAfters.evaluate(RunAfters.java:27)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.mockito.internal.runners.DefaultInternalRunner$1.run(DefaultInternalRunner.java:79)
+	at org.mockito.internal.runners.DefaultInternalRunner.run(DefaultInternalRunner.java:85)
+	at org.mockito.junit.MockitoJUnitRunner.run(MockitoJUnitRunner.java:163)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+23:41:50.589 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:sqlserver://127.0.0.1:1433","database":"db","jdbcUrl":"jdbc:sqlserver://127.0.0.1:1433/db","user":"u-SQLSERVER","password":"p-SQLSERVER"}
+23:41:50.589 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:db2://127.0.0.1:50000","database":"db","jdbcUrl":"jdbc:db2://127.0.0.1:50000/db","user":"u-DB2","password":"p-DB2"}
+23:41:50.590 [main] ERROR org.apache.dolphinscheduler.api.service.DataSourceService - com.ibm.db2.jcc.DB2Driver
+java.lang.ClassNotFoundException: com.ibm.db2.jcc.DB2Driver
+	at java.net.URLClassLoader.findClass(URLClassLoader.java:387)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:418)
+	at sun.misc.Launcher$AppClassLoader.loadClass(Launcher.java:352)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:351)
+	at java.lang.Class.forName0(Native Method)
+	at java.lang.Class.forName(Class.java:264)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.getConnection(DataSourceService.java:422)
+	at org.apache.dolphinscheduler.api.service.DataSourceService.checkConnection(DataSourceService.java:447)
+	at org.apache.dolphinscheduler.oracle.DataSourceServiceOracleTest.checkConnectionParsesTheParameterOfEveryDatabaseType(DataSourceServiceOracleTest.java:202)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.internal.runners.statements.RunBefores.evaluate(RunBefores.java:26)
+	at org.junit.internal.runners.statements.RunAfters.evaluate(RunAfters.java:27)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.mockito.internal.runners.DefaultInternalRunner$1.run(DefaultInternalRunner.java:79)
+	at org.mockito.internal.runners.DefaultInternalRunner.run(DefaultInternalRunner.java:85)
+	at org.mockito.junit.MockitoJUnitRunner.run(MockitoJUnitRunner.java:163)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+23:41:50.590 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:postgresql://127.0.0.1:5432","database":"db","jdbcUrl":"jdbc:postgresql://127.0.0.1:5432/db","user":"pguser","password":"old-secret"}
+23:41:50.590 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:postgresql://127.0.0.1:5432","database":"db","jdbcUrl":"jdbc:postgresql://127.0.0.1:5432/db","user":"pguser","password":"new-secret"}
+23:41:50.593 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:postgresql://127.0.0.1:5432","database":"db","jdbcUrl":"jdbc:postgresql://127.0.0.1:5432/db","user":"pguser","password":"old-secret"}
+23:41:50.593 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:postgresql://127.0.0.1:5432","database":"db2","jdbcUrl":"jdbc:postgresql://127.0.0.1:5432/db2","user":"pguser","password":""}
+23:41:50.594 [main] INFO org.apache.dolphinscheduler.api.service.DataSourceService - parameters map-----{"address":"jdbc:mysql://127.0.0.1:3306","database":"test","jdbcUrl":"jdbc:mysql://127.0.0.1:3306/test","user":"root","password":"secret","other":"useSSL\u003dfalse\u0026characterEncoding\u003dutf8"}
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.328 s - in org.apache.dolphinscheduler.oracle.DataSourceServiceOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.EnterpriseWeChatTokenOracleTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.146 s - in org.apache.dolphinscheduler.oracle.EnterpriseWeChatTokenOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.EnvironmentGuardOracleTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0 s - in org.apache.dolphinscheduler.oracle.EnvironmentGuardOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.ProcessDefinitionServiceOracleTest
+23:41:50.853 [main] INFO org.apache.dolphinscheduler.api.service.ProcessDefinitionService - create sub process, project: projB, process name: child
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.122 s - in org.apache.dolphinscheduler.oracle.ProcessDefinitionServiceOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest
+23:41:50.872 [main] ERROR org.apache.dolphinscheduler.common.utils.JSONUtils - JSONArray.parseArray exception!
+com.google.gson.JsonSyntaxException: java.io.EOFException: End of input at line 1 column 9 path $[0].broken
+	at com.google.gson.Gson.fromJson(Gson.java:1101)
+	at com.google.gson.Gson.fromJson(Gson.java:981)
+	at com.google.gson.Gson.fromJson(Gson.java:891)
+	at com.google.gson.Gson.fromJson(Gson.java:857)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils.toList(JSONUtils.java:227)
+	at org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest.toListReadsEveryElement(JsonUtilsOracleTest.java:75)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+Caused by: java.io.EOFException: End of input at line 1 column 9 path $[0].broken
+	at com.google.gson.stream.JsonReader.nextNonWhitespace(JsonReader.java:1605)
+	at com.google.gson.stream.JsonReader.doPeek(JsonReader.java:646)
+	at com.google.gson.stream.JsonReader.skipValue(JsonReader.java:1396)
+	at com.google.gson.internal.bind.ReflectiveTypeAdapterFactory$Adapter.read(ReflectiveTypeAdapterFactory.java:515)
+	at com.google.gson.internal.bind.TypeAdapterRuntimeTypeWrapper.read(TypeAdapterRuntimeTypeWrapper.java:40)
+	at com.google.gson.internal.bind.CollectionTypeAdapterFactory$Adapter.read(CollectionTypeAdapterFactory.java:84)
+	at com.google.gson.internal.bind.CollectionTypeAdapterFactory$Adapter.read(CollectionTypeAdapterFactory.java:64)
+	at com.google.gson.Gson.fromJson(Gson.java:1080)
+	... 30 common frames omitted
+23:41:50.873 [main] ERROR org.apache.dolphinscheduler.common.utils.JSONUtils - parse object exception!
+com.google.gson.JsonSyntaxException: com.google.gson.stream.MalformedJsonException: Expected ':' at line 1 column 7 path $.not
+See https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+	at com.google.gson.Gson.fromJson(Gson.java:1106)
+	at com.google.gson.Gson.fromJson(Gson.java:981)
+	at com.google.gson.Gson.fromJson(Gson.java:891)
+	at com.google.gson.Gson.fromJson(Gson.java:828)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils.parseObject(JSONUtils.java:193)
+	at org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest.parseObjectWithClassReturnsNullForEmptyOrBrokenInput(JsonUtilsOracleTest.java:64)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+Caused by: com.google.gson.stream.MalformedJsonException: Expected ':' at line 1 column 7 path $.not
+See https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+	at com.google.gson.stream.JsonReader.syntaxError(JsonReader.java:1817)
+	at com.google.gson.stream.JsonReader.doPeek(JsonReader.java:657)
+	at com.google.gson.stream.JsonReader.skipValue(JsonReader.java:1396)
+	at com.google.gson.internal.bind.ReflectiveTypeAdapterFactory$Adapter.read(ReflectiveTypeAdapterFactory.java:515)
+	at com.google.gson.Gson.fromJson(Gson.java:1080)
+	... 30 common frames omitted
+23:41:50.874 [main] ERROR org.apache.dolphinscheduler.common.utils.JSONUtils - json to map exception!
+com.google.gson.JsonSyntaxException: java.io.EOFException: End of input at line 1 column 8 path $.
+	at com.google.gson.Gson.fromJson(Gson.java:1101)
+	at com.google.gson.Gson.fromJson(Gson.java:981)
+	at com.google.gson.Gson.fromJson(Gson.java:891)
+	at com.google.gson.Gson.fromJson(Gson.java:857)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils.toMap(JSONUtils.java:321)
+	at org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest.toMapWithTypesReadsEveryEntry(JsonUtilsOracleTest.java:95)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+Caused by: java.io.EOFException: End of input at line 1 column 8 path $.
+	at com.google.gson.stream.JsonReader.nextNonWhitespace(JsonReader.java:1605)
+	at com.google.gson.stream.JsonReader.doPeek(JsonReader.java:646)
+	at com.google.gson.stream.JsonReader.peek(JsonReader.java:545)
+	at com.google.gson.internal.bind.ObjectTypeAdapter.read(ObjectTypeAdapter.java:112)
+	at com.google.gson.internal.bind.TypeAdapterRuntimeTypeWrapper.read(TypeAdapterRuntimeTypeWrapper.java:40)
+	at com.google.gson.internal.bind.MapTypeAdapterFactory$Adapter.read(MapTypeAdapterFactory.java:203)
+	at com.google.gson.internal.bind.MapTypeAdapterFactory$Adapter.read(MapTypeAdapterFactory.java:161)
+	at com.google.gson.Gson.fromJson(Gson.java:1080)
+	... 30 common frames omitted
+23:41:50.878 [main] ERROR org.apache.dolphinscheduler.common.utils.JSONUtils - json to map exception!
+com.google.gson.JsonSyntaxException: java.io.EOFException: End of input at line 1 column 8 path $.
+	at com.google.gson.Gson.fromJson(Gson.java:1101)
+	at com.google.gson.Gson.fromJson(Gson.java:981)
+	at com.google.gson.Gson.fromJson(Gson.java:891)
+	at com.google.gson.Gson.fromJson(Gson.java:857)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils.toMap(JSONUtils.java:296)
+	at org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest.toMapReadsStringValues(JsonUtilsOracleTest.java:85)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:50)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:47)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:325)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:78)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:57)
+	at org.junit.runners.ParentRunner$3.run(ParentRunner.java:290)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:71)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:288)
+	at org.junit.runners.ParentRunner.access$000(ParentRunner.java:58)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:268)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:363)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+Caused by: java.io.EOFException: End of input at line 1 column 8 path $.
+	at com.google.gson.stream.JsonReader.nextNonWhitespace(JsonReader.java:1605)
+	at com.google.gson.stream.JsonReader.doPeek(JsonReader.java:646)
+	at com.google.gson.stream.JsonReader.peek(JsonReader.java:545)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils$StringAdapter.read(JSONUtils.java:54)
+	at org.apache.dolphinscheduler.common.utils.JSONUtils$StringAdapter.read(JSONUtils.java:51)
+	at com.google.gson.internal.bind.TypeAdapterRuntimeTypeWrapper.read(TypeAdapterRuntimeTypeWrapper.java:40)
+	at com.google.gson.internal.bind.MapTypeAdapterFactory$Adapter.read(MapTypeAdapterFactory.java:203)
+	at com.google.gson.internal.bind.MapTypeAdapterFactory$Adapter.read(MapTypeAdapterFactory.java:161)
+	at com.google.gson.Gson.fromJson(Gson.java:1080)
+	... 30 common frames omitted
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s - in org.apache.dolphinscheduler.oracle.JsonUtilsOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.InstanceAndResourceOracleTest
+23:41:50.890 [main] INFO org.apache.dolphinscheduler.api.service.ResourcesService - {"id":0,"pid":0,"isDirctory":false,"children":[{"id":1,"pid":-1,"name":"dir","fullName":"dir","isDirctory":false,"idValue":"1_1","type":"FILE","children":[{"id":2,"pid":1,"name":"run.sh","fullName":"dir/run.sh","isDirctory":false,"idValue":"2_0","type":"FILE","children":[]}]}]}
+23:41:50.890 [main] INFO org.apache.dolphinscheduler.api.service.ResourcesService - [{"id":1,"pid":-1,"name":"dir","fullName":"dir","isDirctory":false,"idValue":"1_1","type":"FILE","children":[{"id":2,"pid":1,"name":"run.sh","fullName":"dir/run.sh","isDirctory":false,"idValue":"2_0","type":"FILE","children":[]}]}]
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.013 s - in org.apache.dolphinscheduler.oracle.InstanceAndResourceOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.HadoopUtilsOracleTest
+ScriptEngineManager providers.next(): javax.script.ScriptEngineFactory: Provider jdk.nashorn.api.scripting.NashornScriptEngineFactory not a subtype
+23:41:51.424 [main] ERROR org.apache.dolphinscheduler.common.utils.HadoopUtils - null
+java.lang.NullPointerException: null
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils.initHdfsPath(HadoopUtils.java:96)
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils.<init>(HadoopUtils.java:80)
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils.<init>(HadoopUtils.java:51)
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils$1.load(HadoopUtils.java:69)
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils$1.load(HadoopUtils.java:66)
+	at com.google.common.cache.LocalCache$LoadingValueReference.loadFuture(LocalCache.java:3628)
+	at com.google.common.cache.LocalCache$Segment.loadSync(LocalCache.java:2336)
+	at com.google.common.cache.LocalCache$Segment.lockedGetOrLoad(LocalCache.java:2295)
+	at com.google.common.cache.LocalCache$Segment.get(LocalCache.java:2208)
+	at com.google.common.cache.LocalCache.get(LocalCache.java:4053)
+	at com.google.common.cache.LocalCache.getOrLoad(LocalCache.java:4057)
+	at com.google.common.cache.LocalCache$LocalLoadingCache.get(LocalCache.java:4986)
+	at com.google.common.cache.LocalCache$LocalLoadingCache.getUnchecked(LocalCache.java:4992)
+	at org.apache.dolphinscheduler.common.utils.HadoopUtils.getInstance(HadoopUtils.java:85)
+	at org.apache.dolphinscheduler.oracle.HadoopUtilsOracleTest.applicationStatusComesFromTheResourceManagerAnswer(HadoopUtilsOracleTest.java:46)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
+	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.lang.reflect.Method.invoke(Method.java:498)
+	at org.junit.internal.runners.TestMethod.invoke(TestMethod.java:68)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl$PowerMockJUnit44MethodRunner.runTestMethod(PowerMockJUnit44RunnerDelegateImpl.java:326)
+	at org.junit.internal.runners.MethodRoadie$2.run(MethodRoadie.java:89)
+	at org.junit.internal.runners.MethodRoadie.runBeforesThenTestThenAfters(MethodRoadie.java:97)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl$PowerMockJUnit44MethodRunner.executeTest(PowerMockJUnit44RunnerDelegateImpl.java:310)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit47RunnerDelegateImpl$PowerMockJUnit47MethodRunner.executeTestInSuper(PowerMockJUnit47RunnerDelegateImpl.java:131)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit47RunnerDelegateImpl$PowerMockJUnit47MethodRunner.access$100(PowerMockJUnit47RunnerDelegateImpl.java:59)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit47RunnerDelegateImpl$PowerMockJUnit47MethodRunner$TestExecutorStatement.evaluate(PowerMockJUnit47RunnerDelegateImpl.java:147)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit47RunnerDelegateImpl$PowerMockJUnit47MethodRunner.evaluateStatement(PowerMockJUnit47RunnerDelegateImpl.java:107)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit47RunnerDelegateImpl$PowerMockJUnit47MethodRunner.executeTest(PowerMockJUnit47RunnerDelegateImpl.java:82)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl$PowerMockJUnit44MethodRunner.runBeforesThenTestThenAfters(PowerMockJUnit44RunnerDelegateImpl.java:298)
+	at org.junit.internal.runners.MethodRoadie.runTest(MethodRoadie.java:87)
+	at org.junit.internal.runners.MethodRoadie.run(MethodRoadie.java:50)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl.invokeTestMethod(PowerMockJUnit44RunnerDelegateImpl.java:218)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl.runMethods(PowerMockJUnit44RunnerDelegateImpl.java:160)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl$1.run(PowerMockJUnit44RunnerDelegateImpl.java:134)
+	at org.junit.internal.runners.ClassRoadie.runUnprotected(ClassRoadie.java:34)
+	at org.junit.internal.runners.ClassRoadie.runProtected(ClassRoadie.java:44)
+	at org.powermock.modules.junit4.internal.impl.PowerMockJUnit44RunnerDelegateImpl.run(PowerMockJUnit44RunnerDelegateImpl.java:136)
+	at org.powermock.modules.junit4.common.internal.impl.JUnit4TestSuiteChunkerImpl.run(JUnit4TestSuiteChunkerImpl.java:117)
+	at org.powermock.modules.junit4.common.internal.impl.AbstractCommonPowerMockRunner.run(AbstractCommonPowerMockRunner.java:57)
+	at org.powermock.modules.junit4.PowerMockRunner.run(PowerMockRunner.java:59)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.execute(JUnit4Provider.java:365)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeWithRerun(JUnit4Provider.java:273)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.executeTestSet(JUnit4Provider.java:238)
+	at org.apache.maven.surefire.junit4.JUnit4Provider.invoke(JUnit4Provider.java:159)
+	at org.apache.maven.surefire.booter.ForkedBooter.invokeProviderInSameClassLoader(ForkedBooter.java:384)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:345)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:126)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:418)
+23:41:51.428 [main] WARN org.apache.dolphinscheduler.common.utils.HadoopUtils - should not step here
+23:41:51.428 [main] INFO org.apache.dolphinscheduler.common.utils.HadoopUtils - applicationUrl=
+23:41:51.548 [main] WARN org.apache.dolphinscheduler.common.utils.HadoopUtils - should not step here
+23:41:51.549 [main] INFO org.apache.dolphinscheduler.common.utils.HadoopUtils - applicationUrl=
+23:41:51.550 [main] WARN org.apache.dolphinscheduler.common.utils.HadoopUtils - should not step here
+23:41:51.550 [main] INFO org.apache.dolphinscheduler.common.utils.HadoopUtils - applicationUrl=
+23:41:51.550 [main] INFO org.apache.dolphinscheduler.common.utils.HadoopUtils - jobHistoryUrl=http://ark1:19888/ws/v1/history/mapreduce/jobs/job_3
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.671 s - in org.apache.dolphinscheduler.oracle.HadoopUtilsOracleTest
+[INFO] Running org.apache.dolphinscheduler.oracle.DependencyModulesOracleTest
+23:41:51.575 [main] DEBUG io.netty.util.internal.logging.InternalLoggerFactory - Using SLF4J as the default logging framework
+23:41:51.576 [main] DEBUG io.netty.util.internal.InternalThreadLocalMap - -Dio.netty.threadLocalMap.stringBuilder.initialSize: 1024
+23:41:51.576 [main] DEBUG io.netty.util.internal.InternalThreadLocalMap - -Dio.netty.threadLocalMap.stringBuilder.maxSize: 4096
+23:41:51.578 [main] DEBUG io.netty.channel.MultithreadEventLoopGroup - -Dio.netty.eventLoopThreads: 20
+23:41:51.584 [main] DEBUG io.netty.channel.nio.NioEventLoop - -Dio.netty.noKeySetOptimization: false
+23:41:51.584 [main] DEBUG io.netty.channel.nio.NioEventLoop - -Dio.netty.selectorAutoRebuildThreshold: 512
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - -Dio.netty.noUnsafe: false
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - Java version: 8
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - sun.misc.Unsafe.theUnsafe: available
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - sun.misc.Unsafe.copyMemory: available
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - java.nio.Buffer.address: available
+23:41:51.591 [main] DEBUG io.netty.util.internal.PlatformDependent0 - direct buffer constructor: available
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent0 - java.nio.Bits.unaligned: available, true
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent0 - jdk.internal.misc.Unsafe.allocateUninitializedArray(int): unavailable prior to Java9
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent0 - java.nio.DirectByteBuffer.<init>(long, int): available
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent - sun.misc.Unsafe: available
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent - -Dio.netty.tmpdir: /tmp (java.io.tmpdir)
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent - -Dio.netty.bitMode: 64 (sun.arch.data.model)
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent - -Dio.netty.maxDirectMemory: 1851260928 bytes
+23:41:51.592 [main] DEBUG io.netty.util.internal.PlatformDependent - -Dio.netty.uninitializedArrayAllocationThreshold: -1
+23:41:51.593 [main] DEBUG io.netty.util.internal.CleanerJava6 - java.nio.ByteBuffer.cleaner(): available
+23:41:51.593 [main] DEBUG io.netty.util.internal.PlatformDependent - -Dio.netty.noPreferDirect: false
+23:41:51.595 [main] DEBUG io.netty.util.internal.PlatformDependent - org.jctools-core.MpscChunkedArrayQueue: available
+23:41:51.606 [main] INFO org.apache.dolphinscheduler.service.log.LogClientService - roll view log, host : 127.0.0.1, port : 50051, path /logs/task.log, skipLineNum 0 ,limit 100
+23:41:51.608 [main] INFO org.apache.dolphinscheduler.remote.NettyRemotingClient - netty client closed
+23:41:51.608 [main] INFO org.apache.dolphinscheduler.service.log.LogClientService - logger client closed
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.049 s - in org.apache.dolphinscheduler.oracle.DependencyModulesOracleTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 44, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.4:report (jacoco-site) @ case-study-oracle ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  5.362 s
+[INFO] Finished at: 2026-10-18T23:41:52Z
+[INFO] ------------------------------------------------------------------------
+Tests run: 44, Failures: 0, Errors: 0, Skipped: 0

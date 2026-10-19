@@ -1,0 +1,257 @@
+{
+  "search_summary": "CodeQL scan of /Users/oliver/workspace/AI-Based-Software-Migration/.claude/worktrees/v2-runs/workspace/case_study/v2-pipeline/dspy/rep1/stanfordnlp__dspy. Packages: litellm=39. Rows: 1137 raw -> 36 occurrences across 11 files (1101 dropped as duplicate, out-of-repo, test or capped). API surface: litellm: replaced by the substitution, every use must go (36 rows).",
+  "occurrences": [
+    {
+      "file": "dspy/adapters/base.py",
+      "line_start": 87,
+      "line_end": 87,
+      "package": "litellm",
+      "api_call": "supports_function_calling"
+    },
+    {
+      "file": "dspy/adapters/chat_adapter.py",
+      "line_start": 5,
+      "line_end": 5,
+      "package": "litellm",
+      "api_call": "ContextWindowExceededError"
+    },
+    {
+      "file": "dspy/adapters/json_adapter.py",
+      "line_start": 49,
+      "line_end": 49,
+      "package": "litellm",
+      "api_call": "get_supported_openai_params"
+    },
+    {
+      "file": "dspy/adapters/json_adapter.py",
+      "line_start": 57,
+      "line_end": 57,
+      "package": "litellm",
+      "api_call": "supports_response_schema"
+    },
+    {
+      "file": "dspy/adapters/types/base_type.py",
+      "line_start": 7,
+      "line_end": 7,
+      "package": "litellm",
+      "api_call": "ModelResponseStream"
+    },
+    {
+      "file": "dspy/adapters/types/reasoning.py",
+      "line_start": 64,
+      "line_end": 64,
+      "package": "litellm",
+      "api_call": "supports_reasoning"
+    },
+    {
+      "file": "dspy/clients/__init__.py",
+      "line_start": 85,
+      "line_end": 85,
+      "package": "litellm",
+      "api_call": "verbose_logger"
+    },
+    {
+      "file": "dspy/clients/__init__.py",
+      "line_start": 89,
+      "line_end": 89,
+      "package": "litellm",
+      "api_call": "setLevel"
+    },
+    {
+      "file": "dspy/clients/__init__.py",
+      "line_start": 90,
+      "line_end": 90,
+      "package": "litellm",
+      "api_call": "handlers"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 152,
+      "line_end": 152,
+      "package": "litellm",
+      "api_call": "cache"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 153,
+      "line_end": 153,
+      "package": "litellm",
+      "api_call": "embedding"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 154,
+      "line_end": 154,
+      "package": "litellm",
+      "api_call": "data"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 168,
+      "line_end": 168,
+      "package": "litellm",
+      "api_call": "cache"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 169,
+      "line_end": 169,
+      "package": "litellm",
+      "api_call": "aembedding"
+    },
+    {
+      "file": "dspy/clients/embedding.py",
+      "line_start": 170,
+      "line_end": 170,
+      "package": "litellm",
+      "api_call": "data"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 325,
+      "line_end": 325,
+      "package": "litellm",
+      "api_call": "acompletion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 325,
+      "line_end": 330,
+      "package": "litellm",
+      "api_call": "acompletion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 338,
+      "line_end": 338,
+      "package": "litellm",
+      "api_call": "stream_chunk_builder"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 360,
+      "line_end": 360,
+      "package": "litellm",
+      "api_call": "completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 360,
+      "line_end": 366,
+      "package": "litellm",
+      "api_call": "completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 388,
+      "line_end": 388,
+      "package": "litellm",
+      "api_call": "text_completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 388,
+      "line_end": 398,
+      "package": "litellm",
+      "api_call": "text_completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 408,
+      "line_end": 408,
+      "package": "litellm",
+      "api_call": "acompletion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 408,
+      "line_end": 414,
+      "package": "litellm",
+      "api_call": "acompletion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 434,
+      "line_end": 434,
+      "package": "litellm",
+      "api_call": "atext_completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 434,
+      "line_end": 444,
+      "package": "litellm",
+      "api_call": "atext_completion"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 454,
+      "line_end": 454,
+      "package": "litellm",
+      "api_call": "responses"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 454,
+      "line_end": 460,
+      "package": "litellm",
+      "api_call": "responses"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 470,
+      "line_end": 470,
+      "package": "litellm",
+      "api_call": "aresponses"
+    },
+    {
+      "file": "dspy/clients/lm.py",
+      "line_start": 470,
+      "line_end": 476,
+      "package": "litellm",
+      "api_call": "aresponses"
+    },
+    {
+      "file": "dspy/predict/react.py",
+      "line_start": 4,
+      "line_end": 4,
+      "package": "litellm",
+      "api_call": "ContextWindowExceededError"
+    },
+    {
+      "file": "dspy/streaming/streamify.py",
+      "line_start": 13,
+      "line_end": 13,
+      "package": "litellm",
+      "api_call": "ModelResponseStream"
+    },
+    {
+      "file": "dspy/streaming/streamify.py",
+      "line_start": 274,
+      "line_end": 274,
+      "package": "litellm",
+      "api_call": "ModelResponseStream"
+    },
+    {
+      "file": "dspy/streaming/streaming_listener.py",
+      "line_start": 8,
+      "line_end": 8,
+      "package": "litellm",
+      "api_call": "ModelResponseStream"
+    },
+    {
+      "file": "dspy/streaming/streaming_listener.py",
+      "line_start": 155,
+      "line_end": 155,
+      "package": "litellm",
+      "api_call": "content"
+    },
+    {
+      "file": "dspy/streaming/streaming_listener.py",
+      "line_start": 166,
+      "line_end": 166,
+      "package": "litellm",
+      "api_call": "find"
+    }
+  ]
+}

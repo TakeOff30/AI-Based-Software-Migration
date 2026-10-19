@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.63.0",
+  "image_id": "sha256:395f910c1b727edb92b1dffafc7ed7492cc28429a7dd7f0514331940ec2e12cc",
+  "baseline_sha": "880b0d74aaa8b392f1a36d2023d6b3b11298bd2a",
+  "declared_tools": [
+    "glob",
+    "google_web_search",
+    "grep_search",
+    "list_background_processes",
+    "list_directory",
+    "read_background_output",
+    "read_file",
+    "replace",
+    "run_shell_command",
+    "update_topic",
+    "web_fetch",
+    "write_file"
+  ],
+  "sampling": [
+    {
+      "model": "gemini-3.8-flash",
+      "temperature": 0,
+      "top_p": 0.95,
+      "max_output_tokens": 32768,
+      "requests": 478
+    },
+    {
+      "model": "gemini-3-flash-preview",
+      "temperature": 0,
+      "top_p": 1,
+      "max_output_tokens": null,
+      "requests": 30
+    }
+  ],
+  "policy_sha256": "90b2f5651ffc029967a91e100167d46e0dffa15b0b3c2edc8e83da542cd3e555",
+  "test_runs": 9,
+  "shell_refusals": {
+    "count": 3,
+    "denied_by_policy": 3,
+    "command_substitution": 0,
+    "commands": [
+      "cat /opt/case_study/oracle/test_http_oracle.py",
+      "git grep -l \"litellm\" tests/",
+      "python3 -m pytest tests/clients/test_lm.py -k \"test_dspy_cache\""
+    ]
+  }
+}

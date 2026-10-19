@@ -1,0 +1,243 @@
+=== oracle: its own test process ===
+..F..................                                                                                                                                                                                                                              [100%]
+======================================================================================================================== FAILURES ========================================================================================================================
+______________________________________________________________________________________________ test_text_model_sends_one_prompt_to_the_completions_endpoint ______________________________________________________________________________________________
+test_http_oracle.py:64: in test_text_model_sends_one_prompt_to_the_completions_endpoint
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:88: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:218: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:491: in litellm_text_completion
+    return fn(
+/app/dspy/clients/__init__.py:187: in text_completion
+    return syncify(_run)()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/asyncer/_main.py:317: in wrapper
+    return anyio.from_thread.run(partial_f)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py:89: in run
+    token = _token_or_error(token)
+            ^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py:61: in _token_or_error
+    raise NoEventLoopError(
+E   anyio.NoEventLoopError: Not running inside an AnyIO worker thread, and no event loop token was provided
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/19 16:32:25 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+================================================================================================================ short test summary info =================================================================================================================
+FAILED test_http_oracle.py::test_text_model_sends_one_prompt_to_the_completions_endpoint - anyio.NoEventLoopError: Not running inside an AnyIO worker thread, and no event loop token was provided
+1 failed, 20 passed in 12.85s
+=== project test suite ===
+.................................................................................................sssF..F.......s..........s...ssssssssssssssssssssssss.................sssss...........sssss...................................................... [ 30%]
+.......sssssssssssssss.........ssssssssssssssssssssss.................................sssssssssssssssssssssssssssssssssssssssss....sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 61%]
+sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss........................................................................................................................................................................... [ 92%]
+........ss..................s.............s............s....                                                                                                                                                                                       [100%]
+========================================================================================================================= ERRORS =========================================================================================================================
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_baml_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_baml_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_baml_adapter.py:6: in <module>
+    from litellm import Choices, Message
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_chat_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_chat_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_chat_adapter.py:6: in <module>
+    from litellm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_json_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_json_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_json_adapter.py:5: in <module>
+    from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_xml_adapter.py ___________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_xml_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_xml_adapter.py:6: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_______________________________________________________________________________________________________ ERROR collecting tests/clients/test_lm.py ________________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/clients/test_lm.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/clients/test_lm.py:9: in <module>
+    import litellm
+E   ModuleNotFoundError: No module named 'litellm'
+________________________________________________________________________________________________ ERROR collecting tests/predict/test_chain_of_thought.py _________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_chain_of_thought.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_chain_of_thought.py:4: in <module>
+    from litellm.utils import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_____________________________________________________________________________________________________ ERROR collecting tests/predict/test_predict.py _____________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_predict.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_predict.py:13: in <module>
+    from litellm import ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+______________________________________________________________________________________________________ ERROR collecting tests/predict/test_react.py ______________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_react.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_react.py:3: in <module>
+    import litellm
+E   ModuleNotFoundError: No module named 'litellm'
+_________________________________________________________________________________________________ ERROR collecting tests/primitives/test_base_module.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/primitives/test_base_module.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/primitives/test_base_module.py:8: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+___________________________________________________________________________________________________ ERROR collecting tests/streaming/test_streaming.py ___________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/streaming/test_streaming.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/streaming/test_streaming.py:10: in <module>
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices
+E   ModuleNotFoundError: No module named 'litellm'
+_______________________________________________________________________________________________ ERROR collecting tests/teleprompt/test_bootstrap_trace.py ________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/teleprompt/test_bootstrap_trace.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/teleprompt/test_bootstrap_trace.py:4: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_____________________________________________________________________________________________________ ERROR collecting tests/utils/test_settings.py ______________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/utils/test_settings.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/utils/test_settings.py:8: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+======================================================================================================================== FAILURES ========================================================================================================================
+_________________________________________________________________________________________________________________ test_litellm_embedding _________________________________________________________________________________________________________________
+tests/clients/test_embedding.py:35: in test_litellm_embedding
+    with patch("litellm.embedding") as mock_litellm:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/unittest/mock.py:1451: in __enter__
+    self.target = self.getter()
+                  ^^^^^^^^^^^^^
+/usr/local/lib/python3.12/pkgutil.py:513: in resolve_name
+    mod = importlib.import_module(modname)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1387: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:1360: in _find_and_load
+    ???
+<frozen importlib._bootstrap>:1324: in _find_and_load_unlocked
+    ???
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________________________ test_async_embedding __________________________________________________________________________________________________________________
+tests/clients/test_embedding.py:111: in test_async_embedding
+    with patch("litellm.aembedding") as mock_litellm:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/unittest/mock.py:1451: in __enter__
+    self.target = self.getter()
+                  ^^^^^^^^^^^^^
+/usr/local/lib/python3.12/pkgutil.py:513: in resolve_name
+    mod = importlib.import_module(modname)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1387: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:1360: in _find_and_load
+    ???
+<frozen importlib._bootstrap>:1324: in _find_and_load_unlocked
+    ???
+E   ModuleNotFoundError: No module named 'litellm'
+================================================================================================================ short test summary info =================================================================================================================
+FAILED tests/clients/test_embedding.py::test_litellm_embedding - ModuleNotFoundError: No module named 'litellm'
+FAILED tests/clients/test_embedding.py::test_async_embedding - ModuleNotFoundError: No module named 'litellm'
+ERROR tests/adapters/test_baml_adapter.py
+ERROR tests/adapters/test_chat_adapter.py
+ERROR tests/adapters/test_json_adapter.py
+ERROR tests/adapters/test_xml_adapter.py
+ERROR tests/clients/test_lm.py
+ERROR tests/predict/test_chain_of_thought.py
+ERROR tests/predict/test_predict.py
+ERROR tests/predict/test_react.py
+ERROR tests/primitives/test_base_module.py
+ERROR tests/streaming/test_streaming.py
+ERROR tests/teleprompt/test_bootstrap_trace.py
+ERROR tests/utils/test_settings.py
+2 failed, 480 passed, 304 skipped, 9 deselected, 12 errors in 16.24s

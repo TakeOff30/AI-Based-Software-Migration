@@ -1,0 +1,1756 @@
+diff --git a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtils.java b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtils.java
+index f2c9cd8..0f60d4e 100644
+--- a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtils.java
++++ b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtils.java
+@@ -17,7 +17,7 @@
+ package org.apache.dolphinscheduler.alert.utils;
+ 
+ 
+-import com.alibaba.fastjson.JSON;
++import com.google.gson.Gson;
+ import org.apache.commons.codec.binary.StringUtils;
+ import org.apache.http.HttpEntity;
+ import org.apache.http.HttpHost;
+@@ -129,7 +129,7 @@ public class DingTalkUtils {
+         textContent.put("content", txt);
+         items.put("text", textContent);
+ 
+-        return JSON.toJSONString(items);
++        return new Gson().toJson(items);
+ 
+     }
+ 
+diff --git a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtils.java b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtils.java
+index d199d15..26fa718 100644
+--- a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtils.java
++++ b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtils.java
+@@ -18,9 +18,8 @@ package org.apache.dolphinscheduler.alert.utils;
+ 
+ import org.apache.dolphinscheduler.common.enums.ShowType;
+ import org.apache.dolphinscheduler.common.utils.StringUtils;
+-import com.alibaba.fastjson.JSON;
+-
+-import com.google.common.reflect.TypeToken;
++import com.google.gson.Gson;
++import com.google.gson.reflect.TypeToken;
+ import org.apache.dolphinscheduler.plugin.model.AlertData;
+ import org.apache.http.HttpEntity;
+ import org.apache.http.client.methods.CloseableHttpResponse;
+@@ -99,7 +98,7 @@ public class EnterpriseWeChatUtils {
+                 response.close();
+             }
+ 
+-            Map<String, Object> map = JSON.parseObject(resp,
++            Map<String, Object> map = new Gson().fromJson(resp,
+                     new TypeToken<Map<String, Object>>() {
+                     }.getType());
+             return map.get("access_token").toString();
+diff --git a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/JSONUtils.java b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/JSONUtils.java
+index 5f8371d..0309aa5 100644
+--- a/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/JSONUtils.java
++++ b/dolphinscheduler-alert/src/main/java/org/apache/dolphinscheduler/alert/utils/JSONUtils.java
+@@ -16,8 +16,8 @@
+  */
+ package org.apache.dolphinscheduler.alert.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONArray;
++import com.google.gson.Gson;
++import com.google.gson.reflect.TypeToken;
+ import org.apache.dolphinscheduler.common.utils.StringUtils;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+@@ -32,6 +32,8 @@ public class JSONUtils {
+ 
+   private static final Logger logger = LoggerFactory.getLogger(JSONUtils.class);
+ 
++  private static final Gson gson = new Gson();
++
+   /**
+    * object to json string
+    * @param object the object to be converted to json
+@@ -39,7 +41,7 @@ public class JSONUtils {
+    */
+   public static String toJsonString(Object object) {
+     try{
+-      return JSON.toJSONString(object,false);
++      return gson.toJson(object);
+     } catch (Exception e) {
+       throw new RuntimeException("Json deserialization exception.", e);
+     }
+@@ -58,7 +60,7 @@ public class JSONUtils {
+       return Collections.emptyList();
+     }
+     try {
+-      return JSON.parseArray(json, clazz);
++      return gson.fromJson(json, TypeToken.getParameterized(List.class, clazz).getType());
+     } catch (Exception e) {
+       logger.error("JSONArray.parseArray exception!",e);
+     }
+diff --git a/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtilsTest.java b/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtilsTest.java
+index 2149858..03ae8b5 100644
+--- a/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtilsTest.java
++++ b/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtilsTest.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.alert.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.http.client.config.RequestConfig;
+ import org.apache.http.client.methods.HttpPost;
+ import org.apache.http.impl.client.CloseableHttpClient;
+diff --git a/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtilsTest.java b/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtilsTest.java
+index 2b405cc..8d70669 100644
+--- a/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtilsTest.java
++++ b/dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtilsTest.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.alert.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.dolphinscheduler.common.enums.AlertType;
+ import org.apache.dolphinscheduler.common.enums.ShowType;
+ import org.apache.dolphinscheduler.dao.entity.Alert;
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/resources/ResourceComponent.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/resources/ResourceComponent.java
+index fb0da70..cf5cdfd 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/resources/ResourceComponent.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/dto/resources/ResourceComponent.java
+@@ -1,7 +1,5 @@
+ package org.apache.dolphinscheduler.api.dto.resources;
+ 
+-import com.alibaba.fastjson.annotation.JSONField;
+-import com.alibaba.fastjson.annotation.JSONType;
+ import org.apache.dolphinscheduler.common.enums.ResourceType;
+ 
+ import java.util.ArrayList;
+@@ -26,7 +24,6 @@ import java.util.List;
+ /**
+  * resource component
+  */
+-@JSONType(orders={"id","pid","name","fullName","description","isDirctory","children","type"})
+ public abstract class ResourceComponent {
+     public ResourceComponent() {
+     }
+@@ -46,17 +43,14 @@ public abstract class ResourceComponent {
+     /**
+      * id
+      */
+-    @JSONField(ordinal = 1)
+     protected int id;
+     /**
+      * parent id
+      */
+-    @JSONField(ordinal = 2)
+     protected int pid;
+     /**
+      * name
+      */
+-    @JSONField(ordinal = 3)
+     protected String name;
+     /**
+      * current directory
+@@ -65,32 +59,26 @@ public abstract class ResourceComponent {
+     /**
+      * full name
+      */
+-    @JSONField(ordinal = 4)
+     protected String fullName;
+     /**
+      * description
+      */
+-    @JSONField(ordinal = 5)
+     protected String description;
+     /**
+      * is directory
+      */
+-    @JSONField(ordinal = 6)
+     protected boolean isDirctory;
+     /**
+      * id value
+      */
+-    @JSONField(ordinal = 7)
+     protected String idValue;
+     /**
+      * resoruce type
+      */
+-    @JSONField(ordinal = 8)
+     protected ResourceType type;
+     /**
+      * children
+      */
+-    @JSONField(ordinal = 8)
+     protected List<ResourceComponent> children = new ArrayList<>();
+ 
+     /**
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java
+index f4e846f..3f5d62d 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/DataSourceService.java
+@@ -16,9 +16,8 @@
+  */
+ package org.apache.dolphinscheduler.api.service;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONObject;
+-import com.alibaba.fastjson.TypeReference;
++import com.google.gson.JsonObject;
++import com.google.gson.reflect.TypeToken;
+ import com.baomidou.mybatisplus.core.metadata.IPage;
+ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+ import org.apache.commons.lang.StringUtils;
+@@ -161,15 +160,15 @@ public class DataSourceService extends BaseService{
+             return result;
+         }
+         //check password，if the password is not updated, set to the old password.
+-        JSONObject paramObject = JSON.parseObject(parameter);
+-        String password = paramObject.getString(Constants.PASSWORD);
+-        if (StringUtils.isBlank(password)) {
++        JsonObject paramObject = JSONUtils.parseObject(parameter);
++        String password = paramObject != null && paramObject.has(Constants.PASSWORD) && !paramObject.get(Constants.PASSWORD).isJsonNull() ? paramObject.get(Constants.PASSWORD).getAsString() : null;
++        if (StringUtils.isBlank(password) && paramObject != null) {
+             String oldConnectionParams = dataSource.getConnectionParams();
+-            JSONObject oldParams = JSON.parseObject(oldConnectionParams);
+-            paramObject.put(Constants.PASSWORD, oldParams.getString(Constants.PASSWORD));
++            JsonObject oldParams = JSONUtils.parseObject(oldConnectionParams);
++            paramObject.addProperty(Constants.PASSWORD, oldParams != null && oldParams.has(Constants.PASSWORD) && !oldParams.get(Constants.PASSWORD).isJsonNull() ? oldParams.get(Constants.PASSWORD).getAsString() : null);
+         }
+         // connectionParams json
+-        String connectionParams = paramObject.toJSONString();
++        String connectionParams = paramObject != null ? paramObject.toString() : "";
+ 
+         Boolean isConnection = checkConnection(type, connectionParams);
+         if (!isConnection) {
+@@ -315,9 +314,11 @@ public class DataSourceService extends BaseService{
+         for (DataSource dataSource : dataSourceList) {
+ 
+             String connectionParams  = dataSource.getConnectionParams();
+-            JSONObject  object = JSON.parseObject(connectionParams);
+-            object.put(Constants.PASSWORD, Constants.XXXXXX);
+-            dataSource.setConnectionParams(JSONUtils.toJson(object));
++            JsonObject  object = JSONUtils.parseObject(connectionParams);
++            if (object != null) {
++                object.addProperty(Constants.PASSWORD, Constants.XXXXXX);
++                dataSource.setConnectionParams(JSONUtils.toJson(object));
++            }
+ 
+         }
+     }
+@@ -379,11 +380,11 @@ public class DataSourceService extends BaseService{
+         try {
+             switch (dbType) {
+                 case POSTGRESQL:
+-                    datasource = JSON.parseObject(parameter, PostgreDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, PostgreDataSource.class);
+                     Class.forName(Constants.ORG_POSTGRESQL_DRIVER);
+                     break;
+                 case MYSQL:
+-                    datasource = JSON.parseObject(parameter, MySQLDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, MySQLDataSource.class);
+                     Class.forName(Constants.COM_MYSQL_JDBC_DRIVER);
+                     break;
+                 case HIVE:
+@@ -398,26 +399,26 @@ public class DataSourceService extends BaseService{
+                                     getString(org.apache.dolphinscheduler.common.Constants.LOGIN_USER_KEY_TAB_PATH));
+                     }
+                     if (dbType == DbType.HIVE){
+-                        datasource = JSON.parseObject(parameter, HiveDataSource.class);
++                        datasource = JSONUtils.parseObject(parameter, HiveDataSource.class);
+                     }else if (dbType == DbType.SPARK){
+-                        datasource = JSON.parseObject(parameter, SparkDataSource.class);
++                        datasource = JSONUtils.parseObject(parameter, SparkDataSource.class);
+                     }
+                     Class.forName(Constants.ORG_APACHE_HIVE_JDBC_HIVE_DRIVER);
+                     break;
+                 case CLICKHOUSE:
+-                    datasource = JSON.parseObject(parameter, ClickHouseDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, ClickHouseDataSource.class);
+                     Class.forName(Constants.COM_CLICKHOUSE_JDBC_DRIVER);
+                     break;
+                 case ORACLE:
+-                    datasource = JSON.parseObject(parameter, OracleDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, OracleDataSource.class);
+                     Class.forName(Constants.COM_ORACLE_JDBC_DRIVER);
+                     break;
+                 case SQLSERVER:
+-                    datasource = JSON.parseObject(parameter, SQLServerDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, SQLServerDataSource.class);
+                     Class.forName(Constants.COM_SQLSERVER_JDBC_DRIVER);
+                     break;
+                 case DB2:
+-                    datasource = JSON.parseObject(parameter, DB2ServerDataSource.class);
++                    datasource = JSONUtils.parseObject(parameter, DB2ServerDataSource.class);
+                     Class.forName(Constants.COM_DB2_JDBC_DRIVER);
+                     break;
+                 default:
+@@ -526,9 +527,9 @@ public class DataSourceService extends BaseService{
+             parameterMap.put(Constants.PRINCIPAL,principal);
+         }
+         if (other != null && !"".equals(other)) {
+-            LinkedHashMap<String, String> map = JSON.parseObject(other, new TypeReference<LinkedHashMap<String, String>>() {
+-            });
+-            if (map.size() > 0) {
++            LinkedHashMap<String, String> map = JSONUtils.parseObject(other, new TypeToken<LinkedHashMap<String, String>>() {
++            }.getType());
++            if (map != null && map.size() > 0) {
+                 StringBuilder otherSb = new StringBuilder();
+                 for (Map.Entry<String, String> entry: map.entrySet()) {
+                     otherSb.append(String.format("%s=%s%s", entry.getKey(), entry.getValue(), separator));
+@@ -542,9 +543,9 @@ public class DataSourceService extends BaseService{
+         }
+ 
+         if(logger.isDebugEnabled()){
+-            logger.info("parameters map-----" + JSON.toJSONString(parameterMap));
++            logger.info("parameters map-----" + JSONUtils.toJson(parameterMap));
+         }
+-        return JSON.toJSONString(parameterMap);
++        return JSONUtils.toJson(parameterMap);
+ 
+ 
+     }
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionService.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionService.java
+index 6921321..0c0173c 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionService.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionService.java
+@@ -16,9 +16,9 @@
+  */
+ package org.apache.dolphinscheduler.api.service;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONArray;
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
+ import com.baomidou.mybatisplus.core.metadata.IPage;
+ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+ import com.fasterxml.jackson.core.JsonProcessingException;
+@@ -626,7 +626,7 @@ public class ProcessDefinitionService extends BaseDAGService {
+         try {
+             out = response.getOutputStream();
+             buff = new BufferedOutputStream(out);
+-            buff.write(JSON.toJSONString(processDefinitionList).getBytes(StandardCharsets.UTF_8));
++            buff.write(JSONUtils.toJson(processDefinitionList).getBytes(StandardCharsets.UTF_8));
+             buff.flush();
+             buff.close();
+         } catch (IOException e) {
+@@ -703,22 +703,24 @@ public class ProcessDefinitionService extends BaseDAGService {
+      * @return correct processDefinitionJson
+      */
+     public String addExportTaskNodeSpecialParam(String processDefinitionJson) {
+-        JSONObject jsonObject = JSONUtils.parseObject(processDefinitionJson);
+-        JSONArray jsonArray = (JSONArray) jsonObject.get("tasks");
+-
+-        for (int i = 0; i < jsonArray.size(); i++) {
+-            JSONObject taskNode = jsonArray.getJSONObject(i);
+-            if (StringUtils.isNotEmpty(taskNode.getString("type"))) {
+-                String taskType = taskNode.getString("type");
+-
+-                ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+-                if (null != addTaskParam) {
+-                    addTaskParam.addExportSpecialParam(taskNode);
++        JsonObject jsonObject = JSONUtils.parseObject(processDefinitionJson);
++        JsonArray jsonArray = jsonObject != null && jsonObject.has("tasks") ? jsonObject.getAsJsonArray("tasks") : null;
++
++        if (jsonArray != null) {
++            for (int i = 0; i < jsonArray.size(); i++) {
++                JsonObject taskNode = jsonArray.get(i).getAsJsonObject();
++                if (taskNode.has("type") && !taskNode.get("type").isJsonNull() && StringUtils.isNotEmpty(taskNode.get("type").getAsString())) {
++                    String taskType = taskNode.get("type").getAsString();
++
++                    ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
++                    if (null != addTaskParam) {
++                        addTaskParam.addExportSpecialParam(taskNode);
++                    }
+                 }
+             }
++            jsonObject.add("tasks", jsonArray);
+         }
+-        jsonObject.put("tasks", jsonArray);
+-        return jsonObject.toString();
++        return jsonObject != null ? jsonObject.toString() : null;
+     }
+ 
+     /**
+@@ -741,7 +743,7 @@ public class ProcessDefinitionService extends BaseDAGService {
+     public Map<String, Object> importProcessDefinition(User loginUser, MultipartFile file, String currentProjectName) {
+         Map<String, Object> result = new HashMap<>(5);
+         String processMetaJson = FileUtils.file2String(file);
+-        List<ProcessMeta> processMetaList = JSON.parseArray(processMetaJson,ProcessMeta.class);
++        List<ProcessMeta> processMetaList = JSONUtils.toList(processMetaJson,ProcessMeta.class);
+ 
+         //check file content
+         if (CollectionUtils.isEmpty(processMetaList)) {
+@@ -916,31 +918,39 @@ public class ProcessDefinitionService extends BaseDAGService {
+      * @return import process param
+      */
+     private String addImportTaskNodeParam(User loginUser, String processDefinitionJson, Project targetProject) {
+-        JSONObject jsonObject = JSONUtils.parseObject(processDefinitionJson);
+-        JSONArray jsonArray = (JSONArray) jsonObject.get("tasks");
++        JsonObject jsonObject = JSONUtils.parseObject(processDefinitionJson);
++        JsonArray jsonArray = jsonObject != null && jsonObject.has("tasks") ? jsonObject.getAsJsonArray("tasks") : null;
+         //add sql and dependent param
+-        for (int i = 0; i < jsonArray.size(); i++) {
+-            JSONObject taskNode = jsonArray.getJSONObject(i);
+-            String taskType = taskNode.getString("type");
+-            ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+-            if (null != addTaskParam) {
+-                addTaskParam.addImportSpecialParam(taskNode);
++        if (jsonArray != null) {
++            for (int i = 0; i < jsonArray.size(); i++) {
++                JsonObject taskNode = jsonArray.get(i).getAsJsonObject();
++                String taskType = taskNode.has("type") && !taskNode.get("type").isJsonNull() ? taskNode.get("type").getAsString() : null;
++                ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
++                if (null != addTaskParam) {
++                    addTaskParam.addImportSpecialParam(taskNode);
++                }
+             }
+-        }
+ 
+-        //recursive sub-process parameter correction map key for old process id value for new process id
+-        Map<Integer, Integer> subProcessIdMap = new HashMap<>(20);
++            //recursive sub-process parameter correction map key for old process id value for new process id
++            Map<Integer, Integer> subProcessIdMap = new HashMap<>(20);
+ 
+-        List<Object> subProcessList = jsonArray.stream()
+-                .filter(elem -> checkTaskHasSubProcess(JSONUtils.parseObject(elem.toString()).getString("type")))
+-                .collect(Collectors.toList());
++            List<JsonElement> subProcessList = new ArrayList<>();
++            for (JsonElement elem : jsonArray) {
++                if (elem.isJsonObject()) {
++                    JsonObject obj = elem.getAsJsonObject();
++                    if (obj.has("type") && !obj.get("type").isJsonNull() && checkTaskHasSubProcess(obj.get("type").getAsString())) {
++                        subProcessList.add(elem);
++                    }
++                }
++            }
+ 
+-        if (CollectionUtils.isNotEmpty(subProcessList)) {
+-            importSubProcess(loginUser, targetProject, jsonArray, subProcessIdMap);
+-        }
++            if (CollectionUtils.isNotEmpty(subProcessList)) {
++                importSubProcess(loginUser, targetProject, jsonArray, subProcessIdMap);
++            }
+ 
+-        jsonObject.put("tasks", jsonArray);
+-        return jsonObject.toString();
++            jsonObject.add("tasks", jsonArray);
++        }
++        return jsonObject != null ? jsonObject.toString() : null;
+     }
+ 
+     /**
+@@ -1003,16 +1013,17 @@ public class ProcessDefinitionService extends BaseDAGService {
+      * @param jsonArray process task array
+      * @param subProcessIdMap correct sub process id map
+      */
+-    public void importSubProcess(User loginUser, Project targetProject, JSONArray jsonArray, Map<Integer, Integer> subProcessIdMap) {
++    public void importSubProcess(User loginUser, Project targetProject, JsonArray jsonArray, Map<Integer, Integer> subProcessIdMap) {
+         for (int i = 0; i < jsonArray.size(); i++) {
+-            JSONObject taskNode = jsonArray.getJSONObject(i);
+-            String taskType = taskNode.getString("type");
++            JsonObject taskNode = jsonArray.get(i).getAsJsonObject();
++            String taskType = taskNode.has("type") && !taskNode.get("type").isJsonNull() ? taskNode.get("type").getAsString() : null;
+ 
+             if (checkTaskHasSubProcess(taskType)) {
+                 //get sub process info
+-                JSONObject subParams = JSONUtils.parseObject(taskNode.getString("params"));
+-                Integer subProcessId = subParams.getInteger("processDefinitionId");
+-                ProcessDefinition subProcess = processDefineMapper.queryByDefineId(subProcessId);
++                String paramsStr = taskNode.has("params") && !taskNode.get("params").isJsonNull() ? (taskNode.get("params").isJsonPrimitive() ? taskNode.get("params").getAsString() : taskNode.get("params").toString()) : null;
++                JsonObject subParams = JSONUtils.parseObject(paramsStr);
++                Integer subProcessId = subParams != null && subParams.has("processDefinitionId") && !subParams.get("processDefinitionId").isJsonNull() ? subParams.get("processDefinitionId").getAsInt() : null;
++                ProcessDefinition subProcess = subProcessId != null ? processDefineMapper.queryByDefineId(subProcessId) : null;
+                 //check is sub process exist in db
+                 if (null != subProcess) {
+                     String subProcessJson = subProcess.getProcessDefinitionJson();
+@@ -1020,24 +1031,33 @@ public class ProcessDefinitionService extends BaseDAGService {
+                     ProcessDefinition currentProjectSubProcess = processDefineMapper.queryByDefineName(targetProject.getId(), subProcess.getName());
+ 
+                     if (null == currentProjectSubProcess) {
+-                        JSONArray subJsonArray = (JSONArray) JSONUtils.parseObject(subProcess.getProcessDefinitionJson()).get("tasks");
++                        JsonObject parsedSub = JSONUtils.parseObject(subProcess.getProcessDefinitionJson());
++                        JsonArray subJsonArray = parsedSub != null && parsedSub.has("tasks") ? parsedSub.getAsJsonArray("tasks") : null;
++
++                        if (subJsonArray != null) {
++                            List<JsonElement> subProcessList = new ArrayList<>();
++                            for (JsonElement item : subJsonArray) {
++                                if (item.isJsonObject()) {
++                                    JsonObject itemObj = item.getAsJsonObject();
++                                    if (itemObj.has("type") && !itemObj.get("type").isJsonNull() && checkTaskHasSubProcess(itemObj.get("type").getAsString())) {
++                                        subProcessList.add(item);
++                                    }
++                                }
++                            }
+ 
+-                        List<Object> subProcessList = subJsonArray.stream()
+-                                .filter(item -> checkTaskHasSubProcess(JSONUtils.parseObject(item.toString()).getString("type")))
+-                                .collect(Collectors.toList());
++                            if (CollectionUtils.isNotEmpty(subProcessList)) {
++                                importSubProcess(loginUser, targetProject, subJsonArray, subProcessIdMap);
++                                //sub process processId correct
++                                if (!subProcessIdMap.isEmpty()) {
+ 
+-                        if (CollectionUtils.isNotEmpty(subProcessList)) {
+-                            importSubProcess(loginUser, targetProject, subJsonArray, subProcessIdMap);
+-                            //sub process processId correct
+-                            if (!subProcessIdMap.isEmpty()) {
++                                    for (Map.Entry<Integer, Integer> entry : subProcessIdMap.entrySet()) {
++                                        String oldSubProcessId = "\"processDefinitionId\":" + entry.getKey();
++                                        String newSubProcessId = "\"processDefinitionId\":" + entry.getValue();
++                                        subProcessJson = subProcessJson.replaceAll(oldSubProcessId, newSubProcessId);
++                                    }
+ 
+-                                for (Map.Entry<Integer, Integer> entry : subProcessIdMap.entrySet()) {
+-                                    String oldSubProcessId = "\"processDefinitionId\":" + entry.getKey();
+-                                    String newSubProcessId = "\"processDefinitionId\":" + entry.getValue();
+-                                    subProcessJson = subProcessJson.replaceAll(oldSubProcessId, newSubProcessId);
++                                    subProcessIdMap.clear();
+                                 }
+-
+-                                subProcessIdMap.clear();
+                             }
+                         }
+ 
+@@ -1071,8 +1091,14 @@ public class ProcessDefinitionService extends BaseDAGService {
+ 
+                         if (null != newSubProcessDefine) {
+                             subProcessIdMap.put(subProcessId, newSubProcessDefine.getId());
+-                            subParams.put("processDefinitionId", newSubProcessDefine.getId());
+-                            taskNode.put("params", subParams);
++                            if (subParams != null) {
++                                subParams.addProperty("processDefinitionId", newSubProcessDefine.getId());
++                                if (taskNode.get("params").isJsonPrimitive()) {
++                                    taskNode.addProperty("params", subParams.toString());
++                                } else {
++                                    taskNode.add("params", subParams);
++                                }
++                            }
+                         }
+                     }
+                 }
+@@ -1318,9 +1344,11 @@ public class ProcessDefinitionService extends BaseDAGService {
+                          */
+                         if (taskInstance.getTaskType().equals(TaskType.SUB_PROCESS.name())) {
+                             String taskJson = taskInstance.getTaskJson();
+-                            taskNode = JSON.parseObject(taskJson, TaskNode.class);
+-                            subProcessId = Integer.parseInt(JSON.parseObject(
+-                                    taskNode.getParams()).getString(CMDPARAM_SUB_PROCESS_DEFINE_ID));
++                            taskNode = JSONUtils.parseObject(taskJson, TaskNode.class);
++                            JsonObject paramsObj = JSONUtils.parseObject(taskNode.getParams());
++                            if (paramsObj != null && paramsObj.has(CMDPARAM_SUB_PROCESS_DEFINE_ID) && !paramsObj.get(CMDPARAM_SUB_PROCESS_DEFINE_ID).isJsonNull()) {
++                                subProcessId = Integer.parseInt(paramsObj.get(CMDPARAM_SUB_PROCESS_DEFINE_ID).getAsString());
++                            }
+                         }
+                         treeViewDto.getInstances().add(new Instance(taskInstance.getId(), taskInstance.getName(), taskInstance.getTaskType(), taskInstance.getState().toString()
+                                 , taskInstance.getStartTime(), taskInstance.getEndTime(), taskInstance.getHost(), DateUtils.format2Readable(endTime.getTime() - startTime.getTime()), subProcessId));
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessInstanceService.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessInstanceService.java
+index a5a3413..f37db1d 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessInstanceService.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ProcessInstanceService.java
+@@ -33,7 +33,6 @@ import org.apache.dolphinscheduler.common.model.TaskNodeRelation;
+ import org.apache.dolphinscheduler.common.process.Property;
+ import org.apache.dolphinscheduler.common.utils.*;
+ import org.apache.dolphinscheduler.common.utils.placeholder.BusinessTimeUtils;
+-import com.alibaba.fastjson.JSON;
+ import com.baomidou.mybatisplus.core.metadata.IPage;
+ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+ import org.apache.dolphinscheduler.dao.entity.*;
+@@ -530,16 +529,16 @@ public class ProcessInstanceService extends BaseDAGService {
+         List<Property> globalParams = new ArrayList<>();
+ 
+         if (userDefinedParams != null && userDefinedParams.length() > 0) {
+-            globalParams = JSON.parseArray(userDefinedParams, Property.class);
++            globalParams = JSONUtils.toList(userDefinedParams, Property.class);
+         }
+ 
+ 
+         List<TaskNode> taskNodeList = workflowData.getTasks();
+ 
+         // global param string
+-        String globalParamStr = JSON.toJSONString(globalParams);
++        String globalParamStr = JSONUtils.toJson(globalParams);
+         globalParamStr = ParameterUtils.convertParameterPlaceholders(globalParamStr, timeParams);
+-        globalParams = JSON.parseArray(globalParamStr, Property.class);
++        globalParams = JSONUtils.toList(globalParamStr, Property.class);
+         for (Property property : globalParams) {
+             timeParams.put(property.getProp(), property.getValue());
+         }
+@@ -552,7 +551,7 @@ public class ProcessInstanceService extends BaseDAGService {
+             String localParams = map.get(LOCAL_PARAMS);
+             if (localParams != null && !localParams.isEmpty()) {
+                 localParams = ParameterUtils.convertParameterPlaceholders(localParams, timeParams);
+-                List<Property> localParamsList = JSON.parseArray(localParams, Property.class);
++                List<Property> localParamsList = JSONUtils.toList(localParams, Property.class);
+                 Map<String,Object> localParamsMap = new HashMap<>();
+                 localParamsMap.put("taskType",taskNode.getType());
+                 localParamsMap.put("localParamsList",localParamsList);
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ResourcesService.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ResourcesService.java
+index ef12519..beab9e2 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ResourcesService.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/ResourcesService.java
+@@ -16,8 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.api.service;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.serializer.SerializerFeature;
+ import com.baomidou.mybatisplus.core.metadata.IPage;
+ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+ import org.apache.commons.collections.BeanMap;
+@@ -1128,8 +1126,8 @@ public class ResourcesService extends BaseService {
+         }
+         List<Resource> authedResources = resourcesMapper.queryAuthorizedResourceList(userId);
+         Visitor visitor = new ResourceTreeVisitor(authedResources);
+-        logger.info(JSON.toJSONString(visitor.visit(), SerializerFeature.SortField));
+-        String jsonTreeStr = JSON.toJSONString(visitor.visit().getChildren(), SerializerFeature.SortField);
++        logger.info(JSONUtils.toJson(visitor.visit()));
++        String jsonTreeStr = JSONUtils.toJson(visitor.visit().getChildren());
+         logger.info(jsonTreeStr);
+         result.put(Constants.DATA_LIST, visitor.visit().getChildren());
+         putMsg(result,Status.SUCCESS);
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParam.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParam.java
+index 00d9577..578d7c9 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParam.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParam.java
+@@ -16,7 +16,8 @@
+  */
+ package org.apache.dolphinscheduler.api.utils.exportprocess;
+ 
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.common.enums.TaskType;
+ import org.apache.dolphinscheduler.common.utils.JSONUtils;
+ import org.apache.dolphinscheduler.dao.entity.DataSource;
+@@ -36,20 +37,40 @@ public class DataSourceParam implements ProcessAddTaskParam, InitializingBean {
+     @Autowired
+     private DataSourceMapper dataSourceMapper;
+ 
++    private JsonObject getAsJsonObject(JsonObject obj, String key) {
++        if (!obj.has(key) || obj.get(key).isJsonNull()) {
++            return null;
++        }
++        JsonElement elem = obj.get(key);
++        if (elem.isJsonObject()) {
++            return elem.getAsJsonObject();
++        }
++        if (elem.isJsonPrimitive() && elem.getAsJsonPrimitive().isString()) {
++            return JSONUtils.parseObject(elem.getAsString());
++        }
++        return null;
++    }
++
+     /**
+      * add datasource params
+      * @param taskNode task node json object
+      * @return task node json object
+      */
+     @Override
+-    public JSONObject addExportSpecialParam(JSONObject taskNode) {
++    public JsonObject addExportSpecialParam(JsonObject taskNode) {
+         // add sqlParameters
+-        JSONObject sqlParameters = JSONUtils.parseObject(taskNode.getString("params"));
+-        DataSource dataSource = dataSourceMapper.selectById((Integer) sqlParameters.get("datasource"));
+-        if (null != dataSource) {
+-            sqlParameters.put("datasourceName", dataSource.getName());
++        JsonObject sqlParameters = getAsJsonObject(taskNode, "params");
++        if (sqlParameters != null && sqlParameters.has("datasource") && !sqlParameters.get("datasource").isJsonNull()) {
++            DataSource dataSource = dataSourceMapper.selectById(sqlParameters.get("datasource").getAsInt());
++            if (null != dataSource) {
++                sqlParameters.addProperty("datasourceName", dataSource.getName());
++            }
++            if (taskNode.get("params").isJsonPrimitive()) {
++                taskNode.addProperty("params", sqlParameters.toString());
++            } else {
++                taskNode.add("params", sqlParameters);
++            }
+         }
+-        taskNode.put("params", sqlParameters);
+ 
+         return taskNode;
+     }
+@@ -60,14 +81,20 @@ public class DataSourceParam implements ProcessAddTaskParam, InitializingBean {
+      * @return task node json object
+      */
+     @Override
+-    public JSONObject addImportSpecialParam(JSONObject taskNode) {
+-        JSONObject sqlParameters = JSONUtils.parseObject(taskNode.getString("params"));
+-        List<DataSource> dataSources = dataSourceMapper.queryDataSourceByName(sqlParameters.getString("datasourceName"));
+-        if (!dataSources.isEmpty()) {
+-            DataSource dataSource = dataSources.get(0);
+-            sqlParameters.put("datasource", dataSource.getId());
++    public JsonObject addImportSpecialParam(JsonObject taskNode) {
++        JsonObject sqlParameters = getAsJsonObject(taskNode, "params");
++        if (sqlParameters != null && sqlParameters.has("datasourceName") && !sqlParameters.get("datasourceName").isJsonNull()) {
++            List<DataSource> dataSources = dataSourceMapper.queryDataSourceByName(sqlParameters.get("datasourceName").getAsString());
++            if (!dataSources.isEmpty()) {
++                DataSource dataSource = dataSources.get(0);
++                sqlParameters.addProperty("datasource", dataSource.getId());
++            }
++            if (taskNode.get("params").isJsonPrimitive()) {
++                taskNode.addProperty("params", sqlParameters.toString());
++            } else {
++                taskNode.add("params", sqlParameters);
++            }
+         }
+-        taskNode.put("params", sqlParameters);
+         return taskNode;
+     }
+ 
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParam.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParam.java
+index b42b3b5..162cdee 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParam.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParam.java
+@@ -16,8 +16,9 @@
+  */
+ package org.apache.dolphinscheduler.api.utils.exportprocess;
+ 
+-import com.alibaba.fastjson.JSONArray;
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.common.enums.TaskType;
+ import org.apache.dolphinscheduler.common.utils.JSONUtils;
+ import org.apache.dolphinscheduler.dao.entity.ProcessDefinition;
+@@ -41,32 +42,56 @@ public class DependentParam implements ProcessAddTaskParam, InitializingBean {
+     @Autowired
+     ProjectMapper projectMapper;
+ 
++    private JsonObject getAsJsonObject(JsonObject obj, String key) {
++        if (!obj.has(key) || obj.get(key).isJsonNull()) {
++            return null;
++        }
++        JsonElement elem = obj.get(key);
++        if (elem.isJsonObject()) {
++            return elem.getAsJsonObject();
++        }
++        if (elem.isJsonPrimitive() && elem.getAsJsonPrimitive().isString()) {
++            return JSONUtils.parseObject(elem.getAsString());
++        }
++        return null;
++    }
++
+     /**
+      * add dependent param
+      * @param taskNode task node json object
+      * @return task node json object
+      */
+     @Override
+-    public JSONObject addExportSpecialParam(JSONObject taskNode) {
++    public JsonObject addExportSpecialParam(JsonObject taskNode) {
+         // add dependent param
+-        JSONObject dependentParameters = JSONUtils.parseObject(taskNode.getString("dependence"));
++        JsonObject dependentParameters = getAsJsonObject(taskNode, "dependence");
+ 
+         if (null != dependentParameters) {
+-            JSONArray dependTaskList = (JSONArray) dependentParameters.get("dependTaskList");
+-            for (int j = 0; j < dependTaskList.size(); j++) {
+-                JSONObject dependentTaskModel = dependTaskList.getJSONObject(j);
+-                JSONArray dependItemList = (JSONArray) dependentTaskModel.get("dependItemList");
+-                for (int k = 0; k < dependItemList.size(); k++) {
+-                    JSONObject dependentItem = dependItemList.getJSONObject(k);
+-                    int definitionId = dependentItem.getInteger("definitionId");
+-                    ProcessDefinition definition = processDefineMapper.queryByDefineId(definitionId);
+-                    if (null != definition) {
+-                        dependentItem.put("projectName", definition.getProjectName());
+-                        dependentItem.put("definitionName", definition.getName());
++            JsonArray dependTaskList = dependentParameters.has("dependTaskList") && dependentParameters.get("dependTaskList").isJsonArray()
++                    ? dependentParameters.getAsJsonArray("dependTaskList") : null;
++            if (dependTaskList != null) {
++                for (int j = 0; j < dependTaskList.size(); j++) {
++                    JsonObject dependentTaskModel = dependTaskList.get(j).getAsJsonObject();
++                    JsonArray dependItemList = dependentTaskModel.has("dependItemList") && dependentTaskModel.get("dependItemList").isJsonArray()
++                            ? dependentTaskModel.getAsJsonArray("dependItemList") : null;
++                    if (dependItemList != null) {
++                        for (int k = 0; k < dependItemList.size(); k++) {
++                            JsonObject dependentItem = dependItemList.get(k).getAsJsonObject();
++                            int definitionId = dependentItem.has("definitionId") && !dependentItem.get("definitionId").isJsonNull() ? dependentItem.get("definitionId").getAsInt() : 0;
++                            ProcessDefinition definition = processDefineMapper.queryByDefineId(definitionId);
++                            if (null != definition) {
++                                dependentItem.addProperty("projectName", definition.getProjectName());
++                                dependentItem.addProperty("definitionName", definition.getName());
++                            }
++                        }
+                     }
+                 }
+             }
+-            taskNode.put("dependence", dependentParameters);
++            if (taskNode.get("dependence").isJsonPrimitive()) {
++                taskNode.addProperty("dependence", dependentParameters.toString());
++            } else {
++                taskNode.add("dependence", dependentParameters);
++            }
+         }
+ 
+         return taskNode;
+@@ -78,26 +103,38 @@ public class DependentParam implements ProcessAddTaskParam, InitializingBean {
+      * @return
+      */
+     @Override
+-    public JSONObject addImportSpecialParam(JSONObject taskNode) {
+-        JSONObject dependentParameters =  JSONUtils.parseObject(taskNode.getString("dependence"));
+-        if(dependentParameters != null){
+-            JSONArray dependTaskList = (JSONArray) dependentParameters.get("dependTaskList");
+-            for (int h = 0; h < dependTaskList.size(); h++) {
+-                JSONObject dependentTaskModel = dependTaskList.getJSONObject(h);
+-                JSONArray dependItemList = (JSONArray) dependentTaskModel.get("dependItemList");
+-                for (int k = 0; k < dependItemList.size(); k++) {
+-                    JSONObject dependentItem = dependItemList.getJSONObject(k);
+-                    Project dependentItemProject = projectMapper.queryByName(dependentItem.getString("projectName"));
+-                    if(dependentItemProject != null){
+-                        ProcessDefinition definition = processDefineMapper.queryByDefineName(dependentItemProject.getId(),dependentItem.getString("definitionName"));
+-                        if(definition != null){
+-                            dependentItem.put("projectId",dependentItemProject.getId());
+-                            dependentItem.put("definitionId",definition.getId());
++    public JsonObject addImportSpecialParam(JsonObject taskNode) {
++        JsonObject dependentParameters = getAsJsonObject(taskNode, "dependence");
++        if (dependentParameters != null) {
++            JsonArray dependTaskList = dependentParameters.has("dependTaskList") && dependentParameters.get("dependTaskList").isJsonArray()
++                    ? dependentParameters.getAsJsonArray("dependTaskList") : null;
++            if (dependTaskList != null) {
++                for (int h = 0; h < dependTaskList.size(); h++) {
++                    JsonObject dependentTaskModel = dependTaskList.get(h).getAsJsonObject();
++                    JsonArray dependItemList = dependentTaskModel.has("dependItemList") && dependentTaskModel.get("dependItemList").isJsonArray()
++                            ? dependentTaskModel.getAsJsonArray("dependItemList") : null;
++                    if (dependItemList != null) {
++                        for (int k = 0; k < dependItemList.size(); k++) {
++                            JsonObject dependentItem = dependItemList.get(k).getAsJsonObject();
++                            String projectName = dependentItem.has("projectName") && !dependentItem.get("projectName").isJsonNull() ? dependentItem.get("projectName").getAsString() : null;
++                            Project dependentItemProject = projectName != null ? projectMapper.queryByName(projectName) : null;
++                            if (dependentItemProject != null) {
++                                String defName = dependentItem.has("definitionName") && !dependentItem.get("definitionName").isJsonNull() ? dependentItem.get("definitionName").getAsString() : null;
++                                ProcessDefinition definition = processDefineMapper.queryByDefineName(dependentItemProject.getId(), defName);
++                                if (definition != null) {
++                                    dependentItem.addProperty("projectId", dependentItemProject.getId());
++                                    dependentItem.addProperty("definitionId", definition.getId());
++                                }
++                            }
+                         }
+                     }
+                 }
+             }
+-            taskNode.put("dependence", dependentParameters);
++            if (taskNode.get("dependence").isJsonPrimitive()) {
++                taskNode.addProperty("dependence", dependentParameters.toString());
++            } else {
++                taskNode.add("dependence", dependentParameters);
++            }
+         }
+         return taskNode;
+     }
+diff --git a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/ProcessAddTaskParam.java b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/ProcessAddTaskParam.java
+index b30b777..963c097 100644
+--- a/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/ProcessAddTaskParam.java
++++ b/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/utils/exportprocess/ProcessAddTaskParam.java
+@@ -16,7 +16,7 @@
+  */
+ package org.apache.dolphinscheduler.api.utils.exportprocess;
+ 
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonObject;
+ 
+ /**
+  * ProcessAddTaskParam
+@@ -28,12 +28,12 @@ public interface ProcessAddTaskParam {
+      * @param taskNode task node json object
+      * @return task node json object
+      */
+-    JSONObject addExportSpecialParam(JSONObject taskNode);
++    JsonObject addExportSpecialParam(JsonObject taskNode);
+ 
+     /**
+      * add task special param: sql task dependent task
+      * @param taskNode task node json object
+      * @return task node json object
+      */
+-    JSONObject addImportSpecialParam(JSONObject taskNode);
++    JsonObject addImportSpecialParam(JsonObject taskNode);
+ }
+diff --git a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/ResourcesControllerTest.java b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/ResourcesControllerTest.java
+index a56e3f8..a59d2a8 100644
+--- a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/ResourcesControllerTest.java
++++ b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/ResourcesControllerTest.java
+@@ -16,13 +16,13 @@
+  */
+ package org.apache.dolphinscheduler.api.controller;
+ 
+-import com.alibaba.fastjson.JSON;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.api.enums.Status;
+ import org.apache.dolphinscheduler.api.utils.Result;
+ import org.apache.dolphinscheduler.common.enums.ResourceType;
+ import org.apache.dolphinscheduler.common.enums.UdfType;
+ import org.apache.dolphinscheduler.common.utils.JSONUtils;
+-import com.alibaba.fastjson.JSONObject;
++
+ import org.junit.Assert;
+ import org.junit.Test;
+ import org.slf4j.Logger;
+@@ -55,7 +55,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -79,7 +79,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -282,7 +282,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -304,7 +304,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -325,7 +325,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -345,7 +345,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -366,7 +366,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -387,7 +387,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -407,7 +407,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -428,7 +428,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+@@ -447,7 +447,7 @@ public class ResourcesControllerTest extends AbstractControllerTest{
+ 
+         Result result = JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), Result.class);
+         result.getCode().equals(Status.SUCCESS.getCode());
+-        JSONObject object = (JSONObject) JSON.parse(mvcResult.getResponse().getContentAsString());
++        JSONUtils.parseObject(mvcResult.getResponse().getContentAsString(), JsonObject.class);
+ 
+         Assert.assertEquals(Status.SUCCESS.getCode(),result.getCode().intValue());
+         logger.info(mvcResult.getResponse().getContentAsString());
+diff --git a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionServiceTest.java b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionServiceTest.java
+index 8f69b94..d3fcc4d 100644
+--- a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionServiceTest.java
++++ b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionServiceTest.java
+@@ -16,8 +16,8 @@
+  */
+ package org.apache.dolphinscheduler.api.service;
+ 
+-import com.alibaba.fastjson.JSONArray;
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.api.ApiApplicationServer;
+ import org.apache.dolphinscheduler.api.dto.ProcessMeta;
+ import org.apache.dolphinscheduler.api.enums.Status;
+@@ -621,8 +621,8 @@ public class ProcessDefinitionServiceTest {
+                 "\"preTasks\":[]}],\"tenantId\":1,\"timeout\":0}";
+ 
+ 
+-        JSONObject jsonObject = JSONUtils.parseObject(topProcessJson);
+-        JSONArray jsonArray = (JSONArray) jsonObject.get("tasks");
++        JsonObject jsonObject = JSONUtils.parseObject(topProcessJson);
++        JsonArray jsonArray = jsonObject.getAsJsonArray("tasks");
+ 
+         String originSubJson = jsonArray.toString();
+ 
+diff --git a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParamTest.java b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParamTest.java
+index b8fcd62..3b03b9b 100644
+--- a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParamTest.java
++++ b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParamTest.java
+@@ -16,7 +16,7 @@
+  */
+ package org.apache.dolphinscheduler.api.utils.exportprocess;
+ 
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.api.ApiApplicationServer;
+ import org.apache.dolphinscheduler.common.utils.JSONUtils;
+ import org.apache.dolphinscheduler.common.utils.StringUtils;
+@@ -48,13 +48,13 @@ public class DataSourceParamTest {
+                 "\"preTasks\":[\"dependent\"]}";
+ 
+ 
+-        JSONObject taskNode = JSONUtils.parseObject(sqlJson);
+-        if (StringUtils.isNotEmpty(taskNode.getString("type"))) {
+-            String taskType = taskNode.getString("type");
++        JsonObject taskNode = JSONUtils.parseObject(sqlJson);
++        if (taskNode != null && taskNode.has("type") && !taskNode.get("type").isJsonNull()) {
++            String taskType = taskNode.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject sql = addTaskParam.addExportSpecialParam(taskNode);
++            JsonObject sql = addTaskParam.addExportSpecialParam(taskNode);
+ 
+             JSONAssert.assertEquals(taskNode.toString(), sql.toString(), false);
+         }
+@@ -72,13 +72,13 @@ public class DataSourceParamTest {
+                 "\"taskInstancePriority\":\"MEDIUM\",\"name\":\"mysql\",\"dependence\":{}," +
+                 "\"retryInterval\":\"1\",\"preTasks\":[\"dependent\"],\"id\":\"tasks-8745\"}";
+ 
+-        JSONObject taskNode = JSONUtils.parseObject(sqlJson);
+-        if (StringUtils.isNotEmpty(taskNode.getString("type"))) {
+-            String taskType = taskNode.getString("type");
++        JsonObject taskNode = JSONUtils.parseObject(sqlJson);
++        if (taskNode != null && taskNode.has("type") && !taskNode.get("type").isJsonNull()) {
++            String taskType = taskNode.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject sql = addTaskParam.addImportSpecialParam(taskNode);
++            JsonObject sql = addTaskParam.addImportSpecialParam(taskNode);
+ 
+             JSONAssert.assertEquals(taskNode.toString(), sql.toString(), false);
+         }
+diff --git a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParamTest.java b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParamTest.java
+index d21b7be..100a7d4 100644
+--- a/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParamTest.java
++++ b/dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParamTest.java
+@@ -16,7 +16,7 @@
+  */
+ package org.apache.dolphinscheduler.api.utils.exportprocess;
+ 
+-import com.alibaba.fastjson.JSONObject;
++import com.google.gson.JsonObject;
+ import org.apache.dolphinscheduler.api.ApiApplicationServer;
+ import org.apache.dolphinscheduler.common.utils.JSONUtils;
+ import org.apache.dolphinscheduler.common.utils.StringUtils;
+@@ -43,13 +43,13 @@ public class DependentParamTest {
+                 "\"dependItemList\":[{\"projectId\":2,\"definitionId\":46,\"depTasks\":\"ALL\"," +
+                 "\"cycle\":\"day\",\"dateValue\":\"today\"}]}]}}";
+ 
+-        JSONObject taskNode = JSONUtils.parseObject(dependentJson);
+-        if (StringUtils.isNotEmpty(taskNode.getString("type"))) {
+-            String taskType = taskNode.getString("type");
++        JsonObject taskNode = JSONUtils.parseObject(dependentJson);
++        if (taskNode != null && taskNode.has("type") && !taskNode.get("type").isJsonNull()) {
++            String taskType = taskNode.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject dependent = addTaskParam.addExportSpecialParam(taskNode);
++            JsonObject dependent = addTaskParam.addExportSpecialParam(taskNode);
+ 
+             JSONAssert.assertEquals(taskNode.toString(), dependent.toString(), false);
+         }
+@@ -57,13 +57,13 @@ public class DependentParamTest {
+         String dependentEmpty = "{\"type\":\"DEPENDENT\",\"id\":\"tasks-33787\"," +
+                 "\"name\":\"dependent\",\"params\":{},\"description\":\"\",\"runFlag\":\"NORMAL\"}";
+ 
+-        JSONObject taskEmpty = JSONUtils.parseObject(dependentEmpty);
+-        if (StringUtils.isNotEmpty(taskEmpty.getString("type"))) {
+-            String taskType = taskEmpty.getString("type");
++        JsonObject taskEmpty = JSONUtils.parseObject(dependentEmpty);
++        if (taskEmpty != null && taskEmpty.has("type") && !taskEmpty.get("type").isJsonNull()) {
++            String taskType = taskEmpty.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject dependent = addTaskParam.addImportSpecialParam(taskEmpty);
++            JsonObject dependent = addTaskParam.addImportSpecialParam(taskEmpty);
+ 
+             JSONAssert.assertEquals(taskEmpty.toString(), dependent.toString(), false);
+         }
+@@ -81,13 +81,13 @@ public class DependentParamTest {
+                 "\"projectId\":1,\"cycle\":\"day\",\"definitionId\":7}],\"relation\":\"AND\"}]," +
+                 "\"relation\":\"AND\"},\"retryInterval\":\"1\",\"preTasks\":[],\"id\":\"tasks-55485\"}";
+ 
+-        JSONObject taskNode = JSONUtils.parseObject(dependentJson);
+-        if (StringUtils.isNotEmpty(taskNode.getString("type"))) {
+-            String taskType = taskNode.getString("type");
++        JsonObject taskNode = JSONUtils.parseObject(dependentJson);
++        if (taskNode != null && taskNode.has("type") && !taskNode.get("type").isJsonNull()) {
++            String taskType = taskNode.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject dependent = addTaskParam.addImportSpecialParam(taskNode);
++            JsonObject dependent = addTaskParam.addImportSpecialParam(taskNode);
+ 
+             JSONAssert.assertEquals(taskNode.toString(), dependent.toString(), false);
+         }
+@@ -97,13 +97,13 @@ public class DependentParamTest {
+                 "\"strategy\":\"\"},\"maxRetryTimes\":\"0\",\"taskInstancePriority\":\"MEDIUM\"" +
+                 ",\"name\":\"dependent\",\"retryInterval\":\"1\",\"preTasks\":[],\"id\":\"tasks-55485\"}";
+ 
+-        JSONObject taskNodeEmpty = JSONUtils.parseObject(dependentEmpty);
+-        if (StringUtils.isNotEmpty(taskNodeEmpty.getString("type"))) {
+-            String taskType = taskNodeEmpty.getString("type");
++        JsonObject taskNodeEmpty = JSONUtils.parseObject(dependentEmpty);
++        if (taskNodeEmpty != null && taskNodeEmpty.has("type") && !taskNodeEmpty.get("type").isJsonNull()) {
++            String taskType = taskNodeEmpty.get("type").getAsString();
+ 
+             ProcessAddTaskParam addTaskParam = TaskNodeParamFactory.getByTaskType(taskType);
+ 
+-            JSONObject dependent = addTaskParam.addImportSpecialParam(taskNode);
++            JsonObject dependent = addTaskParam.addImportSpecialParam(taskNode);
+ 
+             JSONAssert.assertEquals(taskNodeEmpty.toString(), dependent.toString(), false);
+         }
+diff --git a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/model/TaskNode.java b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/model/TaskNode.java
+index 35767a0..d538192 100644
+--- a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/model/TaskNode.java
++++ b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/model/TaskNode.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.common.model;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.dolphinscheduler.common.Constants;
+ import org.apache.dolphinscheduler.common.enums.Priority;
+ import org.apache.dolphinscheduler.common.enums.TaskTimeoutStrategy;
+@@ -295,7 +294,7 @@ public class TaskNode {
+     if(StringUtils.isNotEmpty(this.getTimeout())){
+       String formatStr = String.format("%s,%s", TaskTimeoutStrategy.WARN.name(), TaskTimeoutStrategy.FAILED.name());
+       String taskTimeout = this.getTimeout().replace(formatStr,TaskTimeoutStrategy.WARNFAILED.name());
+-      return JSON.parseObject(taskTimeout,TaskTimeoutParameter.class);
++      return JSONUtils.parseObject(taskTimeout,TaskTimeoutParameter.class);
+     }
+     return new TaskTimeoutParameter(false);
+   }
+diff --git a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/HadoopUtils.java b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/HadoopUtils.java
+index 1544b44..490ca40 100644
+--- a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/HadoopUtils.java
++++ b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/HadoopUtils.java
+@@ -16,9 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONException;
+-import com.alibaba.fastjson.JSONObject;
+ import com.google.common.cache.CacheBuilder;
+ import com.google.common.cache.CacheLoader;
+ import com.google.common.cache.LoadingCache;
+@@ -410,7 +407,7 @@ public class HadoopUtils implements Closeable {
+      * @return the return may be null or there may be other parse exceptions
+      * @throws JSONException json exception
+      */
+-    public ExecutionStatus getApplicationStatus(String applicationId) throws JSONException {
++    public ExecutionStatus getApplicationStatus(String applicationId) {
+         if (StringUtils.isEmpty(applicationId)) {
+             return null;
+         }
+@@ -421,15 +418,19 @@ public class HadoopUtils implements Closeable {
+ 
+         String responseContent = HttpUtils.get(applicationUrl);
+         if (responseContent != null) {
+-            JSONObject jsonObject = JSON.parseObject(responseContent);
+-            result = jsonObject.getJSONObject("app").getString("finalStatus");
++            com.google.gson.JsonObject jsonObject = JSONUtils.parseObject(responseContent);
++            if (jsonObject != null && jsonObject.has("app") && !jsonObject.get("app").isJsonNull()) {
++                result = jsonObject.getAsJsonObject("app").get("finalStatus").getAsString();
++            }
+         } else {
+             //may be in job history
+             String jobHistoryUrl = getJobHistoryUrl(applicationId);
+             logger.info("jobHistoryUrl={}", jobHistoryUrl);
+             responseContent = HttpUtils.get(jobHistoryUrl);
+-            JSONObject jsonObject = JSONObject.parseObject(responseContent);
+-            result = jsonObject.getJSONObject("job").getString("state");
++            com.google.gson.JsonObject jsonObject = JSONUtils.parseObject(responseContent);
++            if (jsonObject != null && jsonObject.has("job") && !jsonObject.get("job").isJsonNull()) {
++                result = jsonObject.getAsJsonObject("job").get("state").getAsString();
++            }
+         }
+ 
+         switch (result) {
+@@ -669,10 +670,13 @@ public class HadoopUtils implements Closeable {
+                 return null;
+             }
+             //to json
+-            JSONObject jsonObject = JSON.parseObject(retStr);
++            com.google.gson.JsonObject jsonObject = JSONUtils.parseObject(retStr);
+ 
+             //get ResourceManager state
+-            return jsonObject.getJSONObject("clusterInfo").getString("haState");
++            if (jsonObject != null && jsonObject.has("clusterInfo") && !jsonObject.get("clusterInfo").isJsonNull()) {
++                return jsonObject.getAsJsonObject("clusterInfo").get("haState").getAsString();
++            }
++            return null;
+         }
+ 
+     }
+diff --git a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java
+index f0aed91..8ee1510 100644
+--- a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java
++++ b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java
+@@ -16,10 +16,16 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONArray;
+-import com.alibaba.fastjson.JSONObject;
+-import com.alibaba.fastjson.TypeReference;
++import com.google.gson.Gson;
++import com.google.gson.GsonBuilder;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.TypeAdapter;
++import com.google.gson.reflect.TypeToken;
++import com.google.gson.stream.JsonReader;
++import com.google.gson.stream.JsonToken;
++import com.google.gson.stream.JsonWriter;
+ import com.fasterxml.jackson.core.JsonGenerator;
+ import com.fasterxml.jackson.core.JsonParser;
+ import com.fasterxml.jackson.databind.*;
+@@ -28,6 +34,7 @@ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+ import java.io.IOException;
++import java.lang.reflect.Type;
+ import java.util.*;
+ 
+ /**
+@@ -37,6 +44,34 @@ public class JSONUtils {
+ 
+   private static final Logger logger = LoggerFactory.getLogger(JSONUtils.class);
+ 
++  private static final Gson gson = new GsonBuilder()
++      .registerTypeAdapter(String.class, new StringAdapter())
++      .create();
++
++  public static class StringAdapter extends TypeAdapter<String> {
++    @Override
++    public String read(JsonReader in) throws IOException {
++      JsonToken peek = in.peek();
++      if (peek == JsonToken.NULL) {
++        in.nextNull();
++        return null;
++      }
++      if (peek == JsonToken.BOOLEAN) {
++        return Boolean.toString(in.nextBoolean());
++      }
++      if (peek == JsonToken.BEGIN_ARRAY || peek == JsonToken.BEGIN_OBJECT) {
++        JsonElement element = com.google.gson.JsonParser.parseReader(in);
++        return element.toString();
++      }
++      return in.nextString();
++    }
++
++    @Override
++    public void write(JsonWriter out, String value) throws IOException {
++      out.value(value);
++    }
++  }
++
+   /**
+    * can use static singleton, inject: just make sure to reuse!
+    */
+@@ -54,7 +89,7 @@ public class JSONUtils {
+    */
+   public static String toJson(Object object) {
+     try{
+-      return JSON.toJSONString(object,false);
++      return gson.toJson(object);
+     } catch (Exception e) {
+       logger.error("object to json exception!",e);
+     }
+@@ -63,6 +98,69 @@ public class JSONUtils {
+   }
+ 
+ 
++  private static String removeTrailingCommas(String json) {
++    if (json == null || json.indexOf(',') == -1) {
++      return json;
++    }
++    if (json.indexOf('}') == -1 && json.indexOf(']') == -1) {
++      return json;
++    }
++
++    StringBuilder sb = new StringBuilder(json.length());
++    boolean inString = false;
++    char quoteChar = 0;
++    boolean escape = false;
++    int lastCommaIndex = -1;
++
++    for (int i = 0; i < json.length(); i++) {
++      char c = json.charAt(i);
++      if (escape) {
++        escape = false;
++        sb.append(c);
++        continue;
++      }
++      if (c == '\\') {
++        if (inString) {
++          escape = true;
++        }
++        sb.append(c);
++        continue;
++      }
++      if (inString) {
++        if (c == quoteChar) {
++          inString = false;
++          quoteChar = 0;
++        }
++        sb.append(c);
++        continue;
++      }
++      if (c == '"' || c == '\'') {
++        inString = true;
++        quoteChar = c;
++        lastCommaIndex = -1;
++        sb.append(c);
++        continue;
++      }
++
++      if (c == ',') {
++        lastCommaIndex = sb.length();
++        sb.append(c);
++      } else if (c == '}' || c == ']') {
++        if (lastCommaIndex != -1) {
++          sb.deleteCharAt(lastCommaIndex);
++          lastCommaIndex = -1;
++        }
++        sb.append(c);
++      } else if (!Character.isWhitespace(c)) {
++        lastCommaIndex = -1;
++        sb.append(c);
++      } else {
++        sb.append(c);
++      }
++    }
++    return sb.toString();
++  }
++
+   /**
+    *
+    * This method deserializes the specified Json into an object of the specified class. It is not
+@@ -79,12 +177,33 @@ public class JSONUtils {
+    * classOfT
+    */
+   public static <T> T parseObject(String json, Class<T> clazz) {
+-    if (StringUtils.isEmpty(json)) {
++    if (StringUtils.isEmpty(json) || clazz == null) {
+       return null;
+     }
+ 
+     try {
+-      return JSON.parseObject(json, clazz);
++      json = removeTrailingCommas(json);
++      if (clazz == String.class) {
++        JsonElement element = com.google.gson.JsonParser.parseString(json);
++        if (element.isJsonObject() || element.isJsonArray()) {
++          return (T) element.toString();
++        }
++        return null;
++      }
++      return gson.fromJson(json, clazz);
++    } catch (Exception e) {
++      logger.error("parse object exception!",e);
++    }
++    return null;
++  }
++
++  public static <T> T parseObject(String json, Type type) {
++    if (StringUtils.isEmpty(json) || type == null) {
++      return null;
++    }
++
++    try {
++      return gson.fromJson(removeTrailingCommas(json), type);
+     } catch (Exception e) {
+       logger.error("parse object exception!",e);
+     }
+@@ -101,11 +220,12 @@ public class JSONUtils {
+    * @return list
+    */
+   public static <T> List<T> toList(String json, Class<T> clazz) {
+-    if (StringUtils.isEmpty(json)) {
++    if (StringUtils.isEmpty(json) || clazz == null) {
+       return new ArrayList<>();
+     }
+     try {
+-      return JSONArray.parseArray(json, clazz);
++      List<T> list = gson.fromJson(removeTrailingCommas(json), TypeToken.getParameterized(List.class, clazz).getType());
++      return list != null ? list : new ArrayList<>();
+     } catch (Exception e) {
+       logger.error("JSONArray.parseArray exception!",e);
+     }
+@@ -173,7 +293,7 @@ public class JSONUtils {
+     }
+ 
+     try {
+-      return JSON.parseObject(json, new TypeReference<HashMap<String, String>>(){});
++      return gson.fromJson(removeTrailingCommas(json), new TypeToken<HashMap<String, String>>(){}.getType());
+     } catch (Exception e) {
+       logger.error("json to map exception!",e);
+     }
+@@ -193,12 +313,12 @@ public class JSONUtils {
+    * @return to map
+    */
+   public static <K, V> Map<K, V> toMap(String json, Class<K> classK, Class<V> classV) {
+-    if (StringUtils.isEmpty(json)) {
++    if (StringUtils.isEmpty(json) || classK == null || classV == null) {
+       return null;
+     }
+ 
+     try {
+-      return JSON.parseObject(json, new TypeReference<HashMap<K, V>>() {});
++      return gson.fromJson(removeTrailingCommas(json), TypeToken.getParameterized(HashMap.class, classK, classV).getType());
+     } catch (Exception e) {
+       logger.error("json to map exception!",e);
+     }
+@@ -213,23 +333,31 @@ public class JSONUtils {
+    */
+   public static String toJsonString(Object object) {
+     try{
+-      return JSON.toJSONString(object,false);
++      return gson.toJson(object);
+     } catch (Exception e) {
+       throw new RuntimeException("Object json deserialization exception.", e);
+     }
+   }
+ 
+-  public static JSONObject parseObject(String text) {
++  public static JsonObject parseObject(String text) {
+     try{
+-      return JSON.parseObject(text);
++      if (StringUtils.isEmpty(text)) {
++        return null;
++      }
++      JsonElement element = com.google.gson.JsonParser.parseString(removeTrailingCommas(text));
++      return element.isJsonObject() ? element.getAsJsonObject() : null;
+     } catch (Exception e) {
+       throw new RuntimeException("String json deserialization exception.", e);
+     }
+   }
+ 
+-  public static JSONArray parseArray(String text) {
++  public static JsonArray parseArray(String text) {
+     try{
+-      return JSON.parseArray(text);
++      if (StringUtils.isEmpty(text)) {
++        return null;
++      }
++      JsonElement element = com.google.gson.JsonParser.parseString(removeTrailingCommas(text));
++      return element.isJsonArray() ? element.getAsJsonArray() : null;
+     } catch (Exception e) {
+       throw new RuntimeException("Json deserialization exception.", e);
+     }
+diff --git a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/ParameterUtils.java b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/ParameterUtils.java
+index 270e0c4..b827678 100644
+--- a/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/ParameterUtils.java
++++ b/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/ParameterUtils.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.dolphinscheduler.common.Constants;
+ import org.apache.dolphinscheduler.common.enums.CommandType;
+ import org.apache.dolphinscheduler.common.enums.DataType;
+@@ -196,7 +195,7 @@ public class ParameterUtils {
+         property.setValue(val);
+       }
+     }
+-    return JSON.toJSONString(globalParamList);
++    return JSONUtils.toJsonString(globalParamList);
+   }
+ 
+ 
+diff --git a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java
+index 17929f9..7ba8038 100644
+--- a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java
++++ b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java
+@@ -16,13 +16,13 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONObject;
+ import org.junit.Assert;
+ import org.junit.Test;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
++import java.util.Map;
++
+ /**
+  * HttpClient utils test
+  */
+@@ -37,9 +37,10 @@ public class HttpUtilsTest {
+ 		//success
+ 		String result = HttpUtils.get("https://github.com/manifest.json");
+ 		Assert.assertNotNull(result);
+-		JSONObject jsonObject = JSON.parseObject(result);
+-		Assert.assertEquals("GitHub", jsonObject.getString("name"));
++		Map<String, String> jsonObject = JSONUtils.toMap(result);
++		Assert.assertEquals("GitHub", jsonObject.get("name"));
+ 
++		//error
+ 		result = HttpUtils.get("https://123.333.111.33/ccc");
+ 		Assert.assertNull(result);
+ 	}
+diff --git a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/JSONUtilsTest.java b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/JSONUtilsTest.java
+index 8ce6034..cfcac8b 100644
+--- a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/JSONUtilsTest.java
++++ b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/JSONUtilsTest.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.dolphinscheduler.common.enums.DataType;
+ import org.apache.dolphinscheduler.common.enums.Direct;
+ import org.apache.dolphinscheduler.common.process.Property;
+@@ -53,7 +52,7 @@ public class JSONUtilsTest {
+         property.setType(DataType.VARCHAR);
+         property.setValue("sssssss");
+         String str = "{\"direct\":\"IN\",\"prop\":\"ds\",\"type\":\"VARCHAR\",\"value\":\"sssssss\"}";
+-        Property property1 = JSON.parseObject(str, Property.class);
++        Property property1 = JSONUtils.parseObject(str, Property.class);
+         Direct direct = property1.getDirect();
+         Assert.assertEquals(Direct.IN, direct);
+     }
+diff --git a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/ParameterUtilsTest.java b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/ParameterUtilsTest.java
+index abdc15c..0dd8379 100644
+--- a/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/ParameterUtilsTest.java
++++ b/dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/ParameterUtilsTest.java
+@@ -16,7 +16,6 @@
+  */
+ package org.apache.dolphinscheduler.common.utils;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.commons.lang.time.DateUtils;
+ import org.apache.dolphinscheduler.common.enums.CommandType;
+ import org.apache.dolphinscheduler.common.enums.DataType;
+@@ -91,13 +90,13 @@ public class ParameterUtilsTest {
+         globalParamList.add(property);
+ 
+         String result2 =  ParameterUtils.curingGlobalParams(null,globalParamList,CommandType.START_CURRENT_TASK_PROCESS,scheduleTime);
+-        Assert.assertEquals(result2, JSON.toJSONString(globalParamList));
++        Assert.assertEquals(result2, JSONUtils.toJsonString(globalParamList));
+ 
+         String result3 =  ParameterUtils.curingGlobalParams(globalParamMap,globalParamList,CommandType.START_CURRENT_TASK_PROCESS,null);
+-        Assert.assertEquals(result3, JSON.toJSONString(globalParamList));
++        Assert.assertEquals(result3, JSONUtils.toJsonString(globalParamList));
+ 
+         String result4 = ParameterUtils.curingGlobalParams(globalParamMap, globalParamList, CommandType.START_CURRENT_TASK_PROCESS, scheduleTime);
+-        Assert.assertEquals(result4, JSON.toJSONString(globalParamList));
++        Assert.assertEquals(result4, JSONUtils.toJsonString(globalParamList));
+ 
+         //test var $ startsWith
+         globalParamMap.put("bizDate","${system.biz.date}");
+diff --git a/dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/ProcessDefinition.java b/dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/ProcessDefinition.java
+index e29de89..4728b2a 100644
+--- a/dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/ProcessDefinition.java
++++ b/dolphinscheduler-dao/src/main/java/org/apache/dolphinscheduler/dao/entity/ProcessDefinition.java
+@@ -16,10 +16,10 @@
+  */
+ package org.apache.dolphinscheduler.dao.entity;
+ 
+-import com.alibaba.fastjson.JSON;
+ import org.apache.dolphinscheduler.common.enums.Flag;
+ import org.apache.dolphinscheduler.common.enums.ReleaseState;
+ import org.apache.dolphinscheduler.common.process.Property;
++import org.apache.dolphinscheduler.common.utils.JSONUtils;
+ import com.baomidou.mybatisplus.annotation.IdType;
+ import com.baomidou.mybatisplus.annotation.TableField;
+ import com.baomidou.mybatisplus.annotation.TableId;
+@@ -271,7 +271,7 @@ public class ProcessDefinition {
+     }
+ 
+     public void setGlobalParams(String globalParams) {
+-        this.globalParamList = JSON.parseArray(globalParams, Property.class);
++        this.globalParamList = JSONUtils.toList(globalParams, Property.class);
+         this.globalParams = globalParams;
+     }
+ 
+@@ -280,7 +280,7 @@ public class ProcessDefinition {
+     }
+ 
+     public void setGlobalParamList(List<Property> globalParamList) {
+-        this.globalParams = JSON.toJSONString(globalParamList);
++        this.globalParams = JSONUtils.toJsonString(globalParamList);
+         this.globalParamList = globalParamList;
+     }
+ 
+@@ -288,7 +288,7 @@ public class ProcessDefinition {
+         List<Property> propList;
+ 
+         if (globalParamMap == null && StringUtils.isNotEmpty(globalParams)) {
+-            propList = JSON.parseArray(globalParams, Property.class);
++            propList = JSONUtils.toList(globalParams, Property.class);
+             globalParamMap = propList.stream().collect(Collectors.toMap(Property::getProp, Property::getValue));
+         }
+ 
+diff --git a/dolphinscheduler-remote/src/main/java/org/apache/dolphinscheduler/remote/utils/FastJsonSerializer.java b/dolphinscheduler-remote/src/main/java/org/apache/dolphinscheduler/remote/utils/FastJsonSerializer.java
+index a18b8d5..3b45fe0 100644
+--- a/dolphinscheduler-remote/src/main/java/org/apache/dolphinscheduler/remote/utils/FastJsonSerializer.java
++++ b/dolphinscheduler-remote/src/main/java/org/apache/dolphinscheduler/remote/utils/FastJsonSerializer.java
+@@ -16,13 +16,15 @@
+  */
+ package org.apache.dolphinscheduler.remote.utils;
+ 
+-import com.alibaba.fastjson.JSON;
++import com.google.gson.Gson;
+ 
+ /**
+  *  json serialize or deserialize
+  */
+ public class FastJsonSerializer {
+ 
++	private static final Gson gson = new Gson();
++
+ 	/**
+ 	 * serialize to byte
+ 	 *
+@@ -31,7 +33,7 @@ public class FastJsonSerializer {
+ 	 * @return byte array
+ 	 */
+ 	public static <T> byte[] serialize(T obj)  {
+-		String json = JSON.toJSONString(obj);
++		String json = gson.toJson(obj);
+ 		return json.getBytes(Constants.UTF8);
+ 	}
+ 
+@@ -42,7 +44,7 @@ public class FastJsonSerializer {
+ 	 * @return string
+ 	 */
+ 	public static <T> String serializeToString(T obj)  {
+-		return JSON.toJSONString(obj);
++		return gson.toJson(obj);
+ 	}
+ 
+ 	/**
+@@ -54,7 +56,7 @@ public class FastJsonSerializer {
+ 	 * @return deserialize type
+ 	 */
+ 	public static <T> T deserialize(byte[] src, Class<T> clazz) {
+-		return JSON.parseObject(src, clazz);
++		return gson.fromJson(new String(src, Constants.UTF8), clazz);
+ 	}
+ 
+ }
+diff --git a/dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessService.java b/dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessService.java
+index 73f7def..607ecfd 100644
+--- a/dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessService.java
++++ b/dolphinscheduler-service/src/main/java/org/apache/dolphinscheduler/service/process/ProcessService.java
+@@ -16,9 +16,8 @@
+  */
+ package org.apache.dolphinscheduler.service.process;
+ 
+-import com.alibaba.fastjson.JSON;
+-import com.alibaba.fastjson.JSONObject;
+ import com.cronutils.model.Cron;
++import com.google.gson.JsonObject;
+ import org.apache.commons.lang.ArrayUtils;
+ import org.apache.dolphinscheduler.common.Constants;
+ import org.apache.dolphinscheduler.common.enums.*;
+@@ -205,16 +204,16 @@ public class ProcessService {
+         CommandType commandType = command.getCommandType();
+ 
+         if(cmdTypeMap.containsKey(commandType)){
+-            JSONObject cmdParamObj = (JSONObject) JSON.parse(command.getCommandParam());
+-            JSONObject tempObj;
+-            int processInstanceId = cmdParamObj.getInteger(CMDPARAM_RECOVER_PROCESS_ID_STRING);
++            JsonObject cmdParamObj = JSONUtils.parseObject(command.getCommandParam());
++            JsonObject tempObj;
++            int processInstanceId = cmdParamObj != null && cmdParamObj.has(CMDPARAM_RECOVER_PROCESS_ID_STRING) && !cmdParamObj.get(CMDPARAM_RECOVER_PROCESS_ID_STRING).isJsonNull() ? cmdParamObj.get(CMDPARAM_RECOVER_PROCESS_ID_STRING).getAsInt() : 0;
+ 
+             List<Command> commands = commandMapper.selectList(null);
+             // for all commands
+             for (Command tmpCommand:commands){
+                 if(cmdTypeMap.containsKey(tmpCommand.getCommandType())){
+-                    tempObj = (JSONObject) JSON.parse(tmpCommand.getCommandParam());
+-                    if(tempObj != null && processInstanceId == tempObj.getInteger(CMDPARAM_RECOVER_PROCESS_ID_STRING)){
++                    tempObj = JSONUtils.parseObject(tmpCommand.getCommandParam());
++                    if(tempObj != null && tempObj.has(CMDPARAM_RECOVER_PROCESS_ID_STRING) && !tempObj.get(CMDPARAM_RECOVER_PROCESS_ID_STRING).isJsonNull() && processInstanceId == tempObj.get(CMDPARAM_RECOVER_PROCESS_ID_STRING).getAsInt()){
+                         isNeedCreate = false;
+                         break;
+                     }
+@@ -320,9 +319,15 @@ public class ProcessService {
+      */
+     public void recurseFindSubProcessId(int parentId, List<Integer> ids){
+         ProcessDefinition processDefinition = processDefineMapper.selectById(parentId);
++        if (processDefinition == null) {
++            return;
++        }
+         String processDefinitionJson = processDefinition.getProcessDefinitionJson();
+ 
+         ProcessData processData = JSONUtils.parseObject(processDefinitionJson, ProcessData.class);
++        if (processData == null) {
++            return;
++        }
+ 
+         List<TaskNode> taskNodeList = processData.getTasks();
+ 
+@@ -330,10 +335,12 @@ public class ProcessService {
+ 
+             for (TaskNode taskNode : taskNodeList){
+                 String parameter = taskNode.getParams();
+-                if (parameter.contains(CMDPARAM_SUB_PROCESS_DEFINE_ID)){
+-                    SubProcessParameters subProcessParam = JSON.parseObject(parameter, SubProcessParameters.class);
+-                    ids.add(subProcessParam.getProcessDefinitionId());
+-                    recurseFindSubProcessId(subProcessParam.getProcessDefinitionId(),ids);
++                if (parameter != null && parameter.contains(CMDPARAM_SUB_PROCESS_DEFINE_ID)){
++                    SubProcessParameters subProcessParam = JSONUtils.parseObject(parameter, SubProcessParameters.class);
++                    if (subProcessParam != null) {
++                        ids.add(subProcessParam.getProcessDefinitionId());
++                        recurseFindSubProcessId(subProcessParam.getProcessDefinitionId(),ids);
++                    }
+                 }
+             }
+         }

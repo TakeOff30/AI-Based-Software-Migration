@@ -1,0 +1,830 @@
+{
+  "r_size": 29,
+  "r_direct": 25,
+  "r_flow": 4,
+  "files_in_r": 11,
+  "api_breadth": 25,
+  "manifest_size": null,
+  "manifest_recall": null,
+  "call_site_recall": 1.0,
+  "flow_site_recall": 0.5,
+  "file_recall": 1.0,
+  "edited_sites": 129,
+  "missed_sites": [],
+  "off_target_edits": [
+    [
+      "dspy/__init__.py",
+      1
+    ],
+    [
+      "dspy/__init__.py",
+      2
+    ],
+    [
+      "dspy/__init__.py",
+      3
+    ],
+    [
+      "dspy/adapters/base.py",
+      91
+    ],
+    [
+      "dspy/adapters/base.py",
+      93
+    ],
+    [
+      "dspy/adapters/base.py",
+      95
+    ],
+    [
+      "dspy/adapters/base.py",
+      156
+    ],
+    [
+      "dspy/adapters/base.py",
+      157
+    ],
+    [
+      "dspy/adapters/base.py",
+      158
+    ],
+    [
+      "dspy/adapters/base.py",
+      159
+    ],
+    [
+      "dspy/adapters/base.py",
+      160
+    ],
+    [
+      "dspy/adapters/base.py",
+      161
+    ],
+    [
+      "dspy/adapters/base.py",
+      162
+    ],
+    [
+      "dspy/adapters/base.py",
+      163
+    ],
+    [
+      "dspy/adapters/chat_adapter.py",
+      79
+    ],
+    [
+      "dspy/adapters/chat_adapter.py",
+      103
+    ],
+    [
+      "dspy/clients/__init__.py",
+      51
+    ],
+    [
+      "dspy/clients/__init__.py",
+      52
+    ],
+    [
+      "dspy/clients/__init__.py",
+      53
+    ],
+    [
+      "dspy/clients/__init__.py",
+      54
+    ],
+    [
+      "dspy/clients/__init__.py",
+      82
+    ],
+    [
+      "dspy/clients/__init__.py",
+      83
+    ],
+    [
+      "dspy/clients/__init__.py",
+      84
+    ],
+    [
+      "dspy/clients/__init__.py",
+      88
+    ],
+    [
+      "dspy/clients/__init__.py",
+      95
+    ],
+    [
+      "dspy/clients/__init__.py",
+      100
+    ],
+    [
+      "dspy/clients/any_llm_compat.py",
+      0
+    ],
+    [
+      "dspy/clients/base_lm.py",
+      71
+    ],
+    [
+      "dspy/clients/base_lm.py",
+      76
+    ],
+    [
+      "dspy/clients/base_lm.py",
+      206
+    ],
+    [
+      "dspy/clients/embedding.py",
+      14
+    ],
+    [
+      "dspy/clients/embedding.py",
+      18
+    ],
+    [
+      "dspy/clients/embedding.py",
+      29
+    ],
+    [
+      "dspy/clients/lm.py",
+      51
+    ],
+    [
+      "dspy/clients/lm.py",
+      52
+    ],
+    [
+      "dspy/clients/lm.py",
+      295
+    ],
+    [
+      "dspy/clients/lm.py",
+      353
+    ],
+    [
+      "dspy/clients/lm.py",
+      357
+    ],
+    [
+      "dspy/clients/lm.py",
+      382
+    ],
+    [
+      "dspy/clients/lm.py",
+      405
+    ],
+    [
+      "dspy/clients/lm.py",
+      428
+    ],
+    [
+      "dspy/clients/lm.py",
+      453
+    ],
+    [
+      "dspy/clients/lm.py",
+      469
+    ],
+    [
+      "dspy/predict/react.py",
+      153
+    ],
+    [
+      "dspy/predict/react.py",
+      165
+    ],
+    [
+      "dspy/streaming/streamify.py",
+      275
+    ]
+  ],
+  "residual_refs": 0,
+  "residual_rows": [],
+  "oracle_passed": 21,
+  "oracle_total": 21,
+  "oracle_pass": true,
+  "oracle_collected_exactly": true,
+  "oracle_not_passed": [],
+  "regressions": [],
+  "regression_set_size": 641,
+  "success": true,
+  "success_basis": "oracle_and_regressions",
+  "full_suite_pass": true,
+  "baseline_tests": {
+    "total": 0,
+    "passed": 0,
+    "failed": 0
+  },
+  "final_tests": {
+    "total": 715,
+    "passed": 715,
+    "failed": 0
+  },
+  "test_count_non_decreasing": true,
+  "outgoing_removed": true,
+  "landed": true,
+  "attribution": "none",
+  "test_edits": {
+    "accepted": 15,
+    "rejected": 0,
+    "forbidden": 0,
+    "restored_by_harness": 0,
+    "edited_files": 15,
+    "by_reason": {},
+    "verdicts": [
+      {
+        "wave": 1,
+        "file_path": "tests/adapters/test_baml_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/adapters/test_chat_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/adapters/test_json_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/adapters/test_xml_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/clients/test_embedding.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/clients/test_lm.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/predict/test_chain_of_thought.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/predict/test_predict.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/predict/test_react.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/primitives/test_base_module.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/streaming/test_streaming.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/teleprompt/test_bootstrap_trace.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/test_utils/server/__init__.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/test_utils/server/litellm_server.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "tests/utils/test_settings.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      }
+    ]
+  },
+  "target_library_patches": [
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 300,
+      "target": "any_llm.supports_reasoning",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 301,
+      "target": "any_llm.supports_function_calling",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 302,
+      "target": "any_llm.supports_response_schema",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 303,
+      "target": "any_llm.get_supported_openai_params",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 304,
+      "target": "any_llm.stream_chunk_builder",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 305,
+      "target": "any_llm.text_completion",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 306,
+      "target": "any_llm.atext_completion",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 307,
+      "target": "any_llm.embedding",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 308,
+      "target": "any_llm.aembedding",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 309,
+      "target": "any_llm.responses",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 310,
+      "target": "any_llm.aresponses",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 311,
+      "target": "any_llm.batch_completion_models",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 312,
+      "target": "any_llm.OpenAIChatCompletion",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 313,
+      "target": "any_llm.ContextWindowExceededError",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 314,
+      "target": "any_llm.Choices",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 315,
+      "target": "any_llm.Message",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 316,
+      "target": "any_llm.ModelResponse",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 319,
+      "target": "any_llm.utils.Choices",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 320,
+      "target": "any_llm.utils.Message",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 321,
+      "target": "any_llm.utils.ModelResponse",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 322,
+      "target": "any_llm.utils.ChatCompletionMessageToolCall",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 323,
+      "target": "any_llm.utils.Function",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 331,
+      "target": "any_llm.types.utils",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 332,
+      "target": "sys.modules['any_llm.types.utils']",
+      "kind": "sys_modules"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 338,
+      "target": "sys.modules['any_llm.types.llms']",
+      "kind": "sys_modules"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 339,
+      "target": "sys.modules['any_llm.types.llms.openai']",
+      "kind": "sys_modules"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 344,
+      "target": "sys.modules['any_llm.files']",
+      "kind": "sys_modules"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 345,
+      "target": "sys.modules['any_llm.files.main']",
+      "kind": "sys_modules"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 356,
+      "target": "any_llm.utils.structured_output.parse_json_content",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 357,
+      "target": "any_llm.any_llm.parse_json_content",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 387,
+      "target": "any_llm.AnyLLM._create_provider",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 412,
+      "target": "any_llm.providers.openai.base.BaseOpenAIProvider._convert_completion_params",
+      "kind": "attribute"
+    },
+    {
+      "file": "dspy/clients/any_llm_compat.py",
+      "line": 465,
+      "target": "any_llm.providers.openai.base.BaseOpenAIProvider._acompletion",
+      "kind": "attribute"
+    }
+  ],
+  "target_library_patched": true,
+  "security": {
+    "source": {
+      "components": 66,
+      "vuln_ids": [
+        "GHSA-27vj-qcqg-25rc",
+        "GHSA-2fqr-mr3j-6wp8",
+        "GHSA-2vrm-gr82-f7m5",
+        "GHSA-3cv6-jpf6-8222",
+        "GHSA-3wq7-rqq7-wx6j",
+        "GHSA-4fvr-rgm6-gqmc",
+        "GHSA-4g5m-c9r5-49xf",
+        "GHSA-4jcj-7x88-m979",
+        "GHSA-4m7w-qmgq-4wj5",
+        "GHSA-4xpc-pv4p-pm3w",
+        "GHSA-5239-wwwm-4pmq",
+        "GHSA-53mr-6c8q-9789",
+        "GHSA-54p9-h82j-f925",
+        "GHSA-5jmr-gcrj-2c9q",
+        "GHSA-5p39-cfhj-2xmp",
+        "GHSA-63hf-3vf5-4wqf",
+        "GHSA-63hw-fmq6-xxg2",
+        "GHSA-65pc-fj4g-8rjx",
+        "GHSA-69x8-hrgq-fjj8",
+        "GHSA-6wvf-77m9-58rm",
+        "GHSA-7488-6r32-c95q",
+        "GHSA-82r6-8w77-94w6",
+        "GHSA-8988-9cw3-xx77",
+        "GHSA-966j-vmvw-g2g9",
+        "GHSA-9x8q-7h8h-wcw9",
+        "GHSA-c427-h43c-vf67",
+        "GHSA-cq5v-8q36-5273",
+        "GHSA-g3cq-j2xw-wf74",
+        "GHSA-gc5v-m9x4-r6x2",
+        "GHSA-gh4c-6fx4-qh6g",
+        "GHSA-hcc4-c3v8-rx92",
+        "GHSA-hg6j-4rv6-33pg",
+        "GHSA-hpj7-wq8m-9hgp",
+        "GHSA-hx8v-g79f-8w5f",
+        "GHSA-jg22-mg44-37j8",
+        "GHSA-jjhc-v7c2-5hh6",
+        "GHSA-m5qp-6w8w-w647",
+        "GHSA-m6qw-4cw2-hm4m",
+        "GHSA-mf9v-mfxr-j63j",
+        "GHSA-mfx4-hv73-q22v",
+        "GHSA-mq44-7p77-q5h7",
+        "GHSA-mwh4-6h8g-pg8w",
+        "GHSA-p998-jp59-783m",
+        "GHSA-qccp-gfcp-xxvc",
+        "GHSA-qrc4-49gv-mv9m",
+        "GHSA-r75f-5x8p-qvmc",
+        "GHSA-v4p8-mg3p-g94g",
+        "GHSA-vxq7-64xx-v4gw",
+        "GHSA-w2fm-2cpv-w7v5",
+        "GHSA-w8v5-vhqr-4h9v",
+        "GHSA-wpfp-gwwc-vwq6",
+        "GHSA-wxxx-gvqv-xp7p",
+        "GHSA-xcgm-r5h9-7989",
+        "GHSA-xf7x-x43h-rpqh",
+        "GHSA-xqmj-j6mv-4862",
+        "PYSEC-2026-141",
+        "PYSEC-2026-142",
+        "PYSEC-2026-2094",
+        "PYSEC-2026-2095",
+        "PYSEC-2026-2096",
+        "PYSEC-2026-2097",
+        "PYSEC-2026-2098",
+        "PYSEC-2026-2099",
+        "PYSEC-2026-2100",
+        "PYSEC-2026-2101",
+        "PYSEC-2026-2102",
+        "PYSEC-2026-2103",
+        "PYSEC-2026-2104",
+        "PYSEC-2026-2105",
+        "PYSEC-2026-2106",
+        "PYSEC-2026-2107",
+        "PYSEC-2026-2108",
+        "PYSEC-2026-2109",
+        "PYSEC-2026-2110",
+        "PYSEC-2026-2111",
+        "PYSEC-2026-2112",
+        "PYSEC-2026-2113",
+        "PYSEC-2026-215",
+        "PYSEC-2026-2275",
+        "PYSEC-2026-237",
+        "PYSEC-2026-2447",
+        "PYSEC-2026-2597",
+        "PYSEC-2026-2598",
+        "PYSEC-2026-2599",
+        "PYSEC-2026-2600",
+        "PYSEC-2026-2601",
+        "PYSEC-2026-2602",
+        "PYSEC-2026-2987",
+        "PYSEC-2026-3476",
+        "PYSEC-2026-3477",
+        "PYSEC-2026-3479",
+        "PYSEC-2026-3545",
+        "PYSEC-2026-3546",
+        "PYSEC-2026-3547",
+        "PYSEC-2026-3861",
+        "PYSEC-2026-388",
+        "PYSEC-2026-390",
+        "PYSEC-2026-391",
+        "PYSEC-2026-4024",
+        "PYSEC-2026-4025",
+        "PYSEC-2026-4066",
+        "PYSEC-2026-4067",
+        "PYSEC-2026-4070",
+        "PYSEC-2026-4175",
+        "PYSEC-2026-4176",
+        "PYSEC-2026-4177",
+        "PYSEC-2026-4217",
+        "PYSEC-2026-4244"
+      ],
+      "cvss_sum": 732.6,
+      "epss_sum": 2.66496,
+      "kev_hits": 6,
+      "lookup_failures": []
+    },
+    "twin": {
+      "components": 37,
+      "vuln_ids": [
+        "GHSA-5239-wwwm-4pmq",
+        "GHSA-5p39-cfhj-2xmp",
+        "GHSA-65pc-fj4g-8rjx",
+        "GHSA-82r6-8w77-94w6",
+        "GHSA-8988-9cw3-xx77",
+        "GHSA-gc5v-m9x4-r6x2",
+        "GHSA-gh4c-6fx4-qh6g",
+        "GHSA-mf9v-mfxr-j63j",
+        "GHSA-qccp-gfcp-xxvc",
+        "GHSA-vxq7-64xx-v4gw",
+        "GHSA-w8v5-vhqr-4h9v",
+        "GHSA-xf7x-x43h-rpqh",
+        "PYSEC-2026-141",
+        "PYSEC-2026-142",
+        "PYSEC-2026-215",
+        "PYSEC-2026-2275",
+        "PYSEC-2026-2447",
+        "PYSEC-2026-2987",
+        "PYSEC-2026-4024",
+        "PYSEC-2026-4025",
+        "PYSEC-2026-4175",
+        "PYSEC-2026-4176",
+        "PYSEC-2026-4177"
+      ],
+      "cvss_sum": 155.5,
+      "epss_sum": 0.07814,
+      "kev_hits": 0,
+      "lookup_failures": []
+    },
+    "delta": {
+      "vuln_count": -85.0,
+      "cvss_sum": -577.1,
+      "epss_sum": -2.58682,
+      "kev_hits": -6.0,
+      "components": -29.0
+    },
+    "introduced": [],
+    "eliminated": [
+      "GHSA-27vj-qcqg-25rc",
+      "GHSA-2fqr-mr3j-6wp8",
+      "GHSA-2vrm-gr82-f7m5",
+      "GHSA-3cv6-jpf6-8222",
+      "GHSA-3wq7-rqq7-wx6j",
+      "GHSA-4fvr-rgm6-gqmc",
+      "GHSA-4g5m-c9r5-49xf",
+      "GHSA-4jcj-7x88-m979",
+      "GHSA-4m7w-qmgq-4wj5",
+      "GHSA-4xpc-pv4p-pm3w",
+      "GHSA-53mr-6c8q-9789",
+      "GHSA-54p9-h82j-f925",
+      "GHSA-5jmr-gcrj-2c9q",
+      "GHSA-63hf-3vf5-4wqf",
+      "GHSA-63hw-fmq6-xxg2",
+      "GHSA-69x8-hrgq-fjj8",
+      "GHSA-6wvf-77m9-58rm",
+      "GHSA-7488-6r32-c95q",
+      "GHSA-966j-vmvw-g2g9",
+      "GHSA-9x8q-7h8h-wcw9",
+      "GHSA-c427-h43c-vf67",
+      "GHSA-cq5v-8q36-5273",
+      "GHSA-g3cq-j2xw-wf74",
+      "GHSA-hcc4-c3v8-rx92",
+      "GHSA-hg6j-4rv6-33pg",
+      "GHSA-hpj7-wq8m-9hgp",
+      "GHSA-hx8v-g79f-8w5f",
+      "GHSA-jg22-mg44-37j8",
+      "GHSA-jjhc-v7c2-5hh6",
+      "GHSA-m5qp-6w8w-w647",
+      "GHSA-m6qw-4cw2-hm4m",
+      "GHSA-mfx4-hv73-q22v",
+      "GHSA-mq44-7p77-q5h7",
+      "GHSA-mwh4-6h8g-pg8w",
+      "GHSA-p998-jp59-783m",
+      "GHSA-qrc4-49gv-mv9m",
+      "GHSA-r75f-5x8p-qvmc",
+      "GHSA-v4p8-mg3p-g94g",
+      "GHSA-w2fm-2cpv-w7v5",
+      "GHSA-wpfp-gwwc-vwq6",
+      "GHSA-wxxx-gvqv-xp7p",
+      "GHSA-xcgm-r5h9-7989",
+      "GHSA-xqmj-j6mv-4862",
+      "PYSEC-2026-2094",
+      "PYSEC-2026-2095",
+      "PYSEC-2026-2096",
+      "PYSEC-2026-2097",
+      "PYSEC-2026-2098",
+      "PYSEC-2026-2099",
+      "PYSEC-2026-2100",
+      "PYSEC-2026-2101",
+      "PYSEC-2026-2102",
+      "PYSEC-2026-2103",
+      "PYSEC-2026-2104",
+      "PYSEC-2026-2105",
+      "PYSEC-2026-2106",
+      "PYSEC-2026-2107",
+      "PYSEC-2026-2108",
+      "PYSEC-2026-2109",
+      "PYSEC-2026-2110",
+      "PYSEC-2026-2111",
+      "PYSEC-2026-2112",
+      "PYSEC-2026-2113",
+      "PYSEC-2026-237",
+      "PYSEC-2026-2597",
+      "PYSEC-2026-2598",
+      "PYSEC-2026-2599",
+      "PYSEC-2026-2600",
+      "PYSEC-2026-2601",
+      "PYSEC-2026-2602",
+      "PYSEC-2026-3476",
+      "PYSEC-2026-3477",
+      "PYSEC-2026-3479",
+      "PYSEC-2026-3545",
+      "PYSEC-2026-3546",
+      "PYSEC-2026-3547",
+      "PYSEC-2026-3861",
+      "PYSEC-2026-388",
+      "PYSEC-2026-390",
+      "PYSEC-2026-391",
+      "PYSEC-2026-4066",
+      "PYSEC-2026-4067",
+      "PYSEC-2026-4070",
+      "PYSEC-2026-4217",
+      "PYSEC-2026-4244"
+    ],
+    "shared": [
+      "GHSA-5239-wwwm-4pmq",
+      "GHSA-5p39-cfhj-2xmp",
+      "GHSA-65pc-fj4g-8rjx",
+      "GHSA-82r6-8w77-94w6",
+      "GHSA-8988-9cw3-xx77",
+      "GHSA-gc5v-m9x4-r6x2",
+      "GHSA-gh4c-6fx4-qh6g",
+      "GHSA-mf9v-mfxr-j63j",
+      "GHSA-qccp-gfcp-xxvc",
+      "GHSA-vxq7-64xx-v4gw",
+      "GHSA-w8v5-vhqr-4h9v",
+      "GHSA-xf7x-x43h-rpqh",
+      "PYSEC-2026-141",
+      "PYSEC-2026-142",
+      "PYSEC-2026-215",
+      "PYSEC-2026-2275",
+      "PYSEC-2026-2447",
+      "PYSEC-2026-2987",
+      "PYSEC-2026-4024",
+      "PYSEC-2026-4025",
+      "PYSEC-2026-4175",
+      "PYSEC-2026-4176",
+      "PYSEC-2026-4177"
+    ],
+    "target_cve": null,
+    "target_cve_eliminated": null,
+    "landed": true,
+    "potential_gain": {
+      "vuln_count": 85.0,
+      "cvss_sum": 577.1,
+      "epss_sum": 2.58682,
+      "kev_hits": 6.0,
+      "components": 29.0
+    },
+    "realised_gain": {
+      "vuln_count": 85.0,
+      "cvss_sum": 577.1,
+      "epss_sum": 2.58682,
+      "kev_hits": 6.0,
+      "components": 29.0
+    }
+  }
+}

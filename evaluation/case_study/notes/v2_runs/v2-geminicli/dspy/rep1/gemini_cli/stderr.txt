@@ -1,0 +1,16 @@
+Warning: 256-color support not detected. Using a terminal with at least 256-color support is recommended for a better visual experience.
+Warning: tools.exclude in settings.json is deprecated and will be removed in 1.0. Migrate to Policy Engine: https://geminicli.com/docs/core/policy-engine/
+YOLO mode is enabled. All tool calls will be automatically approved.
+The 'metricReader' option is deprecated. Please use 'metricReaders' instead.
+YOLO mode is enabled. All tool calls will be automatically approved.
+Ripgrep is not available. Falling back to GrepTool.
+Error executing tool run_shell_command: Tool execution denied by policy.
+Error executing tool grep_search: Invalid regular expression pattern provided: (?i)litellm. Error: Invalid regular expression: /(?i)litellm/: Invalid group
+Error executing tool grep_search: Path not in workspace: Attempted path "/opt/venv/lib/python3.12/site-packages/any_llm" resolves outside the allowed workspace directories: /app or the project temp directory: /tmp/.gemini/tmp/app
+Error executing tool grep_search: Path is not a directory: /app/dspy/predict/react.py
+Error executing tool grep_search: Path is not a directory: /app/pyproject.toml
+Error executing tool run_shell_command: Tool execution denied by policy.
+Error executing tool grep_search: Path is not a directory: /app/tests/utils/test_usage_tracker.py
+Error executing tool grep_search: Path is not a directory: /app/tests/teleprompt/test_bootstrap_trace.py
+Error executing tool grep_search: Path is not a directory: /app/dspy/clients/lm.py
+Error executing tool run_shell_command: Tool execution denied by policy.

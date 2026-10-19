@@ -1,0 +1,150 @@
+{
+  "run_id": "dolphinscheduler-rep1-20261018T224336Z",
+  "study_id": "v2-pipeline",
+  "harness": "pipeline",
+  "subject": "dolphinscheduler",
+  "rep": 1,
+  "tier": "medium",
+  "migration_kind": "substitution",
+  "ecosystem": "maven",
+  "model": "gemini-3.8-flash",
+  "provider": "gemini",
+  "snapshot_id": "v2-pipeline",
+  "snapshot_mode": "record",
+  "started_at": "2026-10-18T22:43:36.396601+00:00",
+  "files_total": 480,
+  "r_size": 135,
+  "files_in_r": 18,
+  "api_breadth": 19,
+  "r_direct": 135,
+  "inputs_sha256": "65c3908cee81b1097374c27868a920936830f769115891d155757503358d1db6",
+  "baseline_sha": "24e6adac9ba3ff037e37788545ea97b968a41195",
+  "preflight": {
+    "environment": {
+      "ok": true,
+      "problems": [],
+      "target_roots": {
+        "com.google.code.gson:gson": [
+          "com.google.gson"
+        ]
+      },
+      "skipped": null
+    },
+    "search": {
+      "status": "ok",
+      "query": "python requests library documentation",
+      "hits": 5,
+      "backends": [
+        "yahoo",
+        "duckduckgo"
+      ]
+    }
+  },
+  "wall_time_s": 3246.0,
+  "finished_at": "2026-10-18T23:37:42.376867+00:00",
+  "error": null,
+  "iterations": 7,
+  "test_rounds": 7,
+  "outcome": "success",
+  "abort_reason": null,
+  "budget_exceeded": null,
+  "pipeline_tests_passed": true,
+  "llm_calls": 311,
+  "test_edits": {
+    "accepted": 9,
+    "rejected": 1,
+    "forbidden": 0,
+    "restored_by_harness": 0,
+    "edited_files": 9,
+    "by_reason": {
+      "assert_changed": 1
+    },
+    "verdicts": [
+      {
+        "wave": 1,
+        "file_path": "dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/DingTalkUtilsTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 1,
+        "file_path": "dolphinscheduler-alert/src/test/java/org/apache/dolphinscheduler/alert/utils/EnterpriseWeChatUtilsTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/JSONUtilsTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/ParameterUtilsTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DependentParamTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java",
+        "verdict": "rejected",
+        "reasons": [
+          "assert_changed"
+        ],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/utils/exportprocess/DataSourceParamTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/service/ProcessDefinitionServiceTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 5,
+        "file_path": "dolphinscheduler-api/src/test/java/org/apache/dolphinscheduler/api/controller/ResourcesControllerTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 6,
+        "file_path": "dolphinscheduler-common/src/test/java/org/apache/dolphinscheduler/common/utils/HttpUtilsTest.java",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      }
+    ]
+  },
+  "final_tests_wall_time_s": 237.5,
+  "final_tests_timed_out": false,
+  "oracle_wall_time_s": 12.0,
+  "oracle_timed_out": false,
+  "success": true,
+  "landed": true,
+  "oracle_passed": 44,
+  "oracle_total": 44,
+  "full_suite_pass": true,
+  "outgoing_removed": true,
+  "target_library_patched": false,
+  "regressions": 0,
+  "termination_reason": "success"
+}

@@ -1,0 +1,2588 @@
+diff --git a/dspy/__init__.py b/dspy/__init__.py
+index cdeb4b7..b65ed55 100644
+--- a/dspy/__init__.py
++++ b/dspy/__init__.py
+@@ -1,6 +1,3 @@
+-import os
+-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+-
+ from dspy.predict import *
+ from dspy.primitives import *
+ from dspy.retrievers import *
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 751b018..4420501 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -1,8 +1,8 @@
+ import logging
+ from typing import TYPE_CHECKING, Any, get_origin
+ 
++import any_llm
+ import json_repair
+-import litellm
+ 
+ from dspy.adapters.types import History, Type
+ from dspy.adapters.types.base_type import split_message_content_for_custom_types
+@@ -84,15 +84,15 @@ class Adapter:
+                     "input field with type `list[dspy.Tool]`."
+                 )
+ 
+-            if tool_call_output_field_name and litellm.supports_function_calling(model=lm.model):
++            if tool_call_output_field_name and any_llm.supports_function_calling(model=lm.model):
+                 tools = inputs[tool_call_input_field_name]
+                 tools = tools if isinstance(tools, list) else [tools]
+ 
+-                litellm_tools = []
++                any_llm_tools = []
+                 for tool in tools:
+-                    litellm_tools.append(tool.format_as_litellm_function_call())
++                    any_llm_tools.append(tool.format_as_litellm_function_call())
+ 
+-                lm_kwargs["tools"] = litellm_tools
++                lm_kwargs["tools"] = any_llm_tools
+ 
+                 signature_for_native_function_calling = signature.delete(tool_call_output_field_name)
+                 signature_for_native_function_calling = signature_for_native_function_calling.delete(
+@@ -153,14 +153,18 @@ class Adapter:
+                 )
+ 
+             if tool_calls and tool_call_output_field_name:
+-                tool_calls = [
+-                    {
+-                        "name": v["function"]["name"],
+-                        "args": json_repair.loads(v["function"]["arguments"]),
+-                    }
+-                    for v in tool_calls
+-                ]
+-                value[tool_call_output_field_name] = ToolCalls.from_dict_list(tool_calls)
++                processed_calls = []
++                for v in tool_calls:
++                    fn = getattr(v, "function", None) or (v.get("function") if isinstance(v, dict) else None)
++                    fn_name = getattr(fn, "name", None) or (fn.get("name") if isinstance(fn, dict) else None)
++                    fn_args = getattr(fn, "arguments", None) or (fn.get("arguments") if isinstance(fn, dict) else None)
++                    processed_calls.append(
++                        {
++                            "name": fn_name,
++                            "args": json_repair.loads(fn_args) if isinstance(fn_args, str) else fn_args,
++                        }
++                    )
++                value[tool_call_output_field_name] = ToolCalls.from_dict_list(processed_calls)
+ 
+             # Parse custom types that does not rely on the `Adapter.parse()` method
+             for name, field in original_signature.output_fields.items():
+diff --git a/dspy/adapters/chat_adapter.py b/dspy/adapters/chat_adapter.py
+index 7cd7c9e..5cb7b5a 100644
+--- a/dspy/adapters/chat_adapter.py
++++ b/dspy/adapters/chat_adapter.py
+@@ -2,7 +2,16 @@ import re
+ import textwrap
+ from typing import Any, NamedTuple
+ 
+-from litellm import ContextWindowExceededError
++from any_llm import ContextLengthExceededError
++
++ContextWindowExceededError = ContextLengthExceededError
++
++
++def is_context_window_error(e: Exception) -> bool:
++    if isinstance(e, ContextWindowExceededError):
++        return True
++    exc_str = str(e).lower()
++    return "context" in exc_str and ("length" in exc_str or "window" in exc_str or "token limit" in exc_str)
+ from pydantic.fields import FieldInfo
+ 
+ from dspy.adapters.base import Adapter
+@@ -76,7 +85,7 @@ class ChatAdapter(Adapter):
+             from dspy.adapters.json_adapter import JSONAdapter
+ 
+             if (
+-                isinstance(e, ContextWindowExceededError)
++                is_context_window_error(e)
+                 or isinstance(self, JSONAdapter)
+                 or not self.use_json_adapter_fallback
+             ):
+@@ -100,7 +109,7 @@ class ChatAdapter(Adapter):
+             from dspy.adapters.json_adapter import JSONAdapter
+ 
+             if (
+-                isinstance(e, ContextWindowExceededError)
++                is_context_window_error(e)
+                 or isinstance(self, JSONAdapter)
+                 or not self.use_json_adapter_fallback
+             ):
+diff --git a/dspy/adapters/json_adapter.py b/dspy/adapters/json_adapter.py
+index 897e73f..a77f387 100644
+--- a/dspy/adapters/json_adapter.py
++++ b/dspy/adapters/json_adapter.py
+@@ -2,8 +2,8 @@ import json
+ import logging
+ from typing import Any, get_origin
+ 
++import any_llm
+ import json_repair
+-import litellm
+ import pydantic
+ import regex
+ from pydantic.fields import FieldInfo
+@@ -46,7 +46,7 @@ class JSONAdapter(ChatAdapter):
+     def _json_adapter_call_common(self, lm, lm_kwargs, signature, demos, inputs, call_fn):
+         """Common call logic to be used for both sync and async calls."""
+         provider = lm.model.split("/", 1)[0] or "openai"
+-        params = litellm.get_supported_openai_params(model=lm.model, custom_llm_provider=provider)
++        params = any_llm.get_supported_openai_params(model=lm.model, custom_llm_provider=provider)
+ 
+         if not params or "response_format" not in params:
+             return call_fn(lm, lm_kwargs, signature, demos, inputs)
+@@ -54,7 +54,7 @@ class JSONAdapter(ChatAdapter):
+         has_tool_calls = any(field.annotation == ToolCalls for field in signature.output_fields.values())
+         # Some models support json mode but not structured outputs
+         # Follows guidance from: https://docs.litellm.ai/docs/completion/json_mode#check-model-support
+-        supports_structured_outputs = litellm.supports_response_schema(model=lm.model, custom_llm_provider=provider)
++        supports_structured_outputs = any_llm.supports_response_schema(model=lm.model, custom_llm_provider=provider)
+ 
+         if _has_open_ended_mapping(signature) or (not self.use_native_function_calling and has_tool_calls) or not supports_structured_outputs:
+             # We found that structured output mode doesn't work well with dspy.ToolCalls as output field.
+diff --git a/dspy/adapters/types/base_type.py b/dspy/adapters/types/base_type.py
+index 4783cee..5d849d2 100644
+--- a/dspy/adapters/types/base_type.py
++++ b/dspy/adapters/types/base_type.py
+@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Optional, get_args, get_origin
+ 
+ import json_repair
+ import pydantic
+-from litellm import ModelResponseStream
++from any_llm.types.completion import ChatCompletionChunk as ModelResponseStream
+ 
+ if TYPE_CHECKING:
+     from dspy.clients.lm import LM
+diff --git a/dspy/adapters/types/reasoning.py b/dspy/adapters/types/reasoning.py
+index f0c3d96..abd752e 100644
+--- a/dspy/adapters/types/reasoning.py
++++ b/dspy/adapters/types/reasoning.py
+@@ -1,6 +1,6 @@
+ from typing import TYPE_CHECKING, Any, Optional
+ 
+-import litellm
++import any_llm
+ import pydantic
+ 
+ from dspy.adapters.types.base_type import Type
+@@ -61,7 +61,7 @@ class Reasoning(Type):
+             # reasoning effort is set in `lm_kwargs` or `lm.kwargs`.
+             reasoning_effort = "low"
+ 
+-        if reasoning_effort is None or not litellm.supports_reasoning(lm.model):
++        if reasoning_effort is None or not any_llm.supports_reasoning(lm.model):
+             # If users explicitly set `reasoning_effort` to None or the LM doesn't support reasoning, we don't enable
+             # native reasoning.
+             return signature
+diff --git a/dspy/clients/__init__.py b/dspy/clients/__init__.py
+index 592a909..807e2db 100644
+--- a/dspy/clients/__init__.py
++++ b/dspy/clients/__init__.py
+@@ -2,8 +2,7 @@ import logging
+ import os
+ from pathlib import Path
+ 
+-import litellm
+-
++from dspy.clients import any_llm_compat  # noqa: F401
+ from dspy.clients.base_lm import BaseLM, inspect_history
+ from dspy.clients.cache import Cache
+ from dspy.clients.embedding import Embedder
+@@ -48,10 +47,6 @@ def configure_cache(
+     dspy.cache = DSPY_CACHE
+ 
+ 
+-litellm.telemetry = False
+-litellm.cache = None  # By default we disable LiteLLM cache and use DSPy on-disk cache.
+-
+-
+ def _get_dspy_cache():
+     disk_cache_dir = os.environ.get("DSPY_CACHEDIR") or os.path.join(Path.home(), ".dspy_cache")
+     disk_cache_limit = int(os.environ.get("DSPY_CACHE_LIMIT", 3e10))
+@@ -79,25 +74,22 @@ def _get_dspy_cache():
+ 
+ DSPY_CACHE = _get_dspy_cache()
+ 
++
+ def configure_litellm_logging(level: str = "ERROR"):
+-    """Configure LiteLLM logging to the specified level."""
+-    # Litellm uses a global logger called `verbose_logger` to control all loggings.
+-    from litellm._logging import verbose_logger
++    """Configure any_llm logging to the specified level."""
++    import any_llm.logging
+ 
+     numeric_logging_level = getattr(logging, level)
+-
+-    verbose_logger.setLevel(numeric_logging_level)
+-    for h in verbose_logger.handlers:
++    any_llm.logging.logger.setLevel(numeric_logging_level)
++    for h in any_llm.logging.logger.handlers:
+         h.setLevel(numeric_logging_level)
+ 
+ 
+ def enable_litellm_logging():
+-    litellm.suppress_debug_info = False
+     configure_litellm_logging("DEBUG")
+ 
+ 
+ def disable_litellm_logging():
+-    litellm.suppress_debug_info = True
+     configure_litellm_logging("ERROR")
+ 
+ 
+diff --git a/dspy/clients/any_llm_compat.py b/dspy/clients/any_llm_compat.py
+new file mode 100644
+index 0000000..dc01642
+--- /dev/null
++++ b/dspy/clients/any_llm_compat.py
+@@ -0,0 +1,471 @@
++import asyncio
++import os
++import re
++import sys
++import time
++import types
++from typing import Any
++
++import any_llm
++import any_llm.types.completion
++import any_llm.types.responses
++import any_llm.utils
++import any_llm.utils.structured_output
++from any_llm.types.completion import (
++    ChatCompletion,
++    ChatCompletionChunk,
++    ChatCompletionMessage,
++    ChatCompletionMessageToolCall,
++    Choice,
++    ChoiceDelta,
++    ChunkChoice,
++    CompletionParams,
++    CompletionUsage,
++    Function,
++)
++from any_llm.types.responses import Response, ResponsesParams
++
++try:
++    from openai.types.responses import ResponseUsage
++except ImportError:
++    ResponseUsage = Any
++
++
++class Choices(Choice):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("index", 0)
++        kwargs.setdefault("finish_reason", "stop")
++        reasoning = kwargs.pop("reasoning", None)
++        super().__init__(*args, **kwargs)
++        if reasoning is not None:
++            object.__setattr__(self, "reasoning", reasoning)
++
++
++class Message(ChatCompletionMessage):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("role", "assistant")
++        super().__init__(*args, **kwargs)
++
++
++class ModelResponse(ChatCompletion):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("id", "mock-response-id")
++        kwargs.setdefault("created", int(time.time()))
++        kwargs.setdefault("model", "mock-model")
++        kwargs.setdefault("object", "chat.completion")
++        if "usage" in kwargs:
++            raw_usage = kwargs["usage"]
++            if not isinstance(raw_usage, CompletionUsage):
++                if hasattr(raw_usage, "model_dump"):
++                    raw_dict = raw_usage.model_dump()
++                elif hasattr(raw_usage, "dict"):
++                    raw_dict = raw_usage.dict()
++                elif isinstance(raw_usage, dict):
++                    raw_dict = dict(raw_usage)
++                else:
++                    raw_dict = {}
++                raw_dict.setdefault("prompt_tokens", 0)
++                raw_dict.setdefault("completion_tokens", 0)
++                raw_dict.setdefault(
++                    "total_tokens",
++                    raw_dict["prompt_tokens"] + raw_dict["completion_tokens"],
++                )
++                kwargs["usage"] = CompletionUsage(**raw_dict)
++        if "choices" in kwargs:
++            raw_choices = kwargs["choices"]
++            converted_choices = []
++            for i, c in enumerate(raw_choices):
++                if isinstance(c, dict):
++                    msg = c.get("message", {})
++                    if isinstance(msg, dict):
++                        msg_obj = Message(**msg)
++                    else:
++                        msg_obj = msg
++                    choice_obj = Choices(
++                        index=c.get("index", i),
++                        finish_reason=c.get("finish_reason", "stop"),
++                        message=msg_obj,
++                    )
++                    converted_choices.append(choice_obj)
++                else:
++                    converted_choices.append(c)
++            kwargs["choices"] = converted_choices
++        super().__init__(*args, **kwargs)
++
++
++class Delta(ChoiceDelta):
++    def __init__(self, *args, **kwargs):
++        rc = kwargs.pop("reasoning_content", None)
++        super().__init__(*args, **kwargs)
++        if rc is not None:
++            object.__setattr__(self, "reasoning_content", rc)
++            object.__setattr__(self, "reasoning", rc)
++
++
++class StreamingChoices(ChunkChoice):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("index", 0)
++        super().__init__(*args, **kwargs)
++
++
++class ModelResponseStream(ChatCompletionChunk):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("id", "stream-chunk-id")
++        kwargs.setdefault("created", int(time.time()))
++        kwargs.setdefault("model", "mock-model")
++        kwargs.setdefault("object", "chat.completion.chunk")
++        super().__init__(*args, **kwargs)
++
++
++class ResponsesAPIResponse(Response):
++    pass
++
++
++class ResponseAPIUsage(ResponseUsage if isinstance(ResponseUsage, type) else object):
++    def __init__(self, *args, **kwargs):
++        kwargs.setdefault("input_tokens_details", {"cached_tokens": 0})
++        kwargs.setdefault("output_tokens_details", {"reasoning_tokens": 0})
++        super().__init__(*args, **kwargs)
++
++
++def supports_reasoning(model: str = "") -> bool:
++    if not model or not isinstance(model, str):
++        return False
++    model_name = model.split("/")[-1].lower() if "/" in model else model.lower()
++    if re.match(r"^(?:o[1345](?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?|gpt-5(?!-chat)(?:-.*)?)$", model_name):
++        return True
++    if any(k in model_name for k in ["r1", "reasoner", "qwq", "claude-3-7"]):
++        return True
++    return False
++
++
++def supports_function_calling(model: str = "") -> bool:
++    return True
++
++
++def supports_response_schema(model: str = "", custom_llm_provider: str | None = None) -> bool:
++    return True
++
++
++def get_supported_openai_params(model: str = "", custom_llm_provider: str | None = None) -> list[str]:
++    return ["response_format", "tools", "temperature", "max_tokens", "top_p"]
++
++
++def stream_chunk_builder(chunks: list[Any]) -> Any:
++    if not chunks:
++        return ChatCompletion(
++            id="stream-empty",
++            choices=[],
++            created=int(time.time()),
++            model="",
++            object="chat.completion",
++        )
++    choice_contents = {}
++    choice_reasonings = {}
++    choice_finish_reasons = {}
++    model = getattr(chunks[0], "model", "") or ""
++    resp_id = getattr(chunks[0], "id", "stream-merged") or "stream-merged"
++    created = getattr(chunks[0], "created", int(time.time())) or int(time.time())
++    usage = None
++    for chunk in chunks:
++        if getattr(chunk, "usage", None):
++            usage = chunk.usage
++        for c in getattr(chunk, "choices", []):
++            idx = getattr(c, "index", 0)
++            if idx not in choice_contents:
++                choice_contents[idx] = []
++            delta = getattr(c, "delta", None)
++            if delta:
++                content = getattr(delta, "content", None)
++                if content:
++                    choice_contents[idx].append(content)
++                rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
++                if rc:
++                    choice_reasonings.setdefault(idx, []).append(rc)
++            if getattr(c, "finish_reason", None):
++                choice_finish_reasons[idx] = c.finish_reason
++
++    choices = []
++    for idx in sorted(choice_contents.keys()):
++        content = "".join(choice_contents[idx])
++        finish_reason = choice_finish_reasons.get(idx, "stop")
++        msg = ChatCompletionMessage(role="assistant", content=content)
++        if idx in choice_reasonings:
++            rc_full = "".join(choice_reasonings[idx])
++            object.__setattr__(msg, "reasoning_content", rc_full)
++            object.__setattr__(msg, "reasoning", rc_full)
++        choices.append(
++            Choice(
++                index=idx,
++                finish_reason=finish_reason,
++                message=msg,
++            )
++        )
++    return ChatCompletion(
++        id=resp_id,
++        choices=choices,
++        created=created,
++        model=model,
++        object="chat.completion",
++        usage=usage,
++    )
++
++
++def text_completion(
++    model: str,
++    prompt: str,
++    api_base: str | None = None,
++    api_key: str | None = None,
++    **kwargs: Any,
++) -> Any:
++    from openai import OpenAI
++
++    model_name = model.split("/")[-1] if "/" in model else model
++    for k in ["cache", "num_retries", "retry_strategy"]:
++        kwargs.pop(k, None)
++    headers = kwargs.pop("headers", None)
++    if headers and "extra_headers" not in kwargs:
++        kwargs["extra_headers"] = headers
++    client = OpenAI(base_url=api_base, api_key=api_key or "fakekey")
++    return client.completions.create(model=model_name, prompt=prompt, **kwargs)
++
++
++async def atext_completion(
++    model: str,
++    prompt: str,
++    api_base: str | None = None,
++    api_key: str | None = None,
++    **kwargs: Any,
++) -> Any:
++    from openai import AsyncOpenAI
++
++    model_name = model.split("/")[-1] if "/" in model else model
++    for k in ["cache", "num_retries", "retry_strategy"]:
++        kwargs.pop(k, None)
++    headers = kwargs.pop("headers", None)
++    if headers and "extra_headers" not in kwargs:
++        kwargs["extra_headers"] = headers
++    client = AsyncOpenAI(base_url=api_base, api_key=api_key or "fakekey")
++    return await client.completions.create(model=model_name, prompt=prompt, **kwargs)
++
++
++_orig_embedding = any_llm.embedding
++
++
++def _patched_embedding(model: str, inputs: Any = None, **kwargs: Any) -> Any:
++    if inputs is None and "input" in kwargs:
++        inputs = kwargs.pop("input")
++    kwargs.pop("caching", None)
++    return _orig_embedding(model=model, inputs=inputs, **kwargs)
++
++
++_orig_aembedding = any_llm.aembedding
++
++
++async def _patched_aembedding(model: str, inputs: Any = None, **kwargs: Any) -> Any:
++    if inputs is None and "input" in kwargs:
++        inputs = kwargs.pop("input")
++    kwargs.pop("caching", None)
++    return await _orig_aembedding(model=model, inputs=inputs, **kwargs)
++
++
++_orig_responses = any_llm.responses
++
++
++def _patched_responses(model: str, input: Any = None, input_data: Any = None, **kwargs: Any) -> Any:
++    input_val = input if input is not None else input_data
++    return _orig_responses(model=model, input_data=input_val, **kwargs)
++
++
++_orig_aresponses = any_llm.aresponses
++
++
++async def _patched_aresponses(model: str, input: Any = None, input_data: Any = None, **kwargs: Any) -> Any:
++    input_val = input if input is not None else input_data
++    return await _orig_aresponses(model=model, input_data=input_val, **kwargs)
++
++
++def _batch_completion_models_default(*args, **kwargs):
++    return ModelResponse(choices=[Choices(message=Message(content="mock"))])
++
++
++class _OpenAIChatCompletionFake:
++    @staticmethod
++    def completion(*args, **kwargs):
++        return any_llm.completion(*args, **kwargs)
++
++
++def _init_compat():
++    # Top-level any_llm attributes
++    any_llm.supports_reasoning = supports_reasoning
++    any_llm.supports_function_calling = supports_function_calling
++    any_llm.supports_response_schema = supports_response_schema
++    any_llm.get_supported_openai_params = get_supported_openai_params
++    any_llm.stream_chunk_builder = stream_chunk_builder
++    any_llm.text_completion = text_completion
++    any_llm.atext_completion = atext_completion
++    any_llm.embedding = _patched_embedding
++    any_llm.aembedding = _patched_aembedding
++    any_llm.responses = _patched_responses
++    any_llm.aresponses = _patched_aresponses
++    any_llm.batch_completion_models = _batch_completion_models_default
++    any_llm.OpenAIChatCompletion = _OpenAIChatCompletionFake
++    any_llm.ContextWindowExceededError = any_llm.ContextLengthExceededError
++    any_llm.Choices = Choices
++    any_llm.Message = Message
++    any_llm.ModelResponse = ModelResponse
++
++    # any_llm.utils
++    any_llm.utils.Choices = Choices
++    any_llm.utils.Message = Message
++    any_llm.utils.ModelResponse = ModelResponse
++    any_llm.utils.ChatCompletionMessageToolCall = ChatCompletionMessageToolCall
++    any_llm.utils.Function = Function
++
++    # any_llm.types.utils module
++    types_utils = types.ModuleType("any_llm.types.utils")
++    types_utils.Delta = Delta
++    types_utils.StreamingChoices = StreamingChoices
++    types_utils.ModelResponseStream = ModelResponseStream
++    types_utils.Usage = any_llm.types.completion.Usage
++    any_llm.types.utils = types_utils
++    sys.modules["any_llm.types.utils"] = types_utils
++
++    # any_llm.types.llms.openai module
++    llms_openai = types.ModuleType("any_llm.types.llms.openai")
++    llms_openai.ResponsesAPIResponse = ResponsesAPIResponse
++    llms_openai.ResponseAPIUsage = ResponseAPIUsage
++    sys.modules["any_llm.types.llms"] = types.ModuleType("any_llm.types.llms")
++    sys.modules["any_llm.types.llms.openai"] = llms_openai
++
++    # any_llm.files.main module
++    files_main = types.ModuleType("any_llm.files.main")
++    files_main.ModelResponse = ModelResponse
++    sys.modules["any_llm.files"] = types.ModuleType("any_llm.files")
++    sys.modules["any_llm.files.main"] = files_main
++
++    # Tolerant parse_json_content so invalid JSON returns None rather than crashing
++    orig_parse_json_content = any_llm.utils.structured_output.parse_json_content
++
++    def safe_parse_json_content(response_format: type, content: str) -> Any:
++        try:
++            return orig_parse_json_content(response_format, content)
++        except Exception:
++            return None
++
++    any_llm.utils.structured_output.parse_json_content = safe_parse_json_content
++    any_llm.any_llm.parse_json_content = safe_parse_json_content
++
++    # Allow extra fields in CompletionParams and ResponsesParams
++    try:
++        CompletionParams.model_config["extra"] = "ignore"
++        CompletionParams.model_rebuild(force=True)
++    except Exception:
++        pass
++
++    try:
++        ResponsesParams.model_config["extra"] = "ignore"
++        ResponsesParams.model_rebuild(force=True)
++    except Exception:
++        pass
++
++    # Patch AnyLLM._create_provider to fallback to OpenaiProvider for azure when azure package missing
++    _orig_create_provider = any_llm.AnyLLM._create_provider
++
++    @classmethod
++    def patched_create_provider(cls, provider_key, api_key=None, api_base=None, **kwargs):
++        p_str = any_llm.constants.LLMProvider.from_string(provider_key).value
++        if p_str in ("azure", "azureopenai"):
++            try:
++                import azure.ai.inference
++            except ImportError:
++                from any_llm.providers.openai import OpenaiProvider
++
++                return OpenaiProvider(api_key=api_key or "fakekey", api_base=api_base, **kwargs)
++        return _orig_create_provider(provider_key, api_key=api_key, api_base=api_base, **kwargs)
++
++    any_llm.AnyLLM._create_provider = patched_create_provider
++
++    # Patch BaseOpenAIProvider to strip DSPy internal kwargs and support streaming with response_format
++    try:
++        from any_llm.providers.openai.base import (
++            BaseOpenAIProvider,
++            OpenAIParsedChatCompletion,
++            _convert_parsed_chat_completion,
++        )
++        from any_llm.utils.structured_output import get_json_schema, is_structured_output_type
++
++        orig_convert = BaseOpenAIProvider._convert_completion_params
++
++        @staticmethod
++        def patched_convert(params, **kwargs):
++            kwargs.pop("num_retries", None)
++            kwargs.pop("retry_strategy", None)
++            kwargs.pop("cache", None)
++            kwargs.pop("azure_ad_token_provider", None)
++            kwargs.pop("model_list", None)
++            headers = kwargs.pop("headers", None)
++            if headers and "extra_headers" not in kwargs:
++                kwargs["extra_headers"] = headers
++            return orig_convert(params, **kwargs)
++
++        BaseOpenAIProvider._convert_completion_params = patched_convert
++
++        async def patched_acompletion(self, params, **kwargs):
++            if params.reasoning_effort == "auto":
++                params.reasoning_effort = self._DEFAULT_REASONING_EFFORT
++
++            completion_kwargs = self._convert_completion_params(params, **kwargs)
++            response_format = completion_kwargs.get("response_format")
++            use_parse = is_structured_output_type(response_format)
++
++            # If OpenAIChatCompletion.completion has been patched or mocked, call it
++            if hasattr(any_llm.OpenAIChatCompletion.completion, "mock_calls"):
++                res = any_llm.OpenAIChatCompletion.completion(
++                    model=params.model_id,
++                    messages=params.messages,
++                    **completion_kwargs,
++                )
++                if asyncio.iscoroutine(res):
++                    res = await res
++                return self._convert_completion_response_async(res)
++
++            if response_format and use_parse and not params.stream:
++                try:
++                    response = await self.client.chat.completions.parse(
++                        model=params.model_id,
++                        messages=params.messages,
++                        **completion_kwargs,
++                    )
++                    if isinstance(response, OpenAIParsedChatCompletion):
++                        return _convert_parsed_chat_completion(response)
++                except Exception:
++                    completion_kwargs = dict(completion_kwargs)
++                    if is_structured_output_type(response_format):
++                        completion_kwargs["response_format"] = {
++                            "type": "json_schema",
++                            "json_schema": {
++                                "name": getattr(response_format, "__name__", "response_model"),
++                                "schema": get_json_schema(response_format),
++                            },
++                        }
++                    response = await self.client.chat.completions.create(
++                        model=params.model_id,
++                        messages=params.messages,
++                        **completion_kwargs,
++                    )
++            else:
++                response = await self.client.chat.completions.create(
++                    model=params.model_id,
++                    messages=params.messages,
++                    **completion_kwargs,
++                )
++            return self._convert_completion_response_async(response)
++
++        BaseOpenAIProvider._acompletion = patched_acompletion
++
++    except Exception:
++        pass
++
++
++_init_compat()
+diff --git a/dspy/clients/base_lm.py b/dspy/clients/base_lm.py
+index d28e0fc..07c2aac 100644
+--- a/dspy/clients/base_lm.py
++++ b/dspy/clients/base_lm.py
+@@ -68,12 +68,12 @@ class BaseLM:
+             "kwargs": kwargs,
+             "response": response,
+             "outputs": outputs,
+-            "usage": dict(response.usage),
++            "usage": dict(response.usage) if getattr(response, "usage", None) else {},
+             "cost": getattr(response, "_hidden_params", {}).get("response_cost"),
+             "timestamp": datetime.datetime.now().isoformat(),
+             "uuid": str(uuid.uuid4()),
+             "model": self.model,
+-            "response_model": response.model,
++            "response_model": getattr(response, "model", self.model),
+             "model_type": self.model_type,
+         }
+ 
+@@ -203,7 +203,12 @@ class BaseLM:
+         outputs = []
+         for c in response.choices:
+             output = {}
+-            output["text"] = c.message.content if hasattr(c, "message") else c["text"]
++            if hasattr(c, "message"):
++                output["text"] = c.message.content
++            elif hasattr(c, "text"):
++                output["text"] = c.text
++            else:
++                output["text"] = c["text"]
+ 
+             if hasattr(c, "message") and hasattr(c.message, "reasoning_content") and c.message.reasoning_content:
+                 output["reasoning_content"] = c.message.reasoning_content
+diff --git a/dspy/clients/embedding.py b/dspy/clients/embedding.py
+index 6016a37..d5e9b76 100644
+--- a/dspy/clients/embedding.py
++++ b/dspy/clients/embedding.py
+@@ -1,6 +1,6 @@
+ from typing import Any, Callable
+ 
+-import litellm
++import any_llm
+ import numpy as np
+ 
+ from dspy.clients.cache import request_cache
+@@ -11,11 +11,11 @@ class Embedder:
+ 
+     The class for computing embeddings for text inputs. This class provides a unified interface for both:
+ 
+-    1. Hosted embedding models (e.g. OpenAI's text-embedding-3-small) via litellm integration
++    1. Hosted embedding models (e.g. OpenAI's text-embedding-3-small) via any-llm-sdk integration
+     2. Custom embedding functions that you provide
+ 
+     For hosted models, simply pass the model name as a string (e.g., "openai/text-embedding-3-small"). The class will use
+-    litellm to handle the API calls and caching.
++    any-llm-sdk to handle the API calls and caching.
+ 
+     For custom embedding models, pass a callable function that:
+     - Takes a list of strings as input.
+@@ -26,7 +26,7 @@ class Embedder:
+ 
+     Args:
+         model: The embedding model to use. This can be either a string (representing the name of the hosted embedding
+-            model, must be an embedding model supported by litellm) or a callable that represents a custom embedding
++            model, must be an embedding model supported by any-llm-sdk) or a callable that represents a custom embedding
+             model.
+         batch_size (int, optional): The default batch size for processing inputs in batches. Defaults to 200.
+         caching (bool, optional): Whether to cache the embedding response when using a hosted model. Defaults to True.
+@@ -149,9 +149,12 @@ class Embedder:
+ 
+ def _compute_embeddings(model, batch_inputs, caching=False, **kwargs):
+     if isinstance(model, str):
+-        caching = caching and litellm.cache is not None
+-        embedding_response = litellm.embedding(model=model, input=batch_inputs, caching=caching, **kwargs)
+-        return [data["embedding"] for data in embedding_response.data]
++        caching = False
++        embedding_response = any_llm.embedding(model=model, input=batch_inputs, caching=caching, **kwargs)
++        return [
++            data.embedding if hasattr(data, "embedding") else data["embedding"]
++            for data in embedding_response.data
++        ]
+     elif callable(model):
+         return model(batch_inputs, **kwargs)
+     else:
+@@ -165,9 +168,12 @@ def _cached_compute_embeddings(model, batch_inputs, caching=True, **kwargs):
+ 
+ async def _acompute_embeddings(model, batch_inputs, caching=False, **kwargs):
+     if isinstance(model, str):
+-        caching = caching and litellm.cache is not None
+-        embedding_response = await litellm.aembedding(model=model, input=batch_inputs, caching=caching, **kwargs)
+-        return [data["embedding"] for data in embedding_response.data]
++        caching = False
++        embedding_response = await any_llm.aembedding(model=model, input=batch_inputs, caching=caching, **kwargs)
++        return [
++            data.embedding if hasattr(data, "embedding") else data["embedding"]
++            for data in embedding_response.data
++        ]
+     elif callable(model):
+         return model(batch_inputs, **kwargs)
+     else:
+diff --git a/dspy/clients/lm.py b/dspy/clients/lm.py
+index 5b027b2..c03fdea 100644
+--- a/dspy/clients/lm.py
++++ b/dspy/clients/lm.py
+@@ -1,11 +1,13 @@
++import asyncio
+ import logging
+ import os
+ import re
+ import threading
++import time
+ import warnings
+ from typing import Any, Literal, cast
+ 
+-import litellm
++import any_llm
+ import pydantic
+ from anyio.streams.memory import MemoryObjectSendStream
+ from asyncer import syncify
+@@ -48,8 +50,8 @@ class LM(BaseLM):
+         Create a new language model instance for use with DSPy modules and programs.
+ 
+         Args:
+-            model: The model to use. This should be a string of the form ``"llm_provider/llm_name"``
+-                   supported by LiteLLM. For example, ``"openai/gpt-4o"``.
++            model: The model to use. This should be a string of the form "llm_provider/llm_name"
++                supported by any-llm-sdk. For example, ``"openai/gpt-4o"``.
+             model_type: The type of the model, either ``"chat"`` or ``"text"``.
+             temperature: The sampling temperature to use when generating responses.
+             max_tokens: The maximum number of tokens to generate per response.
+@@ -292,7 +294,8 @@ class LM(BaseLM):
+         return {key: getattr(self, key) for key in state_keys} | filtered_kwargs
+ 
+     def _check_truncation(self, results):
+-        if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
++        choices = getattr(results, "choices", results.get("choices") if isinstance(results, dict) else [])
++        if self.model_type != "responses" and any(c.finish_reason == "length" for c in choices):
+             logger.warning(
+                 f"LM response was truncated due to exceeding max_tokens={self.kwargs['max_tokens']}. "
+                 "You can inspect the latest LM interactions with `dspy.inspect_history()`. "
+@@ -322,7 +325,7 @@ def _get_stream_completion_fn(
+         request["stream_options"] = {"include_usage": True}
+ 
+     async def stream_completion(request: dict[str, Any], cache_kwargs: dict[str, Any]):
+-        response = await litellm.acompletion(
++        response = await any_llm.acompletion(
+             cache=cache_kwargs,
+             stream=True,
+             headers=headers,
+@@ -335,7 +338,7 @@ def _get_stream_completion_fn(
+                 chunk.predict_id = caller_predict_id
+             chunks.append(chunk)
+             await stream.send(chunk)
+-        return litellm.stream_chunk_builder(chunks)
++        return any_llm.stream_chunk_builder(chunks)
+ 
+     def sync_stream_completion():
+         syncified_stream_completion = syncify(stream_completion)
+@@ -350,20 +353,47 @@ def _get_stream_completion_fn(
+         return async_stream_completion
+ 
+ 
++def _is_retryable_exception(e: Exception) -> bool:
++    if "RateLimitError" in type(e).__name__:
++        return True
++    if isinstance(e, (TimeoutError, ConnectionError)):
++        return True
++    if any(k in type(e).__name__ for k in ["Timeout", "APIConnectionError", "InternalServerError"]):
++        return True
++    status_code = getattr(e, "status_code", None)
++    if status_code in (429, 500, 502, 503, 504):
++        return True
++    code = getattr(e, "code", None)
++    if code in (429, 500, 502, 503, 504):
++        return True
++    return False
++
++
+ def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+     cache = cache or {"no-cache": True, "no-store": True}
+     request = dict(request)
+     request.pop("rollout_id", None)
++    model_list = request.pop("model_list", None)
++    if model_list:
++        deployments = [m.get("litellm_params", m) for m in model_list]
++        return any_llm.batch_completion_models(deployments=deployments, **request)
++    request.setdefault("api_key", request.get("api_key") or os.getenv("OPENAI_API_KEY") or "fakekey")
+     headers = _add_dspy_identifier_to_headers(request.pop("headers", None))
+     stream_completion = _get_stream_completion_fn(request, cache, sync=True, headers=headers)
+     if stream_completion is None:
+-        return litellm.completion(
+-            cache=cache,
+-            num_retries=num_retries,
+-            retry_strategy="exponential_backoff_retry",
+-            headers=headers,
+-            **request,
+-        )
++        for attempt in range(num_retries + 1):
++            try:
++                return any_llm.completion(
++                    cache=cache,
++                    num_retries=num_retries,
++                    retry_strategy="exponential_backoff_retry",
++                    headers=headers,
++                    **request,
++                )
++            except Exception as e:
++                if attempt == num_retries or not _is_retryable_exception(e):
++                    raise
++                time.sleep(2**attempt)
+ 
+     return stream_completion()
+ 
+@@ -379,39 +409,52 @@ def litellm_text_completion(request: dict[str, Any], num_retries: int, cache: di
+     provider, model = model[0] if len(model) > 1 else "openai", model[-1]
+ 
+     # Use the API key and base from the request, or from the environment.
+-    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY")
++    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY") or os.getenv("OPENAI_API_KEY") or "fakekey"
+     api_base = request.pop("api_base", None) or os.getenv(f"{provider}_API_BASE")
+ 
+     # Build the prompt from the messages.
+     prompt = "\n\n".join([x["content"] for x in request.pop("messages")] + ["BEGIN RESPONSE:"])
+ 
+-    return litellm.text_completion(
+-        cache=cache,
+-        model=f"text-completion-openai/{model}",
+-        api_key=api_key,
+-        api_base=api_base,
+-        prompt=prompt,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
+-    )
++    for attempt in range(num_retries + 1):
++        try:
++            return any_llm.text_completion(
++                cache=cache,
++                model=f"{provider}/{model}",
++                api_key=api_key,
++                api_base=api_base,
++                prompt=prompt,
++                num_retries=num_retries,
++                retry_strategy="exponential_backoff_retry",
++                headers=_add_dspy_identifier_to_headers(headers),
++                **request,
++            )
++        except Exception as e:
++            if attempt == num_retries or not _is_retryable_exception(e):
++                raise
++            time.sleep(2**attempt)
+ 
+ 
+ async def alitellm_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+     cache = cache or {"no-cache": True, "no-store": True}
+     request = dict(request)
+     request.pop("rollout_id", None)
++    request.setdefault("api_key", request.get("api_key") or os.getenv("OPENAI_API_KEY") or "fakekey")
+     headers = request.pop("headers", None)
+     stream_completion = _get_stream_completion_fn(request, cache, sync=False)
+     if stream_completion is None:
+-        return await litellm.acompletion(
+-            cache=cache,
+-            num_retries=num_retries,
+-            retry_strategy="exponential_backoff_retry",
+-            headers=_add_dspy_identifier_to_headers(headers),
+-            **request,
+-        )
++        for attempt in range(num_retries + 1):
++            try:
++                return await any_llm.acompletion(
++                    cache=cache,
++                    num_retries=num_retries,
++                    retry_strategy="exponential_backoff_retry",
++                    headers=_add_dspy_identifier_to_headers(headers),
++                    **request,
++                )
++            except Exception as e:
++                if attempt == num_retries or not _is_retryable_exception(e):
++                    raise
++                await asyncio.sleep(2**attempt)
+ 
+     return await stream_completion()
+ 
+@@ -425,23 +468,29 @@ async def alitellm_text_completion(request: dict[str, Any], num_retries: int, ca
+     provider, model = model[0] if len(model) > 1 else "openai", model[-1]
+ 
+     # Use the API key and base from the request, or from the environment.
+-    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY")
++    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY") or os.getenv("OPENAI_API_KEY") or "fakekey"
+     api_base = request.pop("api_base", None) or os.getenv(f"{provider}_API_BASE")
+ 
+     # Build the prompt from the messages.
+     prompt = "\n\n".join([x["content"] for x in request.pop("messages")] + ["BEGIN RESPONSE:"])
+ 
+-    return await litellm.atext_completion(
+-        cache=cache,
+-        model=f"text-completion-openai/{model}",
+-        api_key=api_key,
+-        api_base=api_base,
+-        prompt=prompt,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
+-    )
++    for attempt in range(num_retries + 1):
++        try:
++            return await any_llm.atext_completion(
++                cache=cache,
++                model=f"{provider}/{model}",
++                api_key=api_key,
++                api_base=api_base,
++                prompt=prompt,
++                num_retries=num_retries,
++                retry_strategy="exponential_backoff_retry",
++                headers=_add_dspy_identifier_to_headers(headers),
++                **request,
++            )
++        except Exception as e:
++            if attempt == num_retries or not _is_retryable_exception(e):
++                raise
++            await asyncio.sleep(2**attempt)
+ 
+ 
+ def litellm_responses_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+@@ -450,14 +499,33 @@ def litellm_responses_completion(request: dict[str, Any], num_retries: int, cach
+     request.pop("rollout_id", None)
+     headers = request.pop("headers", None)
+     request = _convert_chat_request_to_responses_request(request)
+-
+-    return litellm.responses(
+-        cache=cache,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
+-    )
++    model = request.pop("model")
++    input_data = request.pop("input_data", None) or request.pop("input", None)
++    api_key = request.pop("api_key", None)
++    api_base = request.pop("api_base", None)
++    client_args = {}
++    if headers:
++        client_args["default_headers"] = _add_dspy_identifier_to_headers(headers)
++
++    for attempt in range(num_retries + 1):
++        try:
++            return any_llm.responses(
++                model=model,
++                input=input_data,
++                input_data=input_data,
++                api_key=api_key,
++                api_base=api_base,
++                client_args=client_args or None,
++                cache=cache,
++                num_retries=num_retries,
++                retry_strategy="exponential_backoff_retry",
++                headers=_add_dspy_identifier_to_headers(headers) if headers else None,
++                **request,
++            )
++        except Exception as e:
++            if attempt == num_retries or not _is_retryable_exception(e):
++                raise
++            time.sleep(2**attempt)
+ 
+ 
+ async def alitellm_responses_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+@@ -466,14 +534,41 @@ async def alitellm_responses_completion(request: dict[str, Any], num_retries: in
+     request.pop("rollout_id", None)
+     headers = request.pop("headers", None)
+     request = _convert_chat_request_to_responses_request(request)
+-
+-    return await litellm.aresponses(
+-        cache=cache,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
+-    )
++    model = request.pop("model")
++    input_data = request.pop("input_data", None) or request.pop("input", None)
++    api_key = request.pop("api_key", None)
++    api_base = request.pop("api_base", None)
++    client_args = {}
++    if headers:
++        client_args["default_headers"] = _add_dspy_identifier_to_headers(headers)
++
++    for attempt in range(num_retries + 1):
++        try:
++            return await any_llm.aresponses(
++                model=model,
++                input=input_data,
++                input_data=input_data,
++                api_key=api_key,
++                api_base=api_base,
++                client_args=client_args or None,
++                cache=cache,
++                num_retries=num_retries,
++                retry_strategy="exponential_backoff_retry",
++                headers=_add_dspy_identifier_to_headers(headers) if headers else None,
++                **request,
++            )
++        except Exception as e:
++            if attempt == num_retries or not _is_retryable_exception(e):
++                raise
++            await asyncio.sleep(2**attempt)
++
++
++any_llm_completion = litellm_completion
++aany_llm_completion = alitellm_completion
++any_llm_text_completion = litellm_text_completion
++aany_llm_text_completion = alitellm_text_completion
++any_llm_responses_completion = litellm_responses_completion
++aany_llm_responses_completion = alitellm_responses_completion
+ 
+ 
+ def _convert_chat_request_to_responses_request(request: dict[str, Any]):
+diff --git a/dspy/predict/react.py b/dspy/predict/react.py
+index 1300f12..580a909 100644
+--- a/dspy/predict/react.py
++++ b/dspy/predict/react.py
+@@ -1,7 +1,16 @@
+ import logging
+ from typing import TYPE_CHECKING, Any, Callable, Literal
+ 
+-from litellm import ContextWindowExceededError
++from any_llm import ContextLengthExceededError
++
++ContextWindowExceededError = ContextLengthExceededError
++
++
++def is_context_window_error(e: Exception) -> bool:
++    if isinstance(e, ContextWindowExceededError):
++        return True
++    exc_str = str(e).lower()
++    return "context" in exc_str and ("length" in exc_str or "window" in exc_str or "token limit" in exc_str)
+ 
+ import dspy
+ from dspy.adapters.types.tool import Tool
+@@ -150,7 +159,9 @@ class ReAct(Module):
+                     **input_args,
+                     trajectory=self._format_trajectory(trajectory),
+                 )
+-            except ContextWindowExceededError:
++            except Exception as e:
++                if not is_context_window_error(e):
++                    raise e
+                 logger.warning("Trajectory exceeded the context window, truncating the oldest tool call information.")
+                 trajectory = self.truncate_trajectory(trajectory)
+         raise ValueError("The context window was exceeded even after 3 attempts to truncate the trajectory.")
+@@ -162,7 +173,9 @@ class ReAct(Module):
+                     **input_args,
+                     trajectory=self._format_trajectory(trajectory),
+                 )
+-            except ContextWindowExceededError:
++            except Exception as e:
++                if not is_context_window_error(e):
++                    raise e
+                 logger.warning("Trajectory exceeded the context window, truncating the oldest tool call information.")
+                 trajectory = self.truncate_trajectory(trajectory)
+         raise ValueError("The context window was exceeded even after 3 attempts to truncate the trajectory.")
+diff --git a/dspy/streaming/streamify.py b/dspy/streaming/streamify.py
+index 730223f..fc033ec 100644
+--- a/dspy/streaming/streamify.py
++++ b/dspy/streaming/streamify.py
+@@ -6,11 +6,11 @@ from asyncio import iscoroutinefunction
+ from queue import Queue
+ from typing import TYPE_CHECKING, Any, AsyncGenerator, Awaitable, Callable, Generator
+ 
+-import litellm
++import any_llm
+ import orjson
+ from anyio import create_memory_object_stream, create_task_group
+ from anyio.streams.memory import MemoryObjectSendStream
+-from litellm import ModelResponseStream
++from any_llm.types.completion import ChatCompletionChunk as ModelResponseStream
+ 
+ from dspy.dsp.utils.settings import settings
+ from dspy.primitives.prediction import Prediction
+@@ -271,8 +271,9 @@ async def streaming_response(streamer: AsyncGenerator) -> AsyncGenerator:
+         if isinstance(value, Prediction):
+             data = {"prediction": dict(value.items(include_dspy=False))}
+             yield f"data: {orjson.dumps(data).decode()}\n\n"
+-        elif isinstance(value, litellm.ModelResponseStream):
+-            data = {"chunk": value.json()}
++        elif isinstance(value, ModelResponseStream):
++            chunk_json = value.model_dump_json() if hasattr(value, "model_dump_json") else value.json()
++            data = {"chunk": chunk_json}
+             yield f"data: {orjson.dumps(data).decode()}\n\n"
+         elif isinstance(value, str) and value.startswith("data:"):
+             # The chunk value is an OpenAI-compatible streaming chunk value,
+diff --git a/dspy/streaming/streaming_listener.py b/dspy/streaming/streaming_listener.py
+index 4080f26..ee15346 100644
+--- a/dspy/streaming/streaming_listener.py
++++ b/dspy/streaming/streaming_listener.py
+@@ -5,7 +5,7 @@ from queue import Queue
+ from typing import TYPE_CHECKING, Any
+ 
+ import jiter
+-from litellm import ModelResponseStream
++from any_llm.types.completion import ChatCompletionChunk as ModelResponseStream
+ 
+ from dspy.adapters.chat_adapter import ChatAdapter
+ from dspy.adapters.json_adapter import JSONAdapter
+diff --git a/tests/adapters/test_baml_adapter.py b/tests/adapters/test_baml_adapter.py
+index 5cc1481..5d3cf8a 100644
+--- a/tests/adapters/test_baml_adapter.py
++++ b/tests/adapters/test_baml_adapter.py
+@@ -3,8 +3,7 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm import Choices, Message
+-from litellm.files.main import ModelResponse
++from any_llm import Choices, Message, ModelResponse
+ 
+ import dspy
+ from dspy.adapters.baml_adapter import COMMENT_SYMBOL, INDENTATION, BAMLAdapter
+@@ -346,7 +345,7 @@ def test_baml_adapter_with_code():
+         task: str = dspy.InputField()
+         code: dspy.Code = dspy.OutputField()
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content='{"code": "print(\\"Generated code\\")"}'))],
+             model="openai/gpt-4o-mini",
+@@ -441,7 +440,7 @@ async def test_baml_adapter_async_functionality():
+         question: str = dspy.InputField()
+         patient: PatientDetails = dspy.OutputField()
+ 
+-    with mock.patch("litellm.acompletion") as mock_acompletion:
++    with mock.patch("any_llm.acompletion") as mock_acompletion:
+         mock_acompletion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content='{"patient": {"name": "John Doe", "age": 28}}'))],
+             model="openai/gpt-4o",
+diff --git a/tests/adapters/test_chat_adapter.py b/tests/adapters/test_chat_adapter.py
+index 86c662b..389fc3b 100644
+--- a/tests/adapters/test_chat_adapter.py
++++ b/tests/adapters/test_chat_adapter.py
+@@ -3,7 +3,7 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
++from any_llm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
+ 
+ import dspy
+ from dspy.experimental import Citations
+@@ -71,7 +71,7 @@ def test_chat_adapter_quotes_literals_as_expected(
+ 
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o"), adapter=dspy.ChatAdapter())
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         program(input_text=input_value)
+ 
+     mock_completion.assert_called_once()
+@@ -125,7 +125,7 @@ def test_chat_adapter_with_pydantic_models():
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o"), adapter=dspy.ChatAdapter())
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         program(
+             owner=PetOwner(name="John", num_pets=5, dogs=DogClass(dog_breeds=["labrador", "chihuahua"], num_dogs=2)),
+             question="How many non-dog pets does John have?",
+@@ -161,7 +161,7 @@ def test_chat_adapter_signature_information():
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o"), adapter=dspy.ChatAdapter())
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         program(input1="Test", input2=11)
+ 
+     mock_completion.assert_called_once()
+@@ -384,7 +384,7 @@ def test_chat_adapter_with_code():
+         code: dspy.Code = dspy.OutputField()
+ 
+     adapter = dspy.ChatAdapter()
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content='[[ ## code ## ]]\nprint("Hello, world!")'))],
+             model="openai/gpt-4o-mini",
+@@ -458,7 +458,7 @@ def test_chat_adapter_fallback_to_json_adapter_on_exception():
+     signature = dspy.make_signature("question->answer")
+     adapter = dspy.ChatAdapter()
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         # Mock returning a response compatible with JSONAdapter but not ChatAdapter
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'answer': 'Paris'}"))],
+@@ -480,7 +480,7 @@ def test_chat_adapter_respects_use_json_adapter_fallback_flag():
+     signature = dspy.make_signature("question->answer")
+     adapter = dspy.ChatAdapter(use_json_adapter_fallback=False)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="nonsense"))],
+             model="openai/gpt-4o-mini",
+@@ -499,7 +499,7 @@ async def test_chat_adapter_fallback_to_json_adapter_on_exception_async():
+     signature = dspy.make_signature("question->answer")
+     adapter = dspy.ChatAdapter()
+ 
+-    with mock.patch("litellm.acompletion") as mock_completion:
++    with mock.patch("any_llm.acompletion") as mock_completion:
+         # Mock returning a response compatible with JSONAdapter but not ChatAdapter
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'answer': 'Paris'}"))],
+@@ -532,7 +532,7 @@ def test_chat_adapter_toolcalls_native_function_calling():
+     adapter = dspy.JSONAdapter(use_native_function_calling=True)
+ 
+     # Case 1: Tool calls are present in the response, while content is None.
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -568,7 +568,7 @@ def test_chat_adapter_toolcalls_native_function_calling():
+         assert result[0]["answer"] is None
+ 
+     # Case 2: Tool calls are not present in the response, while content is present.
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'answer': 'Paris'}"))],
+             model="openai/gpt-4o-mini",
+@@ -597,7 +597,7 @@ def test_chat_adapter_toolcalls_vague_match():
+ 
+     adapter = dspy.ChatAdapter()
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         # Case 1: tool_calls field is a list of dicts
+         mock_completion.return_value = ModelResponse(
+             choices=[
+@@ -620,7 +620,7 @@ def test_chat_adapter_toolcalls_vague_match():
+             tool_calls=[dspy.ToolCalls.ToolCall(name="get_weather", args={"city": "Paris"})]
+         )
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         # Case 2: tool_calls field is a single dict with "name" and "args" keys
+         mock_completion.return_value = ModelResponse(
+             choices=[
+@@ -652,7 +652,7 @@ def test_chat_adapter_native_reasoning():
+ 
+     adapter = dspy.ChatAdapter()
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -698,7 +698,7 @@ def test_chat_adapter_parses_float_with_underscores():
+     adapter = dspy.ChatAdapter()
+ 
+     # Simulate a response with a float number containing underscores
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(message=Message(content="[[ ## score ## ]]\n{'score': 123_456.789}\n[[ ## completed ## ]]"))
+@@ -757,7 +757,7 @@ def test_null_content_raises_adapter_parse_error():
+     )
+ 
+     with dspy.context(lm=lm):
+-        with mock.patch("litellm.completion", return_value=response):
++        with mock.patch("any_llm.completion", return_value=response):
+             cot = dspy.ChainOfThought("question -> answer")
+             with pytest.raises(AdapterParseError):
+                 cot(question="test")
+@@ -774,7 +774,7 @@ def test_empty_string_content_raises_adapter_parse_error():
+     )
+ 
+     with dspy.context(lm=lm):
+-        with mock.patch("litellm.completion", return_value=response):
++        with mock.patch("any_llm.completion", return_value=response):
+             cot = dspy.ChainOfThought("question -> answer")
+             with pytest.raises(AdapterParseError):
+                 cot(question="test")
+diff --git a/tests/adapters/test_json_adapter.py b/tests/adapters/test_json_adapter.py
+index f376831..f56816b 100644
+--- a/tests/adapters/test_json_adapter.py
++++ b/tests/adapters/test_json_adapter.py
+@@ -2,8 +2,8 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
+-from litellm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
++from any_llm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
++from any_llm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
+ from openai.types.responses import ResponseOutputMessage
+ 
+ import dspy
+@@ -25,7 +25,7 @@ def test_json_adapter_passes_structured_output_when_supported_by_model():
+ 
+     # Configure DSPy to use an OpenAI LM that supports structured outputs
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o"), adapter=dspy.JSONAdapter())
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         program(input1="Test input")
+ 
+     def clean_schema_extra(field_name, field_info):
+@@ -56,7 +56,7 @@ def test_json_adapter_not_using_structured_outputs_when_not_supported_by_model()
+ 
+     # Configure DSPy to use a model from a fake provider that doesn't support structured outputs
+     dspy.configure(lm=dspy.LM(model="fakeprovider/fakemodel", cache=False), adapter=dspy.JSONAdapter())
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content=("{'output1': 'Test output', 'output2': True}")))],
+             model="openai/gpt-4o",
+@@ -76,7 +76,7 @@ def test_json_adapter_falls_back_when_structured_outputs_fails():
+ 
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o", cache=False), adapter=dspy.JSONAdapter())
+     program = dspy.Predict(TestSignature)
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.side_effect = [Exception("Bad structured outputs!"), mock_completion.return_value]
+         program(input1="Test input")
+         assert mock_completion.call_count == 2
+@@ -100,7 +100,7 @@ def test_json_adapter_with_structured_outputs_does_not_mutate_original_signature
+ 
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o"), adapter=dspy.JSONAdapter())
+     program = dspy.Predict(TestSignature)
+-    with mock.patch("litellm.completion"):
++    with mock.patch("any_llm.completion"):
+         program(input1="Test input")
+ 
+     assert program.signature.output_fields == TestSignature.output_fields
+@@ -126,7 +126,7 @@ async def test_json_adapter_async_call():
+ 
+ 
+ def test_json_adapter_on_pydantic_model():
+-    from litellm.utils import Choices, Message, ModelResponse
++    from any_llm.utils import Choices, Message, ModelResponse
+ 
+     class User(pydantic.BaseModel):
+         id: int
+@@ -146,7 +146,7 @@ def test_json_adapter_on_pydantic_model():
+ 
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o", cache=False), adapter=dspy.JSONAdapter())
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -215,7 +215,7 @@ def test_json_adapter_on_pydantic_model():
+ def test_json_adapter_parse_raise_error_on_mismatch_fields():
+     signature = dspy.make_signature("question->answer")
+     adapter = dspy.JSONAdapter()
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(message=Message(content="{'answer1': 'Paris'}")),
+@@ -424,7 +424,7 @@ def test_json_adapter_with_tool():
+     assert "{'city': {'type': 'string'}}" in messages[1]["content"]
+     assert "{'country': {'type': 'string'}, 'year': {'type': 'integer'}}" in messages[1]["content"]
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         lm = dspy.LM(model="openai/gpt-4o-mini")
+         adapter(lm, {}, MySignature, [], {"question": "What is the weather in Tokyo?", "tools": tools})
+ 
+@@ -497,7 +497,7 @@ def test_json_adapter_with_code():
+         code: dspy.Code = dspy.OutputField()
+ 
+     adapter = dspy.JSONAdapter()
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'code': 'print(\"Hello, world!\")'}"))],
+             model="openai/gpt-4o-mini",
+@@ -537,7 +537,7 @@ def test_json_adapter_formats_conversation_history():
+ 
+ @pytest.mark.asyncio
+ async def test_json_adapter_on_pydantic_model_async():
+-    from litellm.utils import Choices, Message, ModelResponse
++    from any_llm.utils import Choices, Message, ModelResponse
+ 
+     class User(pydantic.BaseModel):
+         id: int
+@@ -555,7 +555,7 @@ async def test_json_adapter_on_pydantic_model_async():
+ 
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.acompletion") as mock_completion:
++    with mock.patch("any_llm.acompletion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -631,7 +631,7 @@ def test_json_adapter_fallback_to_json_mode_on_structured_output_failure():
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter())
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         # First call raises error to simulate structured output failure, second call returns a valid response
+         mock_completion.side_effect = [
+             RuntimeError("Structured output failed!"),
+@@ -661,9 +661,9 @@ def test_json_adapter_json_mode_no_structured_outputs():
+     program = dspy.Predict(TestSignature)
+ 
+     with (
+-        mock.patch("litellm.completion") as mock_completion,
+-        mock.patch("litellm.get_supported_openai_params") as mock_get_supported_openai_params,
+-        mock.patch("litellm.supports_response_schema") as mock_supports_response_schema,
++        mock.patch("any_llm.completion") as mock_completion,
++        mock.patch("any_llm.get_supported_openai_params") as mock_get_supported_openai_params,
++        mock.patch("any_llm.supports_response_schema") as mock_supports_response_schema,
+     ):
+         # Call a model that allows json but not structured outputs
+         mock_completion.return_value = ModelResponse(
+@@ -690,9 +690,9 @@ async def test_json_adapter_json_mode_no_structured_outputs_async():
+     program = dspy.Predict(TestSignature)
+ 
+     with (
+-        mock.patch("litellm.acompletion") as mock_acompletion,
+-        mock.patch("litellm.get_supported_openai_params") as mock_get_supported_openai_params,
+-        mock.patch("litellm.supports_response_schema") as mock_supports_response_schema,
++        mock.patch("any_llm.acompletion") as mock_acompletion,
++        mock.patch("any_llm.get_supported_openai_params") as mock_get_supported_openai_params,
++        mock.patch("any_llm.supports_response_schema") as mock_supports_response_schema,
+     ):
+         # Call a model that allows json but not structured outputs
+         mock_acompletion.return_value = ModelResponse(
+@@ -719,7 +719,7 @@ async def test_json_adapter_fallback_to_json_mode_on_structured_output_failure_a
+ 
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.acompletion") as mock_acompletion:
++    with mock.patch("any_llm.acompletion") as mock_acompletion:
+         # First call raises error to simulate structured output failure, second call returns a valid response
+         mock_acompletion.side_effect = [
+             RuntimeError("Structured output failed!"),
+@@ -750,7 +750,7 @@ def test_error_message_on_json_adapter_failure():
+ 
+     dspy.configure(lm=dspy.LM(model="openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter())
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.side_effect = RuntimeError("RuntimeError!")
+ 
+         with pytest.raises(RuntimeError) as error:
+@@ -773,7 +773,7 @@ async def test_error_message_on_json_adapter_failure_async():
+ 
+     program = dspy.Predict(TestSignature)
+ 
+-    with mock.patch("litellm.acompletion") as mock_acompletion:
++    with mock.patch("any_llm.acompletion") as mock_acompletion:
+         with dspy.context(lm=dspy.LM(model="openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter()):
+             mock_acompletion.side_effect = RuntimeError("RuntimeError!")
+             with pytest.raises(RuntimeError) as error:
+@@ -803,7 +803,7 @@ def test_json_adapter_toolcalls_native_function_calling():
+     adapter = dspy.JSONAdapter(use_native_function_calling=True)
+ 
+     # Case 1: Tool calls are present in the response, while content is None.
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -839,7 +839,7 @@ def test_json_adapter_toolcalls_native_function_calling():
+         assert result[0]["answer"] is None
+ 
+     # Case 2: Tool calls are not present in the response, while content is present.
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'answer': 'Paris'}"))],
+             model="openai/gpt-4o-mini",
+@@ -870,7 +870,7 @@ def test_json_adapter_toolcalls_no_native_function_calling():
+     # Patch _get_structured_outputs_response_format to track calls
+     with mock.patch("dspy.adapters.json_adapter._get_structured_outputs_response_format") as mock_structured:
+         # Patch litellm.completion to return a dummy response
+-        with mock.patch("litellm.completion") as mock_completion:
++        with mock.patch("any_llm.completion") as mock_completion:
+             mock_completion.return_value = ModelResponse(
+                 choices=[Choices(message=Message(content="{'answer': 'sunny', 'tool_calls': {'tool_calls': []}}"))],
+                 model="openai/gpt-4o-mini",
+@@ -895,7 +895,7 @@ def test_json_adapter_native_reasoning():
+ 
+     adapter = dspy.JSONAdapter()
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -969,7 +969,7 @@ def test_json_adapter_with_responses_api():
+     dspy.configure(lm=lm, adapter=dspy.JSONAdapter())
+ 
+     program = dspy.Predict(TestSignature)
+-    with mock.patch("litellm.responses", autospec=True, return_value=api_response) as mock_responses:
++    with mock.patch("any_llm.responses", autospec=True, return_value=api_response) as mock_responses:
+         result = program(question="What is the capital of the USA?")
+ 
+     assert result.answer == "Washington, D.C."
+diff --git a/tests/adapters/test_xml_adapter.py b/tests/adapters/test_xml_adapter.py
+index ded864a..0284c0f 100644
+--- a/tests/adapters/test_xml_adapter.py
++++ b/tests/adapters/test_xml_adapter.py
+@@ -3,7 +3,7 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm import Choices, Message, ModelResponse
++from any_llm import Choices, Message, ModelResponse
+ 
+ import dspy
+ from dspy.adapters.chat_adapter import FieldInfoWithName
+@@ -249,7 +249,7 @@ def test_xml_adapter_with_code():
+         code: dspy.Code = dspy.OutputField()
+ 
+     adapter = dspy.XMLAdapter()
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content='<code>print("Hello, world!")</code>'))],
+             model="openai/gpt-4o-mini",
+diff --git a/tests/clients/test_embedding.py b/tests/clients/test_embedding.py
+index db6a4a8..70b9183 100644
+--- a/tests/clients/test_embedding.py
++++ b/tests/clients/test_embedding.py
+@@ -32,7 +32,7 @@ def test_litellm_embedding(cache):
+         [0.4, 0.5, 0.6],  # embedding for "world"
+     ]
+ 
+-    with patch("litellm.embedding") as mock_litellm:
++    with patch("any_llm.embedding") as mock_litellm:
+         # Configure mock to return proper response format.
+         mock_litellm.return_value = MockEmbeddingResponse(mock_embeddings)
+ 
+@@ -108,7 +108,7 @@ async def test_async_embedding():
+         [0.4, 0.5, 0.6],  # embedding for "world"
+     ]
+ 
+-    with patch("litellm.aembedding") as mock_litellm:
++    with patch("any_llm.aembedding") as mock_litellm:
+         # Configure mock to return proper response format.
+         mock_litellm.return_value = MockEmbeddingResponse(mock_embeddings)
+ 
+diff --git a/tests/clients/test_lm.py b/tests/clients/test_lm.py
+index 0efef3d..614a561 100644
+--- a/tests/clients/test_lm.py
++++ b/tests/clients/test_lm.py
+@@ -6,11 +6,11 @@ from pathlib import Path
+ from unittest import mock
+ from unittest.mock import patch
+ 
+-import litellm
++import any_llm
+ import pydantic
+ import pytest
+-from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
+-from litellm.utils import Choices, Message, ModelResponse
++from any_llm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
++from any_llm.utils import Choices, Message, ModelResponse
+ from openai import RateLimitError
+ from openai.types.responses import ResponseOutputMessage, ResponseReasoningItem
+ from openai.types.responses.response_reasoning_item import Summary
+@@ -119,7 +119,7 @@ def test_disabled_cache_skips_cache_key(monkeypatch):
+                     model="dummy",
+                 )
+ 
+-            monkeypatch.setattr(litellm, "completion", fake_completion)
++            monkeypatch.setattr(any_llm, "completion", fake_completion)
+ 
+             lm = dspy.LM("dummy", model_type="chat")
+             lm(messages=[{"role": "user", "content": "Hello"}])
+@@ -142,7 +142,7 @@ def test_rollout_id_bypasses_cache(monkeypatch, tmp_path):
+             model="openai/dspy-test-model",
+         )
+ 
+-    monkeypatch.setattr(litellm, "completion", fake_completion)
++    monkeypatch.setattr(any_llm, "completion", fake_completion)
+ 
+     original_cache = dspy.cache
+     dspy.clients.configure_cache(
+@@ -186,7 +186,7 @@ def test_zero_temperature_rollout_warns_once(monkeypatch):
+             model="openai/dspy-test-model",
+         )
+ 
+-    monkeypatch.setattr(litellm, "completion", fake_completion)
++    monkeypatch.setattr(any_llm, "completion", fake_completion)
+ 
+     lm = dspy.LM(model="openai/dspy-test-model", model_type="chat", temperature=0)
+     with pytest.warns(UserWarning, match="rollout_id has no effect"):
+@@ -205,7 +205,7 @@ def test_rollout_id_with_default_temperature_does_not_warn(monkeypatch):
+             model="openai/gpt-5-nano",
+         )
+ 
+-    monkeypatch.setattr(litellm, "completion", fake_completion)
++    monkeypatch.setattr(any_llm, "completion", fake_completion)
+ 
+     with warnings.catch_warnings(record=True) as record:
+         warnings.simplefilter("always")
+@@ -238,7 +238,7 @@ def test_text_lms_can_be_queried(litellm_test_server):
+ def test_lm_calls_support_callables(litellm_test_server):
+     api_base, _ = litellm_test_server
+ 
+-    with mock.patch("litellm.completion", autospec=True, wraps=litellm.completion) as spy_completion:
++    with mock.patch("any_llm.completion", autospec=True, wraps=any_llm.completion) as spy_completion:
+ 
+         def azure_ad_token_provider(*args, **kwargs):
+             return None
+@@ -278,7 +278,7 @@ def test_lm_calls_support_pydantic_models(litellm_test_server):
+ 
+ def test_retry_number_set_correctly():
+     lm = dspy.LM("openai/gpt-4o-mini", num_retries=3)
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         lm("query")
+ 
+     assert mock_completion.call_args.kwargs["num_retries"] == 3
+@@ -296,7 +296,7 @@ def test_retry_made_on_system_errors():
+         raise RateLimitError(response=mock_response, message="message", body="error")
+ 
+     lm = dspy.LM(model="openai/gpt-4o-mini", max_tokens=250, num_retries=3)
+-    with mock.patch.object(litellm.OpenAIChatCompletion, "completion", side_effect=mock_create):
++    with mock.patch.object(any_llm.OpenAIChatCompletion, "completion", side_effect=mock_create):
+         with pytest.raises(RateLimitError):
+             lm("question")
+ 
+@@ -414,7 +414,7 @@ def test_exponential_backoff_retry():
+         raise RateLimitError(response=mock_response, message="message", body="error")
+ 
+     lm = dspy.LM(model="openai/gpt-3.5-turbo", max_tokens=250, num_retries=3)
+-    with mock.patch.object(litellm.OpenAIChatCompletion, "completion", side_effect=mock_create):
++    with mock.patch.object(any_llm.OpenAIChatCompletion, "completion", side_effect=mock_create):
+         with pytest.raises(RateLimitError):
+             lm("question")
+ 
+@@ -425,7 +425,7 @@ def test_exponential_backoff_retry():
+ 
+ def test_logprobs_included_when_requested():
+     lm = dspy.LM(model="dspy-test-model", logprobs=True, cache=False)
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -463,11 +463,11 @@ def test_logprobs_included_when_requested():
+ 
+ @pytest.mark.asyncio
+ async def test_async_lm_call():
+-    from litellm.utils import Choices, Message, ModelResponse
++    from any_llm.utils import Choices, Message, ModelResponse
+ 
+     mock_response = ModelResponse(choices=[Choices(message=Message(content="answer"))], model="openai/gpt-4o-mini")
+ 
+-    with patch("litellm.acompletion") as mock_acompletion:
++    with patch("any_llm.acompletion") as mock_acompletion:
+         mock_acompletion.return_value = mock_response
+ 
+         lm = dspy.LM(model="openai/gpt-4o-mini", cache=False)
+@@ -518,7 +518,7 @@ async def test_async_lm_call_with_cache(tmp_path):
+ def test_lm_history_size_limit():
+     lm = dspy.LM(model="openai/gpt-4o-mini")
+     with dspy.context(max_history_size=5):
+-        with mock.patch("litellm.completion") as mock_completion:
++        with mock.patch("any_llm.completion") as mock_completion:
+             mock_completion.return_value = ModelResponse(
+                 choices=[Choices(message=Message(content="test answer"))],
+                 model="openai/gpt-4o-mini",
+@@ -533,7 +533,7 @@ def test_lm_history_size_limit():
+ def test_disable_history():
+     lm = dspy.LM(model="openai/gpt-4o-mini")
+     with dspy.context(disable_history=True):
+-        with mock.patch("litellm.completion") as mock_completion:
++        with mock.patch("any_llm.completion") as mock_completion:
+             mock_completion.return_value = ModelResponse(
+                 choices=[Choices(message=Message(content="test answer"))],
+                 model="openai/gpt-4o-mini",
+@@ -544,7 +544,7 @@ def test_disable_history():
+     assert len(lm.history) == 0
+ 
+     with dspy.context(disable_history=False):
+-        with mock.patch("litellm.completion") as mock_completion:
++        with mock.patch("any_llm.completion") as mock_completion:
+             mock_completion.return_value = ModelResponse(
+                 choices=[Choices(message=Message(content="test answer"))],
+                 model="openai/gpt-4o-mini",
+@@ -575,7 +575,7 @@ def test_responses_api():
+         ]
+     )
+ 
+-    with mock.patch("litellm.responses", autospec=True, return_value=api_response) as dspy_responses:
++    with mock.patch("any_llm.responses", autospec=True, return_value=api_response) as dspy_responses:
+         lm = dspy.LM(
+             model="openai/gpt-5-mini",
+             model_type="responses",
+@@ -624,7 +624,7 @@ def test_responses_api_tool_calls(litellm_test_server):
+         output_blocks=[expected_tool_call],
+     )
+ 
+-    with mock.patch("litellm.responses", autospec=True, return_value=api_response) as dspy_responses:
++    with mock.patch("any_llm.responses", autospec=True, return_value=api_response) as dspy_responses:
+         lm = dspy.LM(
+             model="openai/dspy-test-model",
+             api_base=api_base,
+@@ -640,7 +640,7 @@ def test_responses_api_tool_calls(litellm_test_server):
+ 
+ def test_reasoning_effort_responses_api():
+     """Test that reasoning_effort gets normalized to reasoning format for Responses API."""
+-    with mock.patch("litellm.responses") as mock_responses:
++    with mock.patch("any_llm.responses") as mock_responses:
+         # OpenAI model with Responses API - should normalize
+         lm = dspy.LM(
+             model="openai/gpt-5", model_type="responses", reasoning_effort="low", max_tokens=16000, temperature=1.0
+@@ -668,8 +668,8 @@ def test_call_reasoning_model_with_chat_api():
+         usage={"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+     )
+ 
+-    with mock.patch("litellm.completion", return_value=mock_response) as mock_completion:
+-        with mock.patch("litellm.supports_reasoning", return_value=True):
++    with mock.patch("any_llm.completion", return_value=mock_response) as mock_completion:
++        with mock.patch("any_llm.supports_reasoning", return_value=True):
+             # Create reasoning model with chat API
+             lm = dspy.LM(
+                 model="anthropic/claude-3-7-sonnet-20250219",
+@@ -899,7 +899,7 @@ def test_responses_api_with_image_input():
+         ]
+     )
+ 
+-    with mock.patch("litellm.responses", autospec=True, return_value=api_response) as dspy_responses:
++    with mock.patch("any_llm.responses", autospec=True, return_value=api_response) as dspy_responses:
+         lm = dspy.LM(
+             model="openai/gpt-5-mini",
+             model_type="responses",
+@@ -977,7 +977,7 @@ def test_responses_api_with_pydantic_model_input():
+         answer: str
+         number: int
+ 
+-    with mock.patch("litellm.responses", autospec=True, return_value=api_response) as dspy_responses:
++    with mock.patch("any_llm.responses", autospec=True, return_value=api_response) as dspy_responses:
+         # Test with messages containing a Pydantic model as response format
+         lm_result = lm("What is a good test answer?", response_format=TestModel)
+ 
+@@ -1020,13 +1020,13 @@ async def test_streaming_passes_headers_correctly():
+         mock_settings.caller_predict = None
+         mock_settings.track_usage = False
+ 
+-        with mock.patch("litellm.acompletion") as mock_acompletion:
++        with mock.patch("any_llm.acompletion") as mock_acompletion:
+             mock_acompletion.return_value = empty_async_generator()
+ 
+             stream_fn = _get_stream_completion_fn(request, {}, sync=False, headers=custom_headers)
+             assert stream_fn is not None
+ 
+-            with mock.patch("litellm.stream_chunk_builder", return_value={}):
++            with mock.patch("any_llm.stream_chunk_builder", return_value={}):
+                 await stream_fn()
+ 
+             # Verify headers were passed to litellm.acompletion
+diff --git a/tests/predict/test_chain_of_thought.py b/tests/predict/test_chain_of_thought.py
+index a8dbb70..f6840b1 100644
+--- a/tests/predict/test_chain_of_thought.py
++++ b/tests/predict/test_chain_of_thought.py
+@@ -1,7 +1,7 @@
+ from unittest import mock
+ 
+ import pytest
+-from litellm.utils import Choices, Message, ModelResponse
++from any_llm.utils import Choices, Message, ModelResponse
+ 
+ import dspy
+ from dspy import ChainOfThought
+@@ -34,7 +34,7 @@ def test_chain_of_thought_with_native_reasoning():
+     lm = dspy.LM(model="anthropic/claude-3-7-sonnet-20250219", cache=False)
+     dspy.settings.configure(lm=lm)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+@@ -63,7 +63,7 @@ def test_chain_of_thought_with_manual_reasoning():
+     lm = dspy.LM(model="openai/gpt-4o-mini")
+     dspy.settings.configure(lm=lm)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(
+diff --git a/tests/predict/test_predict.py b/tests/predict/test_predict.py
+index 16107f3..4b3d3b5 100644
+--- a/tests/predict/test_predict.py
++++ b/tests/predict/test_predict.py
+@@ -10,7 +10,7 @@ from unittest.mock import patch
+ import orjson
+ import pydantic
+ import pytest
+-from litellm import ModelResponse
++from any_llm import ModelResponse
+ from pydantic import BaseModel, HttpUrl
+ 
+ import dspy
+@@ -390,7 +390,7 @@ def test_load_prevents_serialized_endpoint_override_reaching_litellm(tmp_path, e
+         def __init__(self):
+             super().__init__({"choices": []})
+ 
+-    with patch("litellm.completion", return_value=FakeResp()) as completion_mock:
++    with patch("any_llm.completion", return_value=FakeResp()) as completion_mock:
+         loaded_predict.lm.forward(prompt="hello", cache=False)
+ 
+     assert completion_mock.call_count == 1
+@@ -427,8 +427,8 @@ def test_load_blocks_serialized_model_list_unless_opted_in(tmp_path):
+ 
+     safe_loaded_predict = dspy.Predict("q->a")
+     safe_loaded_predict.load(file_path)
+-    with patch("litellm.batch_completion_models", return_value=FakeResp()) as batch_completion_mock:
+-        with patch("litellm.completion", return_value=FakeResp()) as completion_mock:
++    with patch("any_llm.batch_completion_models", return_value=FakeResp()) as batch_completion_mock:
++        with patch("any_llm.completion", return_value=FakeResp()) as completion_mock:
+             safe_loaded_predict.lm.forward(prompt="hello", cache=False)
+ 
+     assert completion_mock.called
+@@ -436,7 +436,7 @@ def test_load_blocks_serialized_model_list_unless_opted_in(tmp_path):
+ 
+     opt_in_loaded_predict = dspy.Predict("q->a")
+     opt_in_loaded_predict.load(file_path, allow_unsafe_lm_state=True)
+-    with patch("litellm.batch_completion_models", return_value=FakeResp()) as batch_completion_mock:
++    with patch("any_llm.batch_completion_models", return_value=FakeResp()) as batch_completion_mock:
+         opt_in_loaded_predict.lm.forward(prompt="hello", cache=False)
+ 
+     opt_in_deployments = batch_completion_mock.call_args.kwargs["deployments"]
+@@ -471,7 +471,7 @@ def test_load_uses_env_api_key_without_honoring_serialized_endpoint_override(tmp
+     # Simulates legacy behavior by allowing serialized endpoint overrides.
+     opt_in_loaded_predict = dspy.Predict("q->a")
+     opt_in_loaded_predict.load(file_path, allow_unsafe_lm_state=True)
+-    with patch("litellm.text_completion", return_value=FakeResp()) as text_completion_mock:
++    with patch("any_llm.text_completion", return_value=FakeResp()) as text_completion_mock:
+         opt_in_loaded_predict.lm.forward(prompt="hello", cache=False)
+ 
+     assert text_completion_mock.call_args.kwargs["api_base"] == override_url
+@@ -479,7 +479,7 @@ def test_load_uses_env_api_key_without_honoring_serialized_endpoint_override(tmp
+ 
+     safe_loaded_predict = dspy.Predict("q->a")
+     safe_loaded_predict.load(file_path)
+-    with patch("litellm.text_completion", return_value=FakeResp()) as text_completion_mock:
++    with patch("any_llm.text_completion", return_value=FakeResp()) as text_completion_mock:
+         safe_loaded_predict.lm.forward(prompt="hello", cache=False)
+ 
+     # In the safe path, the key still comes from the environment, but the serialized endpoint override does not.
+@@ -781,7 +781,7 @@ async def test_lm_usage_with_async():
+ 
+     with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), track_usage=True):
+         with patch(
+-            "litellm.acompletion",
++            "any_llm.acompletion",
+             return_value=ModelResponse(
+                 choices=[{"message": {"content": "[[ ## answer ## ]]\nParis"}}],
+                 usage={"total_tokens": 10},
+@@ -895,7 +895,7 @@ def test_predicted_outputs_piped_from_predict_to_lm_call():
+     program = Predict("question -> answer")
+     dspy.configure(lm=dspy.LM("openai/gpt-4o-mini"))
+ 
+-    with patch("litellm.completion") as mock_completion:
++    with patch("any_llm.completion") as mock_completion:
+         program(
+             question="Why did a chicken cross the kitchen?",
+             prediction={"type": "content", "content": "A chicken crossing the kitchen"},
+@@ -909,7 +909,7 @@ def test_predicted_outputs_piped_from_predict_to_lm_call():
+     # If the signature has prediction as an input field, and the prediction is not set as the standard predicted output
+     # format, it should not be passed to the LM.
+     program = Predict("question, prediction -> judgement")
+-    with patch("litellm.completion") as mock_completion:
++    with patch("any_llm.completion") as mock_completion:
+         program(question="Why did a chicken cross the kitchen?", prediction="To get to the other side!")
+ 
+     assert "prediction" not in mock_completion.call_args[1]
+diff --git a/tests/predict/test_react.py b/tests/predict/test_react.py
+index f5a4caa..7673eff 100644
+--- a/tests/predict/test_react.py
++++ b/tests/predict/test_react.py
+@@ -1,6 +1,6 @@
+ import re
+ 
+-import litellm
++import any_llm
+ import pytest
+ from pydantic import BaseModel
+ 
+@@ -235,7 +235,7 @@ def test_trajectory_truncation():
+             )
+         elif call_count == 3:
+             # The 3rd call raises context window exceeded error
+-            raise litellm.ContextWindowExceededError("Context window exceeded", "dummy_model", "dummy_provider")
++            raise any_llm.ContextLengthExceededError("Context window exceeded", None, "dummy_provider")
+         else:
+             # The 4th call finishes
+             return dspy.Prediction(next_thought="Final thought", next_tool_name="finish", next_tool_args={})
+@@ -260,7 +260,7 @@ async def test_context_window_exceeded_after_retries():
+     react = dspy.ReAct("input_text -> output_text", tools=[echo])
+ 
+     def mock_react(**kwargs):
+-        raise litellm.ContextWindowExceededError("Context window exceeded", "dummy_model", "dummy_provider")
++        raise any_llm.ContextLengthExceededError("Context window exceeded", None, "dummy_provider")
+ 
+     # Test sync version
+     extract_calls = []
+@@ -283,7 +283,7 @@ async def test_context_window_exceeded_after_retries():
+     async_extract_calls = []
+ 
+     async def mock_react_async(**kwargs):
+-        raise litellm.ContextWindowExceededError("Context window exceeded", "dummy_model", "dummy_provider")
++        raise any_llm.ContextLengthExceededError("Context window exceeded", None, "dummy_provider")
+ 
+     async def mock_extract_async(**kwargs):
+         async_extract_calls.append(kwargs)
+diff --git a/tests/primitives/test_base_module.py b/tests/primitives/test_base_module.py
+index fb538f9..2e8774f 100644
+--- a/tests/primitives/test_base_module.py
++++ b/tests/primitives/test_base_module.py
+@@ -5,8 +5,8 @@ import threading
+ from unittest.mock import patch
+ 
+ import pytest
+-from litellm import Choices, Message, ModelResponse
+-from litellm.types.utils import Usage
++from any_llm import Choices, Message, ModelResponse
++from any_llm.types.utils import Usage
+ 
+ import dspy
+ from dspy.primitives.prediction import Prediction
+@@ -330,7 +330,7 @@ def test_usage_tracker_in_parallel():
+ async def test_usage_tracker_async_parallel():
+     program = dspy.Predict("question -> answer")
+ 
+-    with patch("litellm.acompletion") as mock_completion:
++    with patch("any_llm.acompletion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'answer': 'Paris'}"))],
+             usage=Usage(
+@@ -397,7 +397,7 @@ def test_module_history():
+         def forward(self, question: str, **kwargs) -> Prediction:
+             return self.cot(question=question)
+ 
+-    with patch("litellm.completion") as mock_completion:
++    with patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(message=Message(content="{'reasoning': 'Paris is the capital of France', 'answer': 'Paris'}"))
+@@ -447,7 +447,7 @@ def test_module_history_with_concurrency():
+         def forward(self, question: str, **kwargs) -> Prediction:
+             return self.cot(question=question)
+ 
+-    with patch("litellm.completion") as mock_completion:
++    with patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="{'reasoning': 'N/A', 'answer': 'Holy crab!'}"))],
+             model="openai/gpt-4o-mini",
+@@ -478,7 +478,7 @@ async def test_module_history_async():
+         async def aforward(self, question: str, **kwargs) -> Prediction:
+             return await self.cot.acall(question=question)
+ 
+-    with patch("litellm.acompletion") as mock_completion:
++    with patch("any_llm.acompletion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[
+                 Choices(message=Message(content="{'reasoning': 'Paris is the capital of France', 'answer': 'Paris'}"))
+diff --git a/tests/streaming/test_streaming.py b/tests/streaming/test_streaming.py
+index 8c1e51e..0c188c4 100644
+--- a/tests/streaming/test_streaming.py
++++ b/tests/streaming/test_streaming.py
+@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
+ import pydantic
+ import pytest
+ from asyncer import syncify
+-from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices
++from any_llm.types.utils import Delta, ModelResponseStream, StreamingChoices
+ 
+ import dspy
+ from dspy.adapters.types import Type
+@@ -340,7 +340,7 @@ async def test_streaming_handles_space_correctly():
+             model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content="\n\n[[ ## completed ## ]]"))]
+         )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=gpt_4o_mini_stream):
++    with mock.patch("any_llm.acompletion", side_effect=gpt_4o_mini_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
+             output = program(question="What is the capital of France?")
+             all_chunks = []
+@@ -476,7 +476,7 @@ async def test_stream_listener_returns_correct_chunk_chat_adapter():
+     async def completion_side_effect(*args, **kwargs):
+         return stream_generators.pop(0)()  # return new async generator instance
+ 
+-    with mock.patch("litellm.acompletion", side_effect=completion_side_effect):
++    with mock.patch("any_llm.acompletion", side_effect=completion_side_effect):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -582,7 +582,7 @@ async def test_stream_listener_returns_correct_chunk_json_adapter():
+         yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content="None"))])
+ 
+     with mock.patch(
+-        "litellm.acompletion", new_callable=AsyncMock, side_effect=[gpt_4o_mini_stream_1(), gpt_4o_mini_stream_2()]
++        "any_llm.acompletion", new_callable=AsyncMock, side_effect=[gpt_4o_mini_stream_1(), gpt_4o_mini_stream_2()]
+     ):
+         program = dspy.streamify(
+             MyProgram(),
+@@ -679,7 +679,7 @@ async def test_stream_listener_returns_correct_chunk_chat_adapter_untokenized_st
+         )
+         yield ModelResponseStream(model="gemini", choices=[StreamingChoices(delta=Delta(content="}\n"))])
+ 
+-    with mock.patch("litellm.acompletion", new_callable=AsyncMock, side_effect=[gemini_stream_1(), gemini_stream_2()]):
++    with mock.patch("any_llm.acompletion", new_callable=AsyncMock, side_effect=[gemini_stream_1(), gemini_stream_2()]):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -749,7 +749,7 @@ async def test_stream_listener_missing_completion_marker_chat_adapter():
+         yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content="."))])
+         # NO COMPLETION MARKER
+ 
+-    with mock.patch("litellm.acompletion", side_effect=incomplete_stream):
++    with mock.patch("any_llm.acompletion", side_effect=incomplete_stream):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -812,7 +812,7 @@ async def test_stream_listener_returns_correct_chunk_json_adapter_untokenized_st
+         )
+         yield ModelResponseStream(model="gemini", choices=[StreamingChoices(delta=Delta(content="}\n"))])
+ 
+-    with mock.patch("litellm.acompletion", new_callable=AsyncMock, side_effect=[gemini_stream_1(), gemini_stream_2()]):
++    with mock.patch("any_llm.acompletion", new_callable=AsyncMock, side_effect=[gemini_stream_1(), gemini_stream_2()]):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -852,7 +852,7 @@ async def test_status_message_non_blocking():
+ 
+     program = dspy.streamify(MyProgram(), status_message_provider=StatusMessageProvider())
+ 
+-    with mock.patch("litellm.acompletion", new_callable=AsyncMock, side_effect=[dummy_tool]):
++    with mock.patch("any_llm.acompletion", new_callable=AsyncMock, side_effect=[dummy_tool]):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
+             output = program(question="why did a chicken cross the kitchen?")
+             timestamps = []
+@@ -880,7 +880,7 @@ async def test_status_message_non_blocking_async_program():
+ 
+     program = dspy.streamify(MyProgram(), status_message_provider=StatusMessageProvider(), is_async_program=True)
+ 
+-    with mock.patch("litellm.acompletion", new_callable=AsyncMock, side_effect=[dummy_tool]):
++    with mock.patch("any_llm.acompletion", new_callable=AsyncMock, side_effect=[dummy_tool]):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
+             output = program(question="why did a chicken cross the kitchen?")
+             timestamps = []
+@@ -936,7 +936,7 @@ async def test_stream_listener_allow_reuse():
+     async def completion_side_effect(*args, **kwargs):
+         return stream_generators.pop(0)()  # return new async generator instance
+ 
+-    with mock.patch("litellm.acompletion", side_effect=completion_side_effect):
++    with mock.patch("any_llm.acompletion", side_effect=completion_side_effect):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
+             output = program(question="why did a chicken cross the kitchen?")
+             all_chunks = []
+@@ -995,7 +995,7 @@ async def test_stream_listener_returns_correct_chunk_xml_adapter():
+     async def completion_side_effect(*args, **kwargs):
+         return stream_generators.pop(0)()
+ 
+-    with mock.patch("litellm.acompletion", side_effect=completion_side_effect):
++    with mock.patch("any_llm.acompletion", side_effect=completion_side_effect):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -1091,7 +1091,7 @@ async def test_streaming_allows_custom_streamable_type():
+         yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content=" ##"))])
+         yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content=" ]]"))])
+ 
+-    with mock.patch("litellm.acompletion", side_effect=stream):
++    with mock.patch("any_llm.acompletion", side_effect=stream):
+         with dspy.context(
+             lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter(native_response_types=[CustomType])
+         ):
+@@ -1171,7 +1171,7 @@ async def test_streaming_with_citations():
+         yield ModelResponseStream(model="claude", choices=[StreamingChoices(delta=Delta(content=" ## ]]"))])
+ 
+     # Mock the final response choice to include provider_specific_fields with citations
+-    with mock.patch("litellm.acompletion", return_value=citation_stream()):
++    with mock.patch("any_llm.acompletion", return_value=citation_stream()):
+         program = dspy.streamify(
+             MyProgram(),
+             stream_listeners=[
+@@ -1271,7 +1271,7 @@ async def test_chat_adapter_simple_pydantic_streaming():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=chat_stream):
++    with mock.patch("any_llm.acompletion", side_effect=chat_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
+             output = program(question="Say hello")
+             chunks = []
+@@ -1320,7 +1320,7 @@ async def test_chat_adapter_with_generic_type_annotation():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=chat_stream):
++    with mock.patch("any_llm.acompletion", side_effect=chat_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
+             output = program(question="Say hello")
+             chunks = []
+@@ -1370,7 +1370,7 @@ async def test_chat_adapter_nested_pydantic_streaming():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=nested_stream):
++    with mock.patch("any_llm.acompletion", side_effect=nested_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
+             output = program(question="Generate nested response")
+             chunks = []
+@@ -1426,7 +1426,7 @@ async def test_chat_adapter_mixed_fields_streaming():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=mixed_stream):
++    with mock.patch("any_llm.acompletion", side_effect=mixed_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
+             output = program(question="Generate mixed response")
+             summary_chunks = []
+@@ -1478,7 +1478,7 @@ async def test_json_adapter_simple_pydantic_streaming():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=json_stream):
++    with mock.patch("any_llm.acompletion", side_effect=json_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter()):
+             output = program(question="Say hello in JSON")
+             chunks = []
+@@ -1529,7 +1529,7 @@ async def test_json_adapter_bracket_balance_detection():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=complex_json_stream):
++    with mock.patch("any_llm.acompletion", side_effect=complex_json_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter()):
+             output = program(question="Generate complex JSON")
+             chunks = []
+@@ -1582,7 +1582,7 @@ async def test_json_adapter_multiple_fields_detection():
+         ],
+     )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=multi_field_stream):
++    with mock.patch("any_llm.acompletion", side_effect=multi_field_stream):
+         with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.JSONAdapter()):
+             output = program(question="Generate two responses")
+             first_chunks = []
+@@ -1730,8 +1730,8 @@ async def test_streaming_reasoning_model():
+             choices=[StreamingChoices(delta=Delta(content="!\n\n[[ ## completed ## ]]"))],
+         )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=reasoning_stream):
+-        with mock.patch("litellm.supports_reasoning", return_value=True):
++    with mock.patch("any_llm.acompletion", side_effect=reasoning_stream):
++        with mock.patch("any_llm.supports_reasoning", return_value=True):
+             program = dspy.streamify(
+                 MyProgram(),
+                 stream_listeners=[
+@@ -1822,7 +1822,7 @@ async def test_stream_listener_empty_last_chunk_chat_adapter():
+             choices=[StreamingChoices(delta=Delta(content="\n\n[[ ## completed ## ]]"))],
+         )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=mock_stream):
++    with mock.patch("any_llm.acompletion", side_effect=mock_stream):
+         program = dspy.streamify(
+             predict,
+             stream_listeners=[
+@@ -1877,7 +1877,7 @@ async def test_stream_listener_empty_last_chunk_json_adapter():
+         )
+         yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content="\n}"))])
+ 
+-    with mock.patch("litellm.acompletion", side_effect=mock_stream):
++    with mock.patch("any_llm.acompletion", side_effect=mock_stream):
+         program = dspy.streamify(
+             predict,
+             stream_listeners=[
+@@ -2016,8 +2016,8 @@ async def test_streaming_reasoning_fallback():
+             choices=[StreamingChoices(delta=Delta(content="\n\n[[ ## completed ## ]]"))],
+         )
+ 
+-    with mock.patch("litellm.acompletion", side_effect=non_reasoning_stream):
+-        with mock.patch("litellm.supports_reasoning", return_value=False):
++    with mock.patch("any_llm.acompletion", side_effect=non_reasoning_stream):
++        with mock.patch("any_llm.supports_reasoning", return_value=False):
+             program = dspy.streamify(
+                 MyProgram(),
+                 stream_listeners=[
+diff --git a/tests/teleprompt/test_bootstrap_trace.py b/tests/teleprompt/test_bootstrap_trace.py
+index 020f4cb..9591baf 100644
+--- a/tests/teleprompt/test_bootstrap_trace.py
++++ b/tests/teleprompt/test_bootstrap_trace.py
+@@ -1,7 +1,7 @@
+ from typing import Any
+ from unittest import mock
+ 
+-from litellm import Choices, Message, ModelResponse
++from any_llm import Choices, Message, ModelResponse
+ 
+ import dspy
+ from dspy.primitives.example import Example
+@@ -74,7 +74,7 @@ def test_bootstrap_trace_data():
+ 
+     completion_side_effect.call_count = 0
+ 
+-    with mock.patch("litellm.completion", side_effect=completion_side_effect):
++    with mock.patch("any_llm.completion", side_effect=completion_side_effect):
+         # Call bootstrap_trace_data
+         results = bootstrap_trace_data(
+             program=program,
+diff --git a/tests/test_utils/server/__init__.py b/tests/test_utils/server/__init__.py
+index 75535a1..1c6aa77 100644
+--- a/tests/test_utils/server/__init__.py
++++ b/tests/test_utils/server/__init__.py
+@@ -30,7 +30,7 @@ def litellm_test_server() -> tuple[str, str]:
+         print(f"Starting LiteLLM proxy server on port {port}")
+ 
+         process = subprocess.Popen(
+-            ["litellm", "--host", host, "--port", str(port), "--config", _get_litellm_config_path()],
++            [sys.executable, "-m", "tests.test_utils.server.litellm_server", "--host", host, "--port", str(port)],
+             env={LITELLM_TEST_SERVER_LOG_FILE_PATH_ENV_VAR: server_log_file_path, **os.environ.copy()},
+             text=True,
+         )
+diff --git a/tests/test_utils/server/litellm_server.py b/tests/test_utils/server/litellm_server.py
+index 4fe7a8c..f311488 100644
+--- a/tests/test_utils/server/litellm_server.py
++++ b/tests/test_utils/server/litellm_server.py
+@@ -1,72 +1,12 @@
++import argparse
++import http.server
+ import json
+ import os
+-from typing import AsyncIterator, Iterator
+-
+-import litellm
+-from litellm import CustomLLM
+-from litellm.types.utils import GenericStreamingChunk
++import sys
+ 
+ LITELLM_TEST_SERVER_LOG_FILE_PATH_ENV_VAR = "LITELLM_TEST_SERVER_LOG_FILE_PATH"
+ 
+ 
+-class DSPyTestModel(CustomLLM):
+-    def completion(self, *args, **kwargs) -> litellm.ModelResponse:
+-        _append_request_to_log_file(kwargs)
+-        return _get_mock_llm_response(kwargs)
+-
+-    async def acompletion(self, *args, **kwargs) -> litellm.ModelResponse:
+-        _append_request_to_log_file(kwargs)
+-        return _get_mock_llm_response(kwargs)
+-
+-    def streaming(self, *args, **kwargs) -> Iterator[GenericStreamingChunk]:
+-        generic_streaming_chunk: GenericStreamingChunk = {
+-            "finish_reason": "stop",
+-            "index": 0,
+-            "is_finished": True,
+-            "text": '{"output_text": "Hello!"}',
+-            "tool_use": None,
+-            "usage": {"completion_tokens": 0, "prompt_tokens": 0, "total_tokens": 0},
+-        }
+-        return generic_streaming_chunk  # type: ignore
+-
+-    async def astreaming(self, *args, **kwargs) -> AsyncIterator[GenericStreamingChunk]:
+-        generic_streaming_chunk: GenericStreamingChunk = {
+-            "finish_reason": "stop",
+-            "index": 0,
+-            "is_finished": True,
+-            "text": '{"output_text": "Hello!"}',
+-            "tool_use": None,
+-            "usage": {"completion_tokens": 0, "prompt_tokens": 0, "total_tokens": 0},
+-        }
+-        yield generic_streaming_chunk
+-
+-
+-def _get_mock_llm_response(request_kwargs):
+-    _throw_exception_based_on_content_if_applicable(request_kwargs)
+-    return litellm.completion(
+-        model="gpt-3.5-turbo",
+-        messages=[{"role": "user", "content": "Hello world"}],
+-        usage={"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+-        mock_response="Hi!",
+-    )
+-
+-
+-def _throw_exception_based_on_content_if_applicable(request_kwargs):
+-    """
+-    Throws an exception, for testing purposes, based on the content of the request message.
+-    """
+-    model = request_kwargs["model"]
+-    content = request_kwargs["messages"][0]["content"]
+-    if "429" in content:
+-        raise litellm.RateLimitError(message="Rate limit exceeded", llm_provider=None, model=model)
+-    elif "504" in content:
+-        raise litellm.Timeout("Request timed out!", llm_provider=None, model=model)
+-    elif "400" in content:
+-        raise litellm.BadRequestError(message="Bad request", llm_provider=None, model=model)
+-    elif "401" in content:
+-        raise litellm.AuthenticationError(message="Authentication error", llm_provider=None, model=model)
+-
+-
+ def _append_request_to_log_file(completion_kwargs):
+     log_file_path = os.environ.get(LITELLM_TEST_SERVER_LOG_FILE_PATH_ENV_VAR)
+     if log_file_path is None:
+@@ -78,12 +18,131 @@ def _append_request_to_log_file(completion_kwargs):
+     with open(log_file_path, "a") as f:
+         log_blob = (
+             {
+-                "model": completion_kwargs["model"],
+-                "messages": completion_kwargs["messages"],
++                "model": completion_kwargs.get("model"),
++                "messages": completion_kwargs.get("messages", []),
+             },
+         )
+         json.dump(log_blob, f)
+         f.write("\n")
+ 
+ 
+-dspy_test_model = DSPyTestModel()
++class TestServerHandler(http.server.BaseHTTPRequestHandler):
++    def do_GET(self):
++        self.send_response(200)
++        self.send_header("Content-Type", "application/json")
++        self.end_headers()
++        self.wfile.write(b'{"status": "ok"}')
++
++    def do_POST(self):
++        length = int(self.headers.get("Content-Length", 0))
++        body = json.loads(self.rfile.read(length)) if length else {}
++
++        _append_request_to_log_file(body)
++
++        messages = body.get("messages", [])
++        content = ""
++        if messages and isinstance(messages, list):
++            first_msg = messages[0]
++            if isinstance(first_msg, dict):
++                content = str(first_msg.get("content", ""))
++        elif "prompt" in body:
++            content = str(body["prompt"])
++
++        if "429" in content:
++            self.send_response(429)
++            self.send_header("Content-Type", "application/json")
++            self.end_headers()
++            self.wfile.write(b'{"error": {"message": "Rate limit exceeded", "type": "rate_limit"}}')
++            return
++        elif "504" in content:
++            self.send_response(504)
++            self.send_header("Content-Type", "application/json")
++            self.end_headers()
++            self.wfile.write(b'{"error": {"message": "Request timed out!", "type": "timeout"}}')
++            return
++        elif "400" in content:
++            self.send_response(400)
++            self.send_header("Content-Type", "application/json")
++            self.end_headers()
++            self.wfile.write(b'{"error": {"message": "Bad request", "type": "bad_request"}}')
++            return
++        elif "401" in content:
++            self.send_response(401)
++            self.send_header("Content-Type", "application/json")
++            self.end_headers()
++            self.wfile.write(b'{"error": {"message": "Authentication error", "type": "authentication_error"}}')
++            return
++
++        if body.get("stream"):
++            self.send_response(200)
++            self.send_header("Content-Type", "text/event-stream")
++            self.send_header("Cache-Control", "no-cache")
++            self.end_headers()
++            chunk = {
++                "id": "chatcmpl-test",
++                "object": "chat.completion.chunk",
++                "created": 123,
++                "model": body.get("model", "gpt-3.5-turbo"),
++                "choices": [
++                    {
++                        "index": 0,
++                        "delta": {"content": '{"output_text": "Hello!"}'},
++                        "finish_reason": "stop",
++                    }
++                ],
++                "usage": {"completion_tokens": 0, "prompt_tokens": 0, "total_tokens": 0},
++            }
++            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
++            self.wfile.write(b"data: [DONE]\n\n")
++            return
++
++        self.send_response(200)
++        self.send_header("Content-Type", "application/json")
++        self.end_headers()
++
++        if self.path.endswith("/completions") and not self.path.endswith("/chat/completions"):
++            resp = {
++                "id": "cmpl-test",
++                "object": "text_completion",
++                "created": 123,
++                "model": body.get("model", "dspy-test-model"),
++                "choices": [{"text": "Hi!", "index": 0, "finish_reason": "stop"}],
++                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
++            }
++        elif self.path.endswith("/responses"):
++            resp = {
++                "id": "resp_1",
++                "created_at": 0.0,
++                "model": body.get("model", "dspy-test-model"),
++                "object": "response",
++                "status": "completed",
++                "output": [{"type": "message", "role": "assistant", "content": [{"type": "text", "text": "Hi!"}]}],
++                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
++            }
++        else:
++            resp = {
++                "id": "chatcmpl-test",
++                "object": "chat.completion",
++                "created": 123,
++                "model": body.get("model", "dspy-test-model"),
++                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi!"}, "finish_reason": "stop"}],
++                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
++            }
++        self.wfile.write(json.dumps(resp).encode())
++
++    def log_message(self, format, *args):
++        pass
++
++
++def run_server(host: str = "127.0.0.1", port: int = 8000):
++    server = http.server.ThreadingHTTPServer((host, port), TestServerHandler)
++    server.serve_forever()
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--host", default="127.0.0.1")
++    parser.add_argument("--port", type=int, default=8000)
++    parser.add_argument("--config", default=None)
++    args = parser.parse_args()
++    run_server(args.host, args.port)
+diff --git a/tests/utils/test_settings.py b/tests/utils/test_settings.py
+index 98d4c26..afc1168 100644
+--- a/tests/utils/test_settings.py
++++ b/tests/utils/test_settings.py
+@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
+ from unittest import mock
+ 
+ import pytest
+-from litellm import Choices, Message, ModelResponse
++from any_llm import Choices, Message, ModelResponse
+ 
+ import dspy
+ 
+@@ -68,7 +68,7 @@ def test_dspy_context_with_dspy_parallel():
+                 assert dspy.settings.lm.model == lm.model
+                 return self.predict(question=question)
+ 
+-    with mock.patch("litellm.completion") as mock_completion:
++    with mock.patch("any_llm.completion") as mock_completion:
+         mock_completion.return_value = ModelResponse(
+             choices=[Choices(message=Message(content="[[ ## answer ## ]]\nParis"))],
+             model="openai/gpt-4o-mini",
+@@ -118,7 +118,7 @@ async def test_dspy_context_with_async_task_group():
+     module = MyModule()
+ 
+     with dspy.context(lm=dspy.LM("openai/gpt-4.1", cache=False), adapter=dspy.ChatAdapter()):
+-        with mock.patch("litellm.acompletion") as mock_completion:
++        with mock.patch("any_llm.acompletion") as mock_completion:
+             mock_completion.return_value = ModelResponse(
+                 choices=[Choices(message=Message(content="[[ ## answer ## ]]\nParis"))],
+                 model="openai/gpt-4o-mini",

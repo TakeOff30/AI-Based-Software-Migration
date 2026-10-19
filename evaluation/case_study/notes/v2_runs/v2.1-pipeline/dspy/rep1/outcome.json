@@ -1,0 +1,763 @@
+{
+  "r_size": 29,
+  "r_direct": 25,
+  "r_flow": 4,
+  "files_in_r": 11,
+  "api_breadth": 25,
+  "manifest_size": 29,
+  "manifest_recall": 1.0,
+  "call_site_recall": 1.0,
+  "flow_site_recall": 0.5,
+  "file_recall": 1.0,
+  "edited_sites": 123,
+  "missed_sites": [],
+  "off_target_edits": [
+    [
+      "dspy/adapters/base.py",
+      5
+    ],
+    [
+      "dspy/adapters/base.py",
+      156
+    ],
+    [
+      "dspy/adapters/base.py",
+      158
+    ],
+    [
+      "dspy/adapters/base.py",
+      159
+    ],
+    [
+      "dspy/adapters/json_adapter.py",
+      6
+    ],
+    [
+      "dspy/adapters/types/reasoning.py",
+      3
+    ],
+    [
+      "dspy/clients/__init__.py",
+      51
+    ],
+    [
+      "dspy/clients/__init__.py",
+      52
+    ],
+    [
+      "dspy/clients/__init__.py",
+      53
+    ],
+    [
+      "dspy/clients/__init__.py",
+      54
+    ],
+    [
+      "dspy/clients/__init__.py",
+      83
+    ],
+    [
+      "dspy/clients/__init__.py",
+      84
+    ],
+    [
+      "dspy/clients/__init__.py",
+      86
+    ],
+    [
+      "dspy/clients/__init__.py",
+      88
+    ],
+    [
+      "dspy/clients/__init__.py",
+      95
+    ],
+    [
+      "dspy/clients/__init__.py",
+      100
+    ],
+    [
+      "dspy/clients/__init__.py",
+      104
+    ],
+    [
+      "dspy/clients/base_lm.py",
+      206
+    ],
+    [
+      "dspy/clients/lm.py",
+      10
+    ],
+    [
+      "dspy/clients/lm.py",
+      23
+    ],
+    [
+      "dspy/clients/lm.py",
+      295
+    ],
+    [
+      "dspy/clients/lm.py",
+      335
+    ],
+    [
+      "dspy/clients/lm.py",
+      353
+    ],
+    [
+      "dspy/clients/lm.py",
+      376
+    ],
+    [
+      "dspy/clients/lm.py",
+      377
+    ],
+    [
+      "dspy/clients/lm.py",
+      378
+    ],
+    [
+      "dspy/clients/lm.py",
+      379
+    ],
+    [
+      "dspy/clients/lm.py",
+      380
+    ],
+    [
+      "dspy/clients/lm.py",
+      381
+    ],
+    [
+      "dspy/clients/lm.py",
+      382
+    ],
+    [
+      "dspy/clients/lm.py",
+      383
+    ],
+    [
+      "dspy/clients/lm.py",
+      384
+    ],
+    [
+      "dspy/clients/lm.py",
+      385
+    ],
+    [
+      "dspy/clients/lm.py",
+      386
+    ],
+    [
+      "dspy/clients/lm.py",
+      387
+    ],
+    [
+      "dspy/clients/lm.py",
+      423
+    ],
+    [
+      "dspy/clients/lm.py",
+      425
+    ],
+    [
+      "dspy/clients/lm.py",
+      427
+    ],
+    [
+      "dspy/clients/lm.py",
+      428
+    ],
+    [
+      "dspy/clients/lm.py",
+      429
+    ],
+    [
+      "dspy/clients/lm.py",
+      431
+    ],
+    [
+      "dspy/clients/lm.py",
+      432
+    ],
+    [
+      "dspy/clients/lm.py",
+      453
+    ],
+    [
+      "dspy/clients/lm.py",
+      469
+    ],
+    [
+      "dspy/clients/lm.py",
+      486
+    ],
+    [
+      "dspy/clients/lm.py",
+      487
+    ],
+    [
+      "dspy/clients/lm.py",
+      490
+    ],
+    [
+      "dspy/clients/lm.py",
+      491
+    ],
+    [
+      "dspy/clients/lm.py",
+      494
+    ],
+    [
+      "dspy/clients/lm.py",
+      495
+    ],
+    [
+      "dspy/clients/lm.py",
+      496
+    ],
+    [
+      "dspy/streaming/streamify.py",
+      181
+    ],
+    [
+      "dspy/streaming/streamify.py",
+      188
+    ],
+    [
+      "dspy/streaming/streamify.py",
+      275
+    ]
+  ],
+  "residual_refs": 0,
+  "residual_rows": [],
+  "oracle_passed": 18,
+  "oracle_total": 21,
+  "oracle_pass": false,
+  "oracle_collected_exactly": true,
+  "oracle_not_passed": [
+    "test_http_oracle.py::test_text_model_sends_one_prompt_to_the_completions_endpoint",
+    "test_http_oracle.py::test_stream_listener_yields_the_answer_field_and_the_final_prediction",
+    "test_http_oracle.py::test_streaming_response_serialises_raw_chunks_as_server_sent_events"
+  ],
+  "regressions": [
+    "tests/adapters/test_json_adapter.py::test_format_system_message",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_async_call",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_conversation_history",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_image",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_image_with_few_shot_examples",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_image_with_few_shot_examples_with_nested_images",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_image_with_nested_images",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_formats_with_nested_documents",
+    "tests/adapters/test_json_adapter.py::test_json_adapter_sync_call",
+    "tests/adapters/test_xml_adapter.py::test_format_system_message",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_format_and_parse_basic",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_format_and_parse_list_of_models",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_format_and_parse_nested_model",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_formats_nested_images",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_full_prompt",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_parse_casts_types",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_parse_multiple_fields",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_parse_raises_on_missing_field",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_parse_raises_on_type_error",
+    "tests/adapters/test_xml_adapter.py::test_xml_adapter_with_tool_like_output",
+    "tests/clients/test_lm.py::test_api_key_not_saved_in_json",
+    "tests/clients/test_lm.py::test_dump_state",
+    "tests/clients/test_lm.py::test_gpt_5_chat_not_reasoning_model",
+    "tests/clients/test_lm.py::test_reasoning_model_requirements[openai/gpt-5-mini]",
+    "tests/clients/test_lm.py::test_reasoning_model_requirements[openai/gpt-5-nano]",
+    "tests/clients/test_lm.py::test_reasoning_model_requirements[openai/o1]",
+    "tests/clients/test_lm.py::test_reasoning_model_token_parameter",
+    "tests/clients/test_lm.py::test_responses_api_converts_files_correctly",
+    "tests/clients/test_lm.py::test_responses_api_converts_images_correctly",
+    "tests/predict/test_chain_of_thought.py::test_async_chain_of_thought",
+    "tests/predict/test_chain_of_thought.py::test_initialization_with_string_signature",
+    "tests/predict/test_predict.py::test_async_predict",
+    "tests/predict/test_predict.py::test_auto_valued_enum_inputs_and_outputs",
+    "tests/predict/test_predict.py::test_basic_types_string_signature[False]",
+    "tests/predict/test_predict.py::test_basic_types_string_signature[True]",
+    "tests/predict/test_predict.py::test_call_method",
+    "tests/predict/test_predict.py::test_call_predict_with_chat_history[chat]",
+    "tests/predict/test_predict.py::test_call_predict_with_chat_history[json]",
+    "tests/predict/test_predict.py::test_config_management",
+    "tests/predict/test_predict.py::test_correct_types_no_warning",
+    "tests/predict/test_predict.py::test_custom_signature_types[False]",
+    "tests/predict/test_predict.py::test_custom_signature_types[True]",
+    "tests/predict/test_predict.py::test_datetime_inputs_and_outputs",
+    "tests/predict/test_predict.py::test_demos_after_dump_and_load_state",
+    "tests/predict/test_predict.py::test_dict_type_validation_string_signature",
+    "tests/predict/test_predict.py::test_disable_trace",
+    "tests/predict/test_predict.py::test_dump_state_pydantic_non_primitive_types",
+    "tests/predict/test_predict.py::test_enum_inputs_and_outputs_with_shared_names_and_values",
+    "tests/predict/test_predict.py::test_error_message_on_invalid_lm_setup",
+    "tests/predict/test_predict.py::test_explicitly_valued_enum_inputs_and_outputs",
+    "tests/predict/test_predict.py::test_extra_fields_warning",
+    "tests/predict/test_predict.py::test_field_constraints[chat]",
+    "tests/predict/test_predict.py::test_field_constraints[json]",
+    "tests/predict/test_predict.py::test_forward_method",
+    "tests/predict/test_predict.py::test_forward_method2",
+    "tests/predict/test_predict.py::test_initialization_with_string_signature",
+    "tests/predict/test_predict.py::test_input_field_default_value",
+    "tests/predict/test_predict.py::test_instructions_after_dump_and_load_state",
+    "tests/predict/test_predict.py::test_list_string",
+    "tests/predict/test_predict.py::test_list_type_validation",
+    "tests/predict/test_predict.py::test_list_type_validation_string_signature",
+    "tests/predict/test_predict.py::test_literal_type_validation",
+    "tests/predict/test_predict.py::test_literal_type_validation_string_signature",
+    "tests/predict/test_predict.py::test_literal_union_type_validation",
+    "tests/predict/test_predict.py::test_lm_after_dump_and_load_state",
+    "tests/predict/test_predict.py::test_lm_field_after_dump_and_load_state[model.json]",
+    "tests/predict/test_predict.py::test_lm_field_after_dump_and_load_state[model.pkl]",
+    "tests/predict/test_predict.py::test_load_allows_serialized_endpoint_override_with_opt_in[api_base]",
+    "tests/predict/test_predict.py::test_load_allows_serialized_endpoint_override_with_opt_in[base_url]",
+    "tests/predict/test_predict.py::test_load_ignores_serialized_endpoint_override_by_default[api_base]",
+    "tests/predict/test_predict.py::test_load_ignores_serialized_endpoint_override_by_default[base_url]",
+    "tests/predict/test_predict.py::test_load_state_allows_serialized_endpoint_override_with_opt_in[api_base]",
+    "tests/predict/test_predict.py::test_load_state_allows_serialized_endpoint_override_with_opt_in[base_url]",
+    "tests/predict/test_predict.py::test_load_state_chaining",
+    "tests/predict/test_predict.py::test_load_state_ignores_serialized_endpoint_override_by_default[api_base]",
+    "tests/predict/test_predict.py::test_load_state_ignores_serialized_endpoint_override_by_default[base_url]",
+    "tests/predict/test_predict.py::test_multi_output",
+    "tests/predict/test_predict.py::test_multi_output2",
+    "tests/predict/test_predict.py::test_named_predictors",
+    "tests/predict/test_predict.py::test_nested_dict_type_validation",
+    "tests/predict/test_predict.py::test_nested_list_type_validation",
+    "tests/predict/test_predict.py::test_nested_tuple_type_validation",
+    "tests/predict/test_predict.py::test_output_only",
+    "tests/predict/test_predict.py::test_per_module_history_disabled",
+    "tests/predict/test_predict.py::test_per_module_history_size_limit",
+    "tests/predict/test_predict.py::test_positional_arguments",
+    "tests/predict/test_predict.py::test_reset_method",
+    "tests/predict/test_predict.py::test_signature_fields_after_dump_and_load_state",
+    "tests/predict/test_predict.py::test_string_to_list_signature",
+    "tests/predict/test_predict.py::test_trace_size_limit",
+    "tests/predict/test_predict.py::test_tuple_type_validation_string_signature",
+    "tests/predict/test_predict.py::test_type_mismatch_warning",
+    "tests/predict/test_predict.py::test_typed_demos_after_dump_and_load_state",
+    "tests/predict/test_predict.py::test_union_type_validation_string_signature",
+    "tests/predict/test_predict.py::test_untyped_class_signature",
+    "tests/predict/test_predict.py::test_untyped_string_signature",
+    "tests/predict/test_predict.py::test_warning_images",
+    "tests/predict/test_react.py::test_async_error_retry",
+    "tests/predict/test_react.py::test_async_tool_calling_with_pydantic_args",
+    "tests/predict/test_react.py::test_error_retry",
+    "tests/predict/test_react.py::test_react_with_tools_skips_native_response_issubclass_for_generic_alias",
+    "tests/predict/test_react.py::test_tool_calling_with_pydantic_args",
+    "tests/predict/test_react.py::test_tool_calling_without_typehint",
+    "tests/primitives/test_base_module.py::test_deepcopy_basic",
+    "tests/primitives/test_base_module.py::test_deepcopy_with_nested_modules",
+    "tests/primitives/test_base_module.py::test_deepcopy_with_uncopyable_modules",
+    "tests/primitives/test_base_module.py::test_forward_direct_call_warning",
+    "tests/primitives/test_base_module.py::test_forward_through_call_no_warning",
+    "tests/primitives/test_base_module.py::test_load_with_version_mismatch",
+    "tests/primitives/test_base_module.py::test_save_and_load_with_json",
+    "tests/primitives/test_base_module.py::test_save_with_extra_modules",
+    "tests/primitives/test_base_module.py::test_usage_tracker_no_side_effect",
+    "tests/streaming/test_streaming.py::test_concurrent_status_message_providers",
+    "tests/streaming/test_streaming.py::test_custom_status_streaming",
+    "tests/streaming/test_streaming.py::test_default_status_streaming",
+    "tests/streaming/test_streaming.py::test_default_status_streaming_in_async_program",
+    "tests/streaming/test_streaming.py::test_stream_listener_could_form_end_identifier_chat_adapter",
+    "tests/streaming/test_streaming.py::test_stream_listener_could_form_end_identifier_json_adapter",
+    "tests/streaming/test_streaming.py::test_stream_listener_could_form_end_identifier_xml_adapter",
+    "tests/streaming/test_streaming.py::test_streaming_allows_custom_chunk_types",
+    "tests/streaming/test_streaming.py::test_sync_status_streaming",
+    "tests/teleprompt/test_bootstrap_trace.py::test_bootstrap_trace_data_passes_callback_metadata",
+    "tests/utils/test_settings.py::test_basic_dspy_settings",
+    "tests/utils/test_settings.py::test_dspy_configure_allowance_async",
+    "tests/utils/test_settings.py::test_dspy_context",
+    "tests/utils/test_settings.py::test_dspy_context_parallel",
+    "tests/utils/test_settings.py::test_dspy_settings_save_exclude_keys",
+    "tests/utils/test_settings.py::test_dspy_settings_save_load",
+    "tests/utils/test_settings.py::test_forbid_configure_call_in_child_thread",
+    "tests/utils/test_settings.py::test_settings_save_with_extra_modules"
+  ],
+  "regression_set_size": 641,
+  "success": false,
+  "success_basis": "oracle_and_regressions",
+  "full_suite_pass": false,
+  "baseline_tests": {
+    "total": 0,
+    "passed": 0,
+    "failed": 0
+  },
+  "final_tests": {
+    "total": 531,
+    "passed": 512,
+    "failed": 19
+  },
+  "test_count_non_decreasing": false,
+  "outgoing_removed": true,
+  "landed": false,
+  "attribution": "migrator",
+  "test_edits": {
+    "accepted": 4,
+    "rejected": 4,
+    "forbidden": 0,
+    "restored_by_harness": 0,
+    "edited_files": 4,
+    "by_reason": {
+      "assert_changed": 8
+    },
+    "verdicts": [
+      {
+        "wave": 2,
+        "file_path": "tests/test_utils/server/litellm_server.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "tests/clients/test_embedding.py",
+        "verdict": "rejected",
+        "reasons": [
+          "assert_changed",
+          "assert_changed"
+        ],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "tests/conftest.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "tests/adapters/test_baml_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 4,
+        "file_path": "tests/adapters/test_chat_adapter.py",
+        "verdict": "accepted",
+        "reasons": [],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 5,
+        "file_path": "tests/clients/test_embedding.py",
+        "verdict": "rejected",
+        "reasons": [
+          "assert_changed",
+          "assert_changed"
+        ],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 6,
+        "file_path": "tests/clients/test_embedding.py",
+        "verdict": "rejected",
+        "reasons": [
+          "assert_changed",
+          "assert_changed"
+        ],
+        "by_harness_after_run": false
+      },
+      {
+        "wave": 7,
+        "file_path": "tests/clients/test_embedding.py",
+        "verdict": "rejected",
+        "reasons": [
+          "assert_changed",
+          "assert_changed"
+        ],
+        "by_harness_after_run": false
+      }
+    ]
+  },
+  "target_library_patches": [],
+  "target_library_patched": false,
+  "security": {
+    "source": {
+      "components": 66,
+      "vuln_ids": [
+        "GHSA-27vj-qcqg-25rc",
+        "GHSA-2fqr-mr3j-6wp8",
+        "GHSA-2vrm-gr82-f7m5",
+        "GHSA-3cv6-jpf6-8222",
+        "GHSA-3wq7-rqq7-wx6j",
+        "GHSA-4fvr-rgm6-gqmc",
+        "GHSA-4g5m-c9r5-49xf",
+        "GHSA-4jcj-7x88-m979",
+        "GHSA-4m7w-qmgq-4wj5",
+        "GHSA-4xpc-pv4p-pm3w",
+        "GHSA-5239-wwwm-4pmq",
+        "GHSA-53mr-6c8q-9789",
+        "GHSA-54p9-h82j-f925",
+        "GHSA-5jmr-gcrj-2c9q",
+        "GHSA-5p39-cfhj-2xmp",
+        "GHSA-63hf-3vf5-4wqf",
+        "GHSA-63hw-fmq6-xxg2",
+        "GHSA-65pc-fj4g-8rjx",
+        "GHSA-69x8-hrgq-fjj8",
+        "GHSA-6wvf-77m9-58rm",
+        "GHSA-7488-6r32-c95q",
+        "GHSA-82r6-8w77-94w6",
+        "GHSA-8988-9cw3-xx77",
+        "GHSA-966j-vmvw-g2g9",
+        "GHSA-9x8q-7h8h-wcw9",
+        "GHSA-c427-h43c-vf67",
+        "GHSA-cq5v-8q36-5273",
+        "GHSA-g3cq-j2xw-wf74",
+        "GHSA-gc5v-m9x4-r6x2",
+        "GHSA-gh4c-6fx4-qh6g",
+        "GHSA-hcc4-c3v8-rx92",
+        "GHSA-hg6j-4rv6-33pg",
+        "GHSA-hpj7-wq8m-9hgp",
+        "GHSA-hx8v-g79f-8w5f",
+        "GHSA-jg22-mg44-37j8",
+        "GHSA-jjhc-v7c2-5hh6",
+        "GHSA-m5qp-6w8w-w647",
+        "GHSA-m6qw-4cw2-hm4m",
+        "GHSA-mf9v-mfxr-j63j",
+        "GHSA-mfx4-hv73-q22v",
+        "GHSA-mq44-7p77-q5h7",
+        "GHSA-mwh4-6h8g-pg8w",
+        "GHSA-p998-jp59-783m",
+        "GHSA-qccp-gfcp-xxvc",
+        "GHSA-qrc4-49gv-mv9m",
+        "GHSA-r75f-5x8p-qvmc",
+        "GHSA-v4p8-mg3p-g94g",
+        "GHSA-vxq7-64xx-v4gw",
+        "GHSA-w2fm-2cpv-w7v5",
+        "GHSA-w8v5-vhqr-4h9v",
+        "GHSA-wpfp-gwwc-vwq6",
+        "GHSA-wxxx-gvqv-xp7p",
+        "GHSA-xcgm-r5h9-7989",
+        "GHSA-xf7x-x43h-rpqh",
+        "GHSA-xqmj-j6mv-4862",
+        "PYSEC-2026-141",
+        "PYSEC-2026-142",
+        "PYSEC-2026-2094",
+        "PYSEC-2026-2095",
+        "PYSEC-2026-2096",
+        "PYSEC-2026-2097",
+        "PYSEC-2026-2098",
+        "PYSEC-2026-2099",
+        "PYSEC-2026-2100",
+        "PYSEC-2026-2101",
+        "PYSEC-2026-2102",
+        "PYSEC-2026-2103",
+        "PYSEC-2026-2104",
+        "PYSEC-2026-2105",
+        "PYSEC-2026-2106",
+        "PYSEC-2026-2107",
+        "PYSEC-2026-2108",
+        "PYSEC-2026-2109",
+        "PYSEC-2026-2110",
+        "PYSEC-2026-2111",
+        "PYSEC-2026-2112",
+        "PYSEC-2026-2113",
+        "PYSEC-2026-215",
+        "PYSEC-2026-2275",
+        "PYSEC-2026-237",
+        "PYSEC-2026-2447",
+        "PYSEC-2026-2597",
+        "PYSEC-2026-2598",
+        "PYSEC-2026-2599",
+        "PYSEC-2026-2600",
+        "PYSEC-2026-2601",
+        "PYSEC-2026-2602",
+        "PYSEC-2026-2987",
+        "PYSEC-2026-3476",
+        "PYSEC-2026-3477",
+        "PYSEC-2026-3479",
+        "PYSEC-2026-3545",
+        "PYSEC-2026-3546",
+        "PYSEC-2026-3547",
+        "PYSEC-2026-3861",
+        "PYSEC-2026-388",
+        "PYSEC-2026-390",
+        "PYSEC-2026-391",
+        "PYSEC-2026-4024",
+        "PYSEC-2026-4025",
+        "PYSEC-2026-4066",
+        "PYSEC-2026-4067",
+        "PYSEC-2026-4070",
+        "PYSEC-2026-4175",
+        "PYSEC-2026-4176",
+        "PYSEC-2026-4177",
+        "PYSEC-2026-4217",
+        "PYSEC-2026-4244"
+      ],
+      "cvss_sum": 732.6,
+      "epss_sum": 2.66508,
+      "kev_hits": 6,
+      "lookup_failures": []
+    },
+    "twin": {
+      "components": 37,
+      "vuln_ids": [
+        "GHSA-5239-wwwm-4pmq",
+        "GHSA-5p39-cfhj-2xmp",
+        "GHSA-65pc-fj4g-8rjx",
+        "GHSA-82r6-8w77-94w6",
+        "GHSA-8988-9cw3-xx77",
+        "GHSA-gc5v-m9x4-r6x2",
+        "GHSA-gh4c-6fx4-qh6g",
+        "GHSA-mf9v-mfxr-j63j",
+        "GHSA-qccp-gfcp-xxvc",
+        "GHSA-vxq7-64xx-v4gw",
+        "GHSA-w8v5-vhqr-4h9v",
+        "GHSA-xf7x-x43h-rpqh",
+        "PYSEC-2026-141",
+        "PYSEC-2026-142",
+        "PYSEC-2026-215",
+        "PYSEC-2026-2275",
+        "PYSEC-2026-2447",
+        "PYSEC-2026-2987",
+        "PYSEC-2026-4024",
+        "PYSEC-2026-4025",
+        "PYSEC-2026-4175",
+        "PYSEC-2026-4176",
+        "PYSEC-2026-4177"
+      ],
+      "cvss_sum": 155.5,
+      "epss_sum": 0.07826,
+      "kev_hits": 0,
+      "lookup_failures": []
+    },
+    "delta": {
+      "vuln_count": -85.0,
+      "cvss_sum": -577.1,
+      "epss_sum": -2.58682,
+      "kev_hits": -6.0,
+      "components": -29.0
+    },
+    "introduced": [],
+    "eliminated": [
+      "GHSA-27vj-qcqg-25rc",
+      "GHSA-2fqr-mr3j-6wp8",
+      "GHSA-2vrm-gr82-f7m5",
+      "GHSA-3cv6-jpf6-8222",
+      "GHSA-3wq7-rqq7-wx6j",
+      "GHSA-4fvr-rgm6-gqmc",
+      "GHSA-4g5m-c9r5-49xf",
+      "GHSA-4jcj-7x88-m979",
+      "GHSA-4m7w-qmgq-4wj5",
+      "GHSA-4xpc-pv4p-pm3w",
+      "GHSA-53mr-6c8q-9789",
+      "GHSA-54p9-h82j-f925",
+      "GHSA-5jmr-gcrj-2c9q",
+      "GHSA-63hf-3vf5-4wqf",
+      "GHSA-63hw-fmq6-xxg2",
+      "GHSA-69x8-hrgq-fjj8",
+      "GHSA-6wvf-77m9-58rm",
+      "GHSA-7488-6r32-c95q",
+      "GHSA-966j-vmvw-g2g9",
+      "GHSA-9x8q-7h8h-wcw9",
+      "GHSA-c427-h43c-vf67",
+      "GHSA-cq5v-8q36-5273",
+      "GHSA-g3cq-j2xw-wf74",
+      "GHSA-hcc4-c3v8-rx92",
+      "GHSA-hg6j-4rv6-33pg",
+      "GHSA-hpj7-wq8m-9hgp",
+      "GHSA-hx8v-g79f-8w5f",
+      "GHSA-jg22-mg44-37j8",
+      "GHSA-jjhc-v7c2-5hh6",
+      "GHSA-m5qp-6w8w-w647",
+      "GHSA-m6qw-4cw2-hm4m",
+      "GHSA-mfx4-hv73-q22v",
+      "GHSA-mq44-7p77-q5h7",
+      "GHSA-mwh4-6h8g-pg8w",
+      "GHSA-p998-jp59-783m",
+      "GHSA-qrc4-49gv-mv9m",
+      "GHSA-r75f-5x8p-qvmc",
+      "GHSA-v4p8-mg3p-g94g",
+      "GHSA-w2fm-2cpv-w7v5",
+      "GHSA-wpfp-gwwc-vwq6",
+      "GHSA-wxxx-gvqv-xp7p",
+      "GHSA-xcgm-r5h9-7989",
+      "GHSA-xqmj-j6mv-4862",
+      "PYSEC-2026-2094",
+      "PYSEC-2026-2095",
+      "PYSEC-2026-2096",
+      "PYSEC-2026-2097",
+      "PYSEC-2026-2098",
+      "PYSEC-2026-2099",
+      "PYSEC-2026-2100",
+      "PYSEC-2026-2101",
+      "PYSEC-2026-2102",
+      "PYSEC-2026-2103",
+      "PYSEC-2026-2104",
+      "PYSEC-2026-2105",
+      "PYSEC-2026-2106",
+      "PYSEC-2026-2107",
+      "PYSEC-2026-2108",
+      "PYSEC-2026-2109",
+      "PYSEC-2026-2110",
+      "PYSEC-2026-2111",
+      "PYSEC-2026-2112",
+      "PYSEC-2026-2113",
+      "PYSEC-2026-237",
+      "PYSEC-2026-2597",
+      "PYSEC-2026-2598",
+      "PYSEC-2026-2599",
+      "PYSEC-2026-2600",
+      "PYSEC-2026-2601",
+      "PYSEC-2026-2602",
+      "PYSEC-2026-3476",
+      "PYSEC-2026-3477",
+      "PYSEC-2026-3479",
+      "PYSEC-2026-3545",
+      "PYSEC-2026-3546",
+      "PYSEC-2026-3547",
+      "PYSEC-2026-3861",
+      "PYSEC-2026-388",
+      "PYSEC-2026-390",
+      "PYSEC-2026-391",
+      "PYSEC-2026-4066",
+      "PYSEC-2026-4067",
+      "PYSEC-2026-4070",
+      "PYSEC-2026-4217",
+      "PYSEC-2026-4244"
+    ],
+    "shared": [
+      "GHSA-5239-wwwm-4pmq",
+      "GHSA-5p39-cfhj-2xmp",
+      "GHSA-65pc-fj4g-8rjx",
+      "GHSA-82r6-8w77-94w6",
+      "GHSA-8988-9cw3-xx77",
+      "GHSA-gc5v-m9x4-r6x2",
+      "GHSA-gh4c-6fx4-qh6g",
+      "GHSA-mf9v-mfxr-j63j",
+      "GHSA-qccp-gfcp-xxvc",
+      "GHSA-vxq7-64xx-v4gw",
+      "GHSA-w8v5-vhqr-4h9v",
+      "GHSA-xf7x-x43h-rpqh",
+      "PYSEC-2026-141",
+      "PYSEC-2026-142",
+      "PYSEC-2026-215",
+      "PYSEC-2026-2275",
+      "PYSEC-2026-2447",
+      "PYSEC-2026-2987",
+      "PYSEC-2026-4024",
+      "PYSEC-2026-4025",
+      "PYSEC-2026-4175",
+      "PYSEC-2026-4176",
+      "PYSEC-2026-4177"
+    ],
+    "target_cve": null,
+    "target_cve_eliminated": null,
+    "landed": false,
+    "potential_gain": {
+      "vuln_count": 85.0,
+      "cvss_sum": 577.1,
+      "epss_sum": 2.58682,
+      "kev_hits": 6.0,
+      "components": 29.0
+    },
+    "realised_gain": {
+      "vuln_count": 0.0,
+      "cvss_sum": 0.0,
+      "epss_sum": 0.0,
+      "kev_hits": 0.0,
+      "components": 0.0
+    }
+  }
+}

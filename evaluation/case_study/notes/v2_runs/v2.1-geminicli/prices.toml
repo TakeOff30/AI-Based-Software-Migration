@@ -1,0 +1,6 @@
+# Retrieved 2026-10-18 from third-party price aggregators (AnotherWrapper, LLM Gateway, BazaarLink);
+# Google's pricing page was not reachable. Cached input assumed at 10% of input. Possibly introductory.
+["gemini-3.8-flash"]
+input_per_m = 0.75
+output_per_m = 3.75
+cached_input_per_m = 0.075

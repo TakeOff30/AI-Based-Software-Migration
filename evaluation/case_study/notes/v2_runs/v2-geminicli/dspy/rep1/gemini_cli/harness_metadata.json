@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.63.0",
+  "image_id": "sha256:6a4ea9bf893d5a97b11462d9515b9efbe00b949034d8e74b1259fd57f32bafd1",
+  "baseline_sha": "19d4508b3d084c280605061de9dd915829b72f37",
+  "declared_tools": [
+    "glob",
+    "google_web_search",
+    "grep_search",
+    "list_background_processes",
+    "list_directory",
+    "read_background_output",
+    "read_file",
+    "replace",
+    "run_shell_command",
+    "update_topic",
+    "web_fetch",
+    "write_file"
+  ],
+  "sampling": [
+    {
+      "model": "gemini-3.8-flash",
+      "temperature": 0,
+      "top_p": 0.95,
+      "max_output_tokens": 32768,
+      "requests": 386
+    },
+    {
+      "model": "gemini-3-flash-preview",
+      "temperature": 0,
+      "top_p": 1,
+      "max_output_tokens": null,
+      "requests": 24
+    }
+  ],
+  "policy_sha256": "90b2f5651ffc029967a91e100167d46e0dffa15b0b3c2edc8e83da542cd3e555",
+  "test_runs": 9,
+  "shell_refusals": {
+    "count": 3,
+    "denied_by_policy": 3,
+    "command_substitution": 0,
+    "commands": [
+      "ls -la /opt/case_study 2>&1 || true",
+      "grep -rn \"litellm\" tests/",
+      "git log -S \"batch_completion_models\" -p"
+    ]
+  }
+}

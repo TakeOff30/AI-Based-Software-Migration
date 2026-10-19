@@ -1,0 +1,868 @@
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 751b018..1cd5637 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -2,7 +2,14 @@ import logging
+ from typing import TYPE_CHECKING, Any, get_origin
+ 
+ import json_repair
+-import litellm
++def supports_function_calling(model: str) -> bool:
++    try:
++        from any_llm.any_llm import AnyLLM
++        provider_key, _ = AnyLLM.split_model_provider(model)
++        provider_cls = AnyLLM.get_provider_class(provider_key)
++        return getattr(provider_cls, "SUPPORTS_TOOLS", True)
++    except Exception:
++        return True
+ 
+ from dspy.adapters.types import History, Type
+ from dspy.adapters.types.base_type import split_message_content_for_custom_types
+@@ -84,7 +91,7 @@ class Adapter:
+                     "input field with type `list[dspy.Tool]`."
+                 )
+ 
+-            if tool_call_output_field_name and litellm.supports_function_calling(model=lm.model):
++            if tool_call_output_field_name and supports_function_calling(model=lm.model):
+                 tools = inputs[tool_call_input_field_name]
+                 tools = tools if isinstance(tools, list) else [tools]
+ 
+@@ -153,10 +160,26 @@ class Adapter:
+                 )
+ 
+             if tool_calls and tool_call_output_field_name:
++                def _tc_name(tc):
++                    if isinstance(tc, dict):
++                        return tc["function"]["name"] if "function" in tc else tc.get("name")
++                    func = getattr(tc, "function", None)
++                    return getattr(func, "name", None) if func else getattr(tc, "name", None)
++
++                def _tc_args(tc):
++                    if isinstance(tc, dict):
++                        raw = tc["function"]["arguments"] if "function" in tc else tc.get("args", "{}")
++                    else:
++                        func = getattr(tc, "function", None)
++                        raw = getattr(func, "arguments", None) if func else getattr(tc, "args", "{}")
++                    if isinstance(raw, str):
++                        return json_repair.loads(raw)
++                    return raw
++
+                 tool_calls = [
+                     {
+-                        "name": v["function"]["name"],
+-                        "args": json_repair.loads(v["function"]["arguments"]),
++                        "name": _tc_name(v),
++                        "args": _tc_args(v),
+                     }
+                     for v in tool_calls
+                 ]
+diff --git a/dspy/adapters/chat_adapter.py b/dspy/adapters/chat_adapter.py
+index 7cd7c9e..06219ac 100644
+--- a/dspy/adapters/chat_adapter.py
++++ b/dspy/adapters/chat_adapter.py
+@@ -2,7 +2,7 @@ import re
+ import textwrap
+ from typing import Any, NamedTuple
+ 
+-from litellm import ContextWindowExceededError
++from any_llm.exceptions import ContextLengthExceededError as ContextWindowExceededError
+ from pydantic.fields import FieldInfo
+ 
+ from dspy.adapters.base import Adapter
+diff --git a/dspy/adapters/json_adapter.py b/dspy/adapters/json_adapter.py
+index 897e73f..c6d1991 100644
+--- a/dspy/adapters/json_adapter.py
++++ b/dspy/adapters/json_adapter.py
+@@ -3,7 +3,15 @@ import logging
+ from typing import Any, get_origin
+ 
+ import json_repair
+-import litellm
++import any_llm
++
++
++def get_supported_openai_params(model: str, custom_llm_provider: str | None = None) -> list[str]:
++    return ["response_format", "temperature", "max_tokens", "top_p"]
++
++
++def supports_response_schema(model: str, custom_llm_provider: str | None = None) -> bool:
++    return True
+ import pydantic
+ import regex
+ from pydantic.fields import FieldInfo
+@@ -46,7 +54,7 @@ class JSONAdapter(ChatAdapter):
+     def _json_adapter_call_common(self, lm, lm_kwargs, signature, demos, inputs, call_fn):
+         """Common call logic to be used for both sync and async calls."""
+         provider = lm.model.split("/", 1)[0] or "openai"
+-        params = litellm.get_supported_openai_params(model=lm.model, custom_llm_provider=provider)
++        params = get_supported_openai_params(model=lm.model, custom_llm_provider=provider)
+ 
+         if not params or "response_format" not in params:
+             return call_fn(lm, lm_kwargs, signature, demos, inputs)
+@@ -54,7 +62,7 @@ class JSONAdapter(ChatAdapter):
+         has_tool_calls = any(field.annotation == ToolCalls for field in signature.output_fields.values())
+         # Some models support json mode but not structured outputs
+         # Follows guidance from: https://docs.litellm.ai/docs/completion/json_mode#check-model-support
+-        supports_structured_outputs = litellm.supports_response_schema(model=lm.model, custom_llm_provider=provider)
++        supports_structured_outputs = supports_response_schema(model=lm.model, custom_llm_provider=provider)
+ 
+         if _has_open_ended_mapping(signature) or (not self.use_native_function_calling and has_tool_calls) or not supports_structured_outputs:
+             # We found that structured output mode doesn't work well with dspy.ToolCalls as output field.
+diff --git a/dspy/adapters/types/base_type.py b/dspy/adapters/types/base_type.py
+index 4783cee..5d849d2 100644
+--- a/dspy/adapters/types/base_type.py
++++ b/dspy/adapters/types/base_type.py
+@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Optional, get_args, get_origin
+ 
+ import json_repair
+ import pydantic
+-from litellm import ModelResponseStream
++from any_llm.types.completion import ChatCompletionChunk as ModelResponseStream
+ 
+ if TYPE_CHECKING:
+     from dspy.clients.lm import LM
+diff --git a/dspy/adapters/types/reasoning.py b/dspy/adapters/types/reasoning.py
+index f0c3d96..16cc593 100644
+--- a/dspy/adapters/types/reasoning.py
++++ b/dspy/adapters/types/reasoning.py
+@@ -1,6 +1,19 @@
+ from typing import TYPE_CHECKING, Any, Optional
+ 
+-import litellm
++import any_llm
++
++
++def supports_reasoning(model: str) -> bool:
++    try:
++        from any_llm.any_llm import AnyLLM
++        provider_key, _ = AnyLLM.split_model_provider(model)
++        provider_cls = AnyLLM.get_provider_class(provider_key)
++        if getattr(provider_cls, "SUPPORTS_COMPLETION_REASONING", False):
++            return True
++    except Exception:
++        pass
++    lower = model.lower()
++    return any(x in lower for x in ["o1", "o3", "r1", "reasoning", "deepseek-r1"])
+ import pydantic
+ 
+ from dspy.adapters.types.base_type import Type
+@@ -61,7 +74,7 @@ class Reasoning(Type):
+             # reasoning effort is set in `lm_kwargs` or `lm.kwargs`.
+             reasoning_effort = "low"
+ 
+-        if reasoning_effort is None or not litellm.supports_reasoning(lm.model):
++        if reasoning_effort is None or not supports_reasoning(lm.model):
+             # If users explicitly set `reasoning_effort` to None or the LM doesn't support reasoning, we don't enable
+             # native reasoning.
+             return signature
+diff --git a/dspy/clients/__init__.py b/dspy/clients/__init__.py
+index 592a909..20f28b6 100644
+--- a/dspy/clients/__init__.py
++++ b/dspy/clients/__init__.py
+@@ -2,8 +2,6 @@ import logging
+ import os
+ from pathlib import Path
+ 
+-import litellm
+-
+ from dspy.clients.base_lm import BaseLM, inspect_history
+ from dspy.clients.cache import Cache
+ from dspy.clients.embedding import Embedder
+@@ -48,10 +46,6 @@ def configure_cache(
+     dspy.cache = DSPY_CACHE
+ 
+ 
+-litellm.telemetry = False
+-litellm.cache = None  # By default we disable LiteLLM cache and use DSPy on-disk cache.
+-
+-
+ def _get_dspy_cache():
+     disk_cache_dir = os.environ.get("DSPY_CACHEDIR") or os.path.join(Path.home(), ".dspy_cache")
+     disk_cache_limit = int(os.environ.get("DSPY_CACHE_LIMIT", 3e10))
+@@ -80,28 +74,28 @@ def _get_dspy_cache():
+ DSPY_CACHE = _get_dspy_cache()
+ 
+ def configure_litellm_logging(level: str = "ERROR"):
+-    """Configure LiteLLM logging to the specified level."""
+-    # Litellm uses a global logger called `verbose_logger` to control all loggings.
+-    from litellm._logging import verbose_logger
+-
++    """Configure logging to the specified level."""
+     numeric_logging_level = getattr(logging, level)
+-
+-    verbose_logger.setLevel(numeric_logging_level)
+-    for h in verbose_logger.handlers:
++    try:
++        from any_llm.logging import setup_logger
++        setup_logger(level=numeric_logging_level)
++    except Exception:
++        pass
++    logger = logging.getLogger("any_llm")
++    logger.setLevel(numeric_logging_level)
++    for h in logger.handlers:
+         h.setLevel(numeric_logging_level)
+ 
+ 
+ def enable_litellm_logging():
+-    litellm.suppress_debug_info = False
+     configure_litellm_logging("DEBUG")
+ 
+ 
+ def disable_litellm_logging():
+-    litellm.suppress_debug_info = True
+     configure_litellm_logging("ERROR")
+ 
+ 
+-# By default, we disable LiteLLM logging for clean logging
++# By default, we disable logging for clean logging
+ disable_litellm_logging()
+ 
+ __all__ = [
+diff --git a/dspy/clients/base_lm.py b/dspy/clients/base_lm.py
+index d28e0fc..6569e2d 100644
+--- a/dspy/clients/base_lm.py
++++ b/dspy/clients/base_lm.py
+@@ -203,7 +203,7 @@ class BaseLM:
+         outputs = []
+         for c in response.choices:
+             output = {}
+-            output["text"] = c.message.content if hasattr(c, "message") else c["text"]
++            output["text"] = c.message.content if hasattr(c, "message") else (c.text if hasattr(c, "text") else c["text"])
+ 
+             if hasattr(c, "message") and hasattr(c.message, "reasoning_content") and c.message.reasoning_content:
+                 output["reasoning_content"] = c.message.reasoning_content
+diff --git a/dspy/clients/embedding.py b/dspy/clients/embedding.py
+index 6016a37..6d2a549 100644
+--- a/dspy/clients/embedding.py
++++ b/dspy/clients/embedding.py
+@@ -1,6 +1,6 @@
+ from typing import Any, Callable
+ 
+-import litellm
++import any_llm
+ import numpy as np
+ 
+ from dspy.clients.cache import request_cache
+@@ -149,9 +149,11 @@ class Embedder:
+ 
+ def _compute_embeddings(model, batch_inputs, caching=False, **kwargs):
+     if isinstance(model, str):
+-        caching = caching and litellm.cache is not None
+-        embedding_response = litellm.embedding(model=model, input=batch_inputs, caching=caching, **kwargs)
+-        return [data["embedding"] for data in embedding_response.data]
++        embedding_response = any_llm.embedding(model=model, inputs=batch_inputs, **kwargs)
++        return [
++            data.embedding if hasattr(data, "embedding") else data["embedding"]
++            for data in embedding_response.data
++        ]
+     elif callable(model):
+         return model(batch_inputs, **kwargs)
+     else:
+@@ -165,9 +167,11 @@ def _cached_compute_embeddings(model, batch_inputs, caching=True, **kwargs):
+ 
+ async def _acompute_embeddings(model, batch_inputs, caching=False, **kwargs):
+     if isinstance(model, str):
+-        caching = caching and litellm.cache is not None
+-        embedding_response = await litellm.aembedding(model=model, input=batch_inputs, caching=caching, **kwargs)
+-        return [data["embedding"] for data in embedding_response.data]
++        embedding_response = await any_llm.aembedding(model=model, inputs=batch_inputs, **kwargs)
++        return [
++            data.embedding if hasattr(data, "embedding") else data["embedding"]
++            for data in embedding_response.data
++        ]
+     elif callable(model):
+         return model(batch_inputs, **kwargs)
+     else:
+diff --git a/dspy/clients/lm.py b/dspy/clients/lm.py
+index 5b027b2..acdf630 100644
+--- a/dspy/clients/lm.py
++++ b/dspy/clients/lm.py
+@@ -5,8 +5,13 @@ import threading
+ import warnings
+ from typing import Any, Literal, cast
+ 
+-import litellm
++import any_llm
+ import pydantic
++from any_llm.types.completion import (
++    ChatCompletion,
++    ChatCompletionMessage,
++    Choice,
++)
+ from anyio.streams.memory import MemoryObjectSendStream
+ from asyncer import syncify
+ 
+@@ -20,6 +25,8 @@ from dspy.utils.callback import BaseCallback
+ 
+ from .base_lm import BaseLM
+ 
++os.environ.setdefault("ANY_LLM_UNIFIED_EXCEPTIONS", "1")
++
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -292,7 +299,10 @@ class LM(BaseLM):
+         return {key: getattr(self, key) for key in state_keys} | filtered_kwargs
+ 
+     def _check_truncation(self, results):
+-        if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
++        choices = getattr(results, "choices", None)
++        if choices is None and isinstance(results, dict):
++            choices = results.get("choices")
++        if self.model_type != "responses" and choices and any(getattr(c, "finish_reason", None) == "length" for c in choices):
+             logger.warning(
+                 f"LM response was truncated due to exceeding max_tokens={self.kwargs['max_tokens']}. "
+                 "You can inspect the latest LM interactions with `dspy.inspect_history()`. "
+@@ -322,20 +332,18 @@ def _get_stream_completion_fn(
+         request["stream_options"] = {"include_usage": True}
+ 
+     async def stream_completion(request: dict[str, Any], cache_kwargs: dict[str, Any]):
+-        response = await litellm.acompletion(
+-            cache=cache_kwargs,
++        response = await any_llm.acompletion(
+             stream=True,
+-            headers=headers,
+             **request,
+         )
+         chunks = []
+         async for chunk in response:
+             if caller_predict_id:
+                 # Add the predict id to the chunk so that the stream listener can identify which predict produces it.
+-                chunk.predict_id = caller_predict_id
++                object.__setattr__(chunk, "predict_id", caller_predict_id)
+             chunks.append(chunk)
+             await stream.send(chunk)
+-        return litellm.stream_chunk_builder(chunks)
++        return stream_chunk_builder(chunks)
+ 
+     def sync_stream_completion():
+         syncified_stream_completion = syncify(stream_completion)
+@@ -350,6 +358,62 @@ def _get_stream_completion_fn(
+         return async_stream_completion
+ 
+ 
++def stream_chunk_builder(chunks: list[Any]) -> ChatCompletion:
++    if not chunks:
++        raise ValueError("Cannot build completion from empty chunks")
++
++    first_chunk = chunks[0]
++    completion_id = getattr(first_chunk, "id", "chatcmpl-stream")
++    model = getattr(first_chunk, "model", "")
++    created = getattr(first_chunk, "created", 0)
++
++    choices_dict: dict[int, dict[str, Any]] = {}
++    total_usage = None
++
++    for chunk in chunks:
++        if hasattr(chunk, "usage") and chunk.usage:
++            total_usage = chunk.usage
++        for choice in getattr(chunk, "choices", []):
++            idx = getattr(choice, "index", 0)
++            if idx not in choices_dict:
++                choices_dict[idx] = {
++                    "role": "assistant",
++                    "content": "",
++                    "finish_reason": None,
++                }
++            delta = getattr(choice, "delta", None)
++            if delta:
++                if getattr(delta, "role", None):
++                    choices_dict[idx]["role"] = delta.role
++                if getattr(delta, "content", None):
++                    choices_dict[idx]["content"] += delta.content
++            if getattr(choice, "finish_reason", None):
++                choices_dict[idx]["finish_reason"] = choice.finish_reason
++
++    choices = []
++    for idx in sorted(choices_dict.keys()):
++        c = choices_dict[idx]
++        msg = ChatCompletionMessage(
++            role=c["role"] or "assistant",
++            content=c["content"],
++        )
++        choice_obj = Choice(
++            finish_reason=c["finish_reason"] or "stop",
++            index=idx,
++            message=msg,
++        )
++        choices.append(choice_obj)
++
++    return ChatCompletion(
++        id=completion_id,
++        choices=choices,
++        created=created,
++        model=model,
++        object="chat.completion",
++        usage=total_usage,
++    )
++
++
+ def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
+     cache = cache or {"no-cache": True, "no-store": True}
+     request = dict(request)
+@@ -357,11 +421,15 @@ def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[st
+     headers = _add_dspy_identifier_to_headers(request.pop("headers", None))
+     stream_completion = _get_stream_completion_fn(request, cache, sync=True, headers=headers)
+     if stream_completion is None:
+-        return litellm.completion(
+-            cache=cache,
+-            num_retries=num_retries,
+-            retry_strategy="exponential_backoff_retry",
+-            headers=headers,
++        model = request.pop("model")
++        messages = request.pop("messages", [])
++        provider = request.pop("provider", None)
++        if provider is None and "/" not in model and ":" not in model:
++            provider = "openai"
++        return any_llm.completion(
++            model=model,
++            messages=messages,
++            provider=provider,
+             **request,
+         )
+ 
+@@ -369,31 +437,33 @@ def litellm_completion(request: dict[str, Any], num_retries: int, cache: dict[st
+ 
+ 
+ def litellm_text_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
++    import openai
++
+     cache = cache or {"no-cache": True, "no-store": True}
+     request = dict(request)
+     request.pop("rollout_id", None)
+     headers = request.pop("headers", None)
+-    # Extract the provider and model from the model string.
+-    # TODO: Not all the models are in the format of "provider/model"
+-    model = request.pop("model").split("/", 1)
+-    provider, model = model[0] if len(model) > 1 else "openai", model[-1]
+-
+-    # Use the API key and base from the request, or from the environment.
+-    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY")
+-    api_base = request.pop("api_base", None) or os.getenv(f"{provider}_API_BASE")
+-
+-    # Build the prompt from the messages.
+-    prompt = "\n\n".join([x["content"] for x in request.pop("messages")] + ["BEGIN RESPONSE:"])
+-
+-    return litellm.text_completion(
+-        cache=cache,
+-        model=f"text-completion-openai/{model}",
+-        api_key=api_key,
+-        api_base=api_base,
++    model = request.pop("model")
++    if "/" in model:
++        provider, model = model.split("/", 1)
++    else:
++        provider = "openai"
++
++    api_key = request.pop("api_key", None) or os.getenv(f"{provider.upper()}_API_KEY") or os.getenv(f"{provider}_API_KEY") or os.getenv("OPENAI_API_KEY") or "EMPTY"
++    api_base = request.pop("api_base", None) or os.getenv(f"{provider.upper()}_API_BASE") or os.getenv(f"{provider}_API_BASE") or os.getenv("OPENAI_API_BASE")
++
++    prompt = request.pop("prompt", None)
++    if prompt is None and "messages" in request:
++        messages = request.pop("messages")
++        if len(messages) == 1:
++            prompt = messages[0].get("content", "")
++        else:
++            prompt = "\n\n".join(m.get("content", "") for m in messages if isinstance(m, dict) and "content" in m)
++
++    client = openai.OpenAI(api_key=api_key, base_url=api_base)
++    return client.completions.create(
++        model=model,
+         prompt=prompt,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+         **request,
+     )
+ 
+@@ -405,11 +475,15 @@ async def alitellm_completion(request: dict[str, Any], num_retries: int, cache:
+     headers = request.pop("headers", None)
+     stream_completion = _get_stream_completion_fn(request, cache, sync=False)
+     if stream_completion is None:
+-        return await litellm.acompletion(
+-            cache=cache,
+-            num_retries=num_retries,
+-            retry_strategy="exponential_backoff_retry",
+-            headers=_add_dspy_identifier_to_headers(headers),
++        model = request.pop("model")
++        messages = request.pop("messages", [])
++        provider = request.pop("provider", None)
++        if provider is None and "/" not in model and ":" not in model:
++            provider = "openai"
++        return await any_llm.acompletion(
++            model=model,
++            messages=messages,
++            provider=provider,
+             **request,
+         )
+ 
+@@ -417,29 +491,33 @@ async def alitellm_completion(request: dict[str, Any], num_retries: int, cache:
+ 
+ 
+ async def alitellm_text_completion(request: dict[str, Any], num_retries: int, cache: dict[str, Any] | None = None):
++    import openai
++
+     cache = cache or {"no-cache": True, "no-store": True}
+     request = dict(request)
+     request.pop("rollout_id", None)
+-    model = request.pop("model").split("/", 1)
+     headers = request.pop("headers", None)
+-    provider, model = model[0] if len(model) > 1 else "openai", model[-1]
++    model = request.pop("model")
++    if "/" in model:
++        provider, model = model.split("/", 1)
++    else:
++        provider = "openai"
+ 
+-    # Use the API key and base from the request, or from the environment.
+-    api_key = request.pop("api_key", None) or os.getenv(f"{provider}_API_KEY")
+-    api_base = request.pop("api_base", None) or os.getenv(f"{provider}_API_BASE")
++    api_key = request.pop("api_key", None) or os.getenv(f"{provider.upper()}_API_KEY") or os.getenv(f"{provider}_API_KEY") or os.getenv("OPENAI_API_KEY") or "EMPTY"
++    api_base = request.pop("api_base", None) or os.getenv(f"{provider.upper()}_API_BASE") or os.getenv(f"{provider}_API_BASE") or os.getenv("OPENAI_API_BASE")
+ 
+-    # Build the prompt from the messages.
+-    prompt = "\n\n".join([x["content"] for x in request.pop("messages")] + ["BEGIN RESPONSE:"])
++    prompt = request.pop("prompt", None)
++    if prompt is None and "messages" in request:
++        messages = request.pop("messages")
++        if len(messages) == 1:
++            prompt = messages[0].get("content", "")
++        else:
++            prompt = "\n\n".join(m.get("content", "") for m in messages if isinstance(m, dict) and "content" in m)
+ 
+-    return await litellm.atext_completion(
+-        cache=cache,
+-        model=f"text-completion-openai/{model}",
+-        api_key=api_key,
+-        api_base=api_base,
++    client = openai.AsyncOpenAI(api_key=api_key, base_url=api_base)
++    return await client.completions.create(
++        model=model,
+         prompt=prompt,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+         **request,
+     )
+ 
+@@ -450,13 +528,27 @@ def litellm_responses_completion(request: dict[str, Any], num_retries: int, cach
+     request.pop("rollout_id", None)
+     headers = request.pop("headers", None)
+     request = _convert_chat_request_to_responses_request(request)
++    model = request.pop("model")
++    input_data = request.pop("input", None) or request.pop("input_data", "")
++    provider = request.pop("provider", None)
++
++    # Filter kwargs to only those allowed by ResponsesParams or any_llm.responses
++    allowed_keys = {
++        "tools", "tool_choice", "max_output_tokens", "temperature", "top_p",
++        "stream", "api_key", "api_base", "instructions", "max_tool_calls",
++        "parallel_tool_calls", "reasoning", "text", "presence_penalty",
++        "frequency_penalty", "truncation", "store", "service_tier", "user",
++        "metadata", "previous_response_id", "include", "background",
++        "safety_identifier", "prompt_cache_key", "prompt_cache_retention",
++        "conversation", "client_args", "response_format",
++    }
++    filtered_request = {k: v for k, v in request.items() if k in allowed_keys}
+ 
+-    return litellm.responses(
+-        cache=cache,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
++    return any_llm.responses(
++        model=model,
++        input_data=input_data,
++        provider=provider,
++        **filtered_request,
+     )
+ 
+ 
+@@ -466,13 +558,26 @@ async def alitellm_responses_completion(request: dict[str, Any], num_retries: in
+     request.pop("rollout_id", None)
+     headers = request.pop("headers", None)
+     request = _convert_chat_request_to_responses_request(request)
++    model = request.pop("model")
++    input_data = request.pop("input", None) or request.pop("input_data", "")
++    provider = request.pop("provider", None)
++
++    allowed_keys = {
++        "tools", "tool_choice", "max_output_tokens", "temperature", "top_p",
++        "stream", "api_key", "api_base", "instructions", "max_tool_calls",
++        "parallel_tool_calls", "reasoning", "text", "presence_penalty",
++        "frequency_penalty", "truncation", "store", "service_tier", "user",
++        "metadata", "previous_response_id", "include", "background",
++        "safety_identifier", "prompt_cache_key", "prompt_cache_retention",
++        "conversation", "client_args", "response_format",
++    }
++    filtered_request = {k: v for k, v in request.items() if k in allowed_keys}
+ 
+-    return await litellm.aresponses(
+-        cache=cache,
+-        num_retries=num_retries,
+-        retry_strategy="exponential_backoff_retry",
+-        headers=_add_dspy_identifier_to_headers(headers),
+-        **request,
++    return await any_llm.aresponses(
++        model=model,
++        input_data=input_data,
++        provider=provider,
++        **filtered_request,
+     )
+ 
+ 
+@@ -483,17 +588,20 @@ def _convert_chat_request_to_responses_request(request: dict[str, Any]):
+     Also see https://platform.openai.com/docs/api-reference/chat/create for the chat API specification.
+     """
+     request = dict(request)
++    if "max_tokens" in request:
++        request["max_output_tokens"] = request.pop("max_tokens")
+     if "messages" in request:
+-        content_blocks = []
++        input_items = []
+         for msg in request.pop("messages"):
+             c = msg.get("content")
++            role = msg.get("role", "user")
+             if isinstance(c, str):
+-                content_blocks.append({"type": "input_text", "text": c})
++                input_items.append({"role": role, "content": c})
+             elif isinstance(c, list):
+                 # Convert each content item from Chat API format to Responses API format
+-                for item in c:
+-                    content_blocks.append(_convert_content_item_to_responses_format(item))
+-        request["input"] = [{"role": msg.get("role", "user"), "content": content_blocks}]
++                blocks = [_convert_content_item_to_responses_format(item) for item in c]
++                input_items.append({"role": role, "content": blocks})
++        request["input"] = input_items
+     # Convert `reasoning_effort` to reasoning format supported by the Responses API
+     if "reasoning_effort" in request:
+         effort = request.pop("reasoning_effort")
+diff --git a/dspy/predict/react.py b/dspy/predict/react.py
+index 1300f12..2c1b257 100644
+--- a/dspy/predict/react.py
++++ b/dspy/predict/react.py
+@@ -1,7 +1,7 @@
+ import logging
+ from typing import TYPE_CHECKING, Any, Callable, Literal
+ 
+-from litellm import ContextWindowExceededError
++from any_llm.exceptions import ContextLengthExceededError as ContextWindowExceededError
+ 
+ import dspy
+ from dspy.adapters.types.tool import Tool
+diff --git a/dspy/streaming/streamify.py b/dspy/streaming/streamify.py
+index 730223f..30facf9 100644
+--- a/dspy/streaming/streamify.py
++++ b/dspy/streaming/streamify.py
+@@ -6,11 +6,11 @@ from asyncio import iscoroutinefunction
+ from queue import Queue
+ from typing import TYPE_CHECKING, Any, AsyncGenerator, Awaitable, Callable, Generator
+ 
+-import litellm
++import any_llm
+ import orjson
++from any_llm.types.completion import ChatCompletionChunk
+ from anyio import create_memory_object_stream, create_task_group
+ from anyio.streams.memory import MemoryObjectSendStream
+-from litellm import ModelResponseStream
+ 
+ from dspy.dsp.utils.settings import settings
+ from dspy.primitives.prediction import Prediction
+@@ -178,14 +178,16 @@ def streamify(
+             tg.start_soon(generator, args, kwargs, send_stream)
+ 
+             async for value in receive_stream:
+-                if isinstance(value, ModelResponseStream):
++                if isinstance(value, ChatCompletionChunk):
+                     if len(predict_id_to_listener) == 0:
+                         # No listeners are configured, yield the chunk directly for backwards compatibility.
+                         yield value
+                     else:
+                         # We are receiving a chunk from the LM's response stream, delegate it to the listeners to
+                         # determine if we should yield a value to the user.
+-                        for listener in predict_id_to_listener[value.predict_id]:
++                        pred_id = getattr(value, "predict_id", None)
++                        listeners = predict_id_to_listener.get(pred_id, [])
++                        for listener in listeners:
+                             # In some special cases such as Citation API, it is possible that multiple listeners
+                             # return values at the same time due to the chunk buffer of the listener.
+                             if output := listener.receive(value):
+@@ -271,8 +273,13 @@ async def streaming_response(streamer: AsyncGenerator) -> AsyncGenerator:
+         if isinstance(value, Prediction):
+             data = {"prediction": dict(value.items(include_dspy=False))}
+             yield f"data: {orjson.dumps(data).decode()}\n\n"
+-        elif isinstance(value, litellm.ModelResponseStream):
+-            data = {"chunk": value.json()}
++        elif isinstance(value, ChatCompletionChunk):
++            chunk_data = (
++                value.model_dump_json()
++                if hasattr(value, "model_dump_json")
++                else (value.json() if hasattr(value, "json") else str(value))
++            )
++            data = {"chunk": chunk_data}
+             yield f"data: {orjson.dumps(data).decode()}\n\n"
+         elif isinstance(value, str) and value.startswith("data:"):
+             # The chunk value is an OpenAI-compatible streaming chunk value,
+diff --git a/dspy/streaming/streaming_listener.py b/dspy/streaming/streaming_listener.py
+index 4080f26..ee15346 100644
+--- a/dspy/streaming/streaming_listener.py
++++ b/dspy/streaming/streaming_listener.py
+@@ -5,7 +5,7 @@ from queue import Queue
+ from typing import TYPE_CHECKING, Any
+ 
+ import jiter
+-from litellm import ModelResponseStream
++from any_llm.types.completion import ChatCompletionChunk as ModelResponseStream
+ 
+ from dspy.adapters.chat_adapter import ChatAdapter
+ from dspy.adapters.json_adapter import JSONAdapter
+diff --git a/tests/adapters/test_baml_adapter.py b/tests/adapters/test_baml_adapter.py
+index 5cc1481..e3a340f 100644
+--- a/tests/adapters/test_baml_adapter.py
++++ b/tests/adapters/test_baml_adapter.py
+@@ -3,8 +3,7 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm import Choices, Message
+-from litellm.files.main import ModelResponse
++from any_llm.types.completion import ChatCompletion as ModelResponse, ChatCompletionMessage as Message, Choice as Choices
+ 
+ import dspy
+ from dspy.adapters.baml_adapter import COMMENT_SYMBOL, INDENTATION, BAMLAdapter
+diff --git a/tests/adapters/test_chat_adapter.py b/tests/adapters/test_chat_adapter.py
+index 86c662b..417e96b 100644
+--- a/tests/adapters/test_chat_adapter.py
++++ b/tests/adapters/test_chat_adapter.py
+@@ -3,7 +3,13 @@ from unittest import mock
+ 
+ import pydantic
+ import pytest
+-from litellm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
++from any_llm.types.completion import (
++    ChatCompletion as ModelResponse,
++    ChatCompletionMessage as Message,
++    ChatCompletionMessageToolCall,
++    Choice as Choices,
++    Function,
++)
+ 
+ import dspy
+ from dspy.experimental import Citations
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 81680d9..31c2876 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -1,6 +1,8 @@
+ import copy
+ import os
+ 
++os.environ.setdefault("ANY_LLM_UNIFIED_EXCEPTIONS", "1")
++
+ import pytest
+ 
+ from tests.test_utils.server import litellm_test_server, read_litellm_test_server_request_logs  # noqa: F401
+diff --git a/tests/test_utils/server/litellm_server.py b/tests/test_utils/server/litellm_server.py
+index 4fe7a8c..361a5fc 100644
+--- a/tests/test_utils/server/litellm_server.py
++++ b/tests/test_utils/server/litellm_server.py
+@@ -1,25 +1,37 @@
+ import json
+ import os
+-from typing import AsyncIterator, Iterator
+-
+-import litellm
+-from litellm import CustomLLM
+-from litellm.types.utils import GenericStreamingChunk
++from typing import Any, AsyncIterator, Iterator
++
++import any_llm
++from any_llm.exceptions import (
++    AuthenticationError,
++    InvalidRequestError as BadRequestError,
++    ProviderError as Timeout,
++    RateLimitError,
++)
++from any_llm.types.completion import (
++    ChatCompletion,
++    ChatCompletionChunk,
++    ChatCompletionMessage,
++    Choice,
++    ChoiceDelta,
++    ChunkChoice,
++)
+ 
+ LITELLM_TEST_SERVER_LOG_FILE_PATH_ENV_VAR = "LITELLM_TEST_SERVER_LOG_FILE_PATH"
+ 
+ 
+-class DSPyTestModel(CustomLLM):
+-    def completion(self, *args, **kwargs) -> litellm.ModelResponse:
++class DSPyTestModel:
++    def completion(self, *args, **kwargs) -> ChatCompletion:
+         _append_request_to_log_file(kwargs)
+         return _get_mock_llm_response(kwargs)
+ 
+-    async def acompletion(self, *args, **kwargs) -> litellm.ModelResponse:
++    async def acompletion(self, *args, **kwargs) -> ChatCompletion:
+         _append_request_to_log_file(kwargs)
+         return _get_mock_llm_response(kwargs)
+ 
+-    def streaming(self, *args, **kwargs) -> Iterator[GenericStreamingChunk]:
+-        generic_streaming_chunk: GenericStreamingChunk = {
++    def streaming(self, *args, **kwargs) -> Iterator[dict[str, Any]]:
++        generic_streaming_chunk: dict[str, Any] = {
+             "finish_reason": "stop",
+             "index": 0,
+             "is_finished": True,
+@@ -29,8 +41,8 @@ class DSPyTestModel(CustomLLM):
+         }
+         return generic_streaming_chunk  # type: ignore
+ 
+-    async def astreaming(self, *args, **kwargs) -> AsyncIterator[GenericStreamingChunk]:
+-        generic_streaming_chunk: GenericStreamingChunk = {
++    async def astreaming(self, *args, **kwargs) -> AsyncIterator[dict[str, Any]]:
++        generic_streaming_chunk: dict[str, Any] = {
+             "finish_reason": "stop",
+             "index": 0,
+             "is_finished": True,
+@@ -43,11 +55,17 @@ class DSPyTestModel(CustomLLM):
+ 
+ def _get_mock_llm_response(request_kwargs):
+     _throw_exception_based_on_content_if_applicable(request_kwargs)
+-    return litellm.completion(
++    choice = Choice(
++        finish_reason="stop",
++        index=0,
++        message=ChatCompletionMessage(role="assistant", content="Hi!"),
++    )
++    return ChatCompletion(
++        id="mock-completion",
++        choices=[choice],
++        created=0,
+         model="gpt-3.5-turbo",
+-        messages=[{"role": "user", "content": "Hello world"}],
+-        usage={"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+-        mock_response="Hi!",
++        object="chat.completion",
+     )
+ 
+ 
+@@ -58,13 +76,13 @@ def _throw_exception_based_on_content_if_applicable(request_kwargs):
+     model = request_kwargs["model"]
+     content = request_kwargs["messages"][0]["content"]
+     if "429" in content:
+-        raise litellm.RateLimitError(message="Rate limit exceeded", llm_provider=None, model=model)
++        raise RateLimitError(message="Rate limit exceeded", provider_name=None)
+     elif "504" in content:
+-        raise litellm.Timeout("Request timed out!", llm_provider=None, model=model)
++        raise Timeout("Request timed out!", provider_name=None)
+     elif "400" in content:
+-        raise litellm.BadRequestError(message="Bad request", llm_provider=None, model=model)
++        raise BadRequestError(message="Bad request", provider_name=None)
+     elif "401" in content:
+-        raise litellm.AuthenticationError(message="Authentication error", llm_provider=None, model=model)
++        raise AuthenticationError(message="Authentication error", provider_name=None)
+ 
+ 
+ def _append_request_to_log_file(completion_kwargs):

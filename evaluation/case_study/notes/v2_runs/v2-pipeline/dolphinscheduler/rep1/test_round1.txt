@@ -1,0 +1,93 @@
+[ERROR] COMPILATION ERROR : 
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[19,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[20,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[21,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[22,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[222,17] cannot find symbol
+  symbol:   class JSONObject
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[230,17] cannot find symbol
+  symbol:   class JSONArray
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[57,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[87,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[108,14] cannot find symbol
+  symbol:   variable JSONArray
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[176,41] cannot find symbol
+  symbol:   class TypeReference
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[176,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[201,41] cannot find symbol
+  symbol:   class TypeReference
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[201,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[216,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[224,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[232,14] cannot find symbol
+  symbol:   variable JSON
+  location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.3:compile (default-compile) on project dolphinscheduler-common: Compilation failure: Compilation failure: 
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[19,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[20,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[21,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[22,28] package com.alibaba.fastjson does not exist
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[222,17] cannot find symbol
+[ERROR]   symbol:   class JSONObject
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[230,17] cannot find symbol
+[ERROR]   symbol:   class JSONArray
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[57,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[87,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[108,14] cannot find symbol
+[ERROR]   symbol:   variable JSONArray
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[176,41] cannot find symbol
+[ERROR]   symbol:   class TypeReference
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[176,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[201,41] cannot find symbol
+[ERROR]   symbol:   class TypeReference
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[201,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[216,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[224,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] /app/dolphinscheduler-common/src/main/java/org/apache/dolphinscheduler/common/utils/JSONUtils.java:[232,14] cannot find symbol
+[ERROR]   symbol:   variable JSON
+[ERROR]   location: class org.apache.dolphinscheduler.common.utils.JSONUtils
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :dolphinscheduler-common
+Tests run: 0, Failures: 0, Errors: 1, Skipped: 0

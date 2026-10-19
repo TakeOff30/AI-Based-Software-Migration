@@ -1,0 +1,291 @@
+..F............FF....                                                                                                                                                                                                                              [100%]
+======================================================================================================================== FAILURES ========================================================================================================================
+______________________________________________________________________________________________ test_text_model_sends_one_prompt_to_the_completions_endpoint ______________________________________________________________________________________________
+test_http_oracle.py:70: in test_text_model_sends_one_prompt_to_the_completions_endpoint
+    assert request.body["prompt"].endswith("BEGIN RESPONSE:")
+E   AssertionError: assert False
+E    +  where False = <built-in method endswith of str object at 0xffff78003c40>('BEGIN RESPONSE:')
+E    +    where <built-in method endswith of str object at 0xffff78003c40> = 'Your input fields are:\n1. `question` (str):\nYour output fields are:\n1. `answer` (str):\nAll interactions will be s...put fields, starting with the field `[[ ## answer ## ]]`, and then ending with the marker for `[[ ## completed ## ]]`.'.endswith
+_________________________________________________________________________________________ test_stream_listener_yields_the_answer_field_and_the_final_prediction __________________________________________________________________________________________
+  + Exception Group Traceback (most recent call last):
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 243, in test_stream_listener_yields_the_answer_field_and_the_final_prediction
+  |     values = asyncio.run(collect())
+  |              ^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 195, in run
+  |     return runner.run(main)
+  |            ^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 118, in run
+  |     return self._loop.run_until_complete(task)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+  |     return future.result()
+  |            ^^^^^^^^^^^^^^^
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 241, in collect
+  |     return [value async for value in program(question="Capital of France?")]
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/app/dspy/streaming/streamify.py", line 177, in async_streamer
+  |     async with create_task_group() as tg, send_stream, receive_stream:
+  |                ^^^^^^^^^^^^^^^^^^^
+  |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 783, in __aexit__
+  |     raise BaseExceptionGroup(
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    | 
+    | The above exception was the direct cause of the following exception:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/streaming/streamify.py", line 171, in generator
+    |     prediction = await program(*args, **kwargs)
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 63, in async_program
+    |     return await call_async(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 382, in wrapper
+    |     return await run_sync(
+    |            ^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_compat.py", line 24, in run_sync
+    |     return await anyio.to_thread.run_sync(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/to_thread.py", line 63, in run_sync
+    |     return await get_async_backend().run_sync_in_worker_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2502, in run_sync_in_worker_thread
+    |     return await future
+    |            ^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 986, in run
+    |     result = context.run(func, *args)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 57, in wrapped_program
+    |     return program(*a, **kw)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 130, in __call__
+    |     return super().__call__(**kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/primitives/module.py", line 110, in __call__
+    |     return self.forward(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 250, in forward
+    |     completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 86, in __call__
+    |     return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/json_adapter.py", line 94, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 233, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 166, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 436, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 350, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 335, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 155, in _handle_exception
+    |     raise converted from exception
+    | any_llm.exceptions.ProviderError: [openai] stream is not supported for response_format
+    +------------------------------------
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/19 15:37:57 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+__________________________________________________________________________________________ test_streaming_response_serialises_raw_chunks_as_server_sent_events ___________________________________________________________________________________________
+  + Exception Group Traceback (most recent call last):
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 259, in test_streaming_response_serialises_raw_chunks_as_server_sent_events
+  |     events = asyncio.run(collect())
+  |              ^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 195, in run
+  |     return runner.run(main)
+  |            ^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 118, in run
+  |     return self._loop.run_until_complete(task)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+  |     return future.result()
+  |            ^^^^^^^^^^^^^^^
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 257, in collect
+  |     return [event async for event in streaming_response(program(question="Capital of France?"))]
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/app/dspy/streaming/streamify.py", line 272, in streaming_response
+  |     async for value in streamer:
+  |   File "/app/dspy/streaming/streamify.py", line 177, in async_streamer
+  |     async with create_task_group() as tg, send_stream, receive_stream:
+  |                ^^^^^^^^^^^^^^^^^^^
+  |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 783, in __aexit__
+  |     raise BaseExceptionGroup(
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    | 
+    | The above exception was the direct cause of the following exception:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/streaming/streamify.py", line 171, in generator
+    |     prediction = await program(*args, **kwargs)
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 63, in async_program
+    |     return await call_async(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 382, in wrapper
+    |     return await run_sync(
+    |            ^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_compat.py", line 24, in run_sync
+    |     return await anyio.to_thread.run_sync(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/to_thread.py", line 63, in run_sync
+    |     return await get_async_backend().run_sync_in_worker_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2502, in run_sync_in_worker_thread
+    |     return await future
+    |            ^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 986, in run
+    |     result = context.run(func, *args)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 57, in wrapped_program
+    |     return program(*a, **kw)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 130, in __call__
+    |     return super().__call__(**kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/primitives/module.py", line 110, in __call__
+    |     return self.forward(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 250, in forward
+    |     completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 86, in __call__
+    |     return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/json_adapter.py", line 94, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 233, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 166, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 436, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 350, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 335, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 155, in _handle_exception
+    |     raise converted from exception
+    | any_llm.exceptions.ProviderError: [openai] stream is not supported for response_format
+    +------------------------------------
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/19 15:37:57 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+================================================================================================================ short test summary info =================================================================================================================
+FAILED test_http_oracle.py::test_text_model_sends_one_prompt_to_the_completions_endpoint - AssertionError: assert False
+FAILED test_http_oracle.py::test_stream_listener_yields_the_answer_field_and_the_final_prediction - ProviderError('stream is not supported for response_format') [single exception in ExceptionGroup]
+FAILED test_http_oracle.py::test_streaming_response_serialises_raw_chunks_as_server_sent_events - ProviderError('stream is not supported for response_format') [single exception in ExceptionGroup]
+3 failed, 18 passed in 12.72s

@@ -1,0 +1,2368 @@
+=== oracle: its own test process ===
+FFFFFFFF..FFFFFFFFFFF                                                                                                                                                                                                                              [100%]
+======================================================================================================================== FAILURES ========================================================================================================================
+_____________________________________________________________________________________________ test_chat_predict_sends_one_chat_request_and_parses_the_answer _____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:81: in run_async_in_sync
+    return loop.run_until_complete(coro)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\nPari...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:41: in test_chat_predict_sends_one_chat_request_and_parses_the_answer
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:14 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+_______________________________________________________________________________________________________ test_async_chat_predict_parses_the_answer ________________________________________________________________________________________________________
+/app/dspy/adapters/json_adapter.py:92: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:109: in acall
+    raise e
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:198: in aforward
+    results = await completion(
+/app/dspy/clients/lm.py:407: in alitellm_completion
+    return await any_llm.acompletion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:214: in acompletion
+    return await llm.acompletion(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\nPari...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:54: in test_async_chat_predict_parses_the_answer
+    result = asyncio.run(dspy.Predict("question -> answer").acall(question="Capital of France?"))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:136: in acall
+    return await super().acall(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:129: in acall
+    return await self.aforward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:266: in aforward
+    completions = await adapter.acall(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:110: in acall
+    return await JSONAdapter().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:96: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:109: in acall
+    raise e
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:204: in aforward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:15 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+______________________________________________________________________________________________ test_text_model_sends_one_prompt_to_the_completions_endpoint ______________________________________________________________________________________________
+test_http_oracle.py:64: in test_text_model_sends_one_prompt_to_the_completions_endpoint
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:390: in litellm_text_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:162: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:207: in _acompletion
+    response = await self.client.chat.completions.create(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:2714: in create
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1669: in request
+    raise self._make_status_error_from_response(err.response) from None
+E   openai.InternalServerError: Error code: 500 - {'error': {'message': 'no reply queued for /chat/completions', 'type': 'server_error'}}
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:18 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+________________________________________________________________________________________________________ test_async_text_model_parses_the_answer _________________________________________________________________________________________________________
+test_http_oracle.py:77: in test_async_text_model_parses_the_answer
+    result = asyncio.run(dspy.Predict("question -> answer").acall(question="Capital of France?"))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:136: in acall
+    return await super().acall(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:129: in acall
+    return await self.aforward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:266: in aforward
+    completions = await adapter.acall(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:110: in acall
+    return await JSONAdapter().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:96: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:109: in acall
+    raise e
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:198: in aforward
+    results = await completion(
+/app/dspy/clients/lm.py:429: in alitellm_text_completion
+    return await any_llm.acompletion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:214: in acompletion
+    return await llm.acompletion(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:162: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:207: in _acompletion
+    response = await self.client.chat.completions.create(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:2714: in create
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1669: in request
+    raise self._make_status_error_from_response(err.response) from None
+E   openai.InternalServerError: Error code: 500 - {'error': {'message': 'no reply queued for /chat/completions', 'type': 'server_error'}}
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:22 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+____________________________________________________________________________________________ test_responses_model_sends_one_request_to_the_responses_endpoint ____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:446: in litellm_responses_completion
+    return any_llm.responses(
+E   TypeError: responses() missing 1 required positional argument: 'input_data'
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:446: in litellm_responses_completion
+    return any_llm.responses(
+E   TypeError: responses() missing 1 required positional argument: 'input_data'
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:87: in test_responses_model_sends_one_request_to_the_responses_endpoint
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:446: in litellm_responses_completion
+    return any_llm.responses(
+E   TypeError: responses() missing 1 required positional argument: 'input_data'
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:24 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+______________________________________________________________________________________________________ test_async_responses_model_parses_the_answer ______________________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:198: in aforward
+    results = await completion(
+/app/dspy/clients/lm.py:458: in alitellm_responses_completion
+    return await any_llm.aresponses(
+E   TypeError: aresponses() missing 1 required positional argument: 'input_data'
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:92: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:109: in acall
+    raise e
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:198: in aforward
+    results = await completion(
+/app/dspy/clients/lm.py:458: in alitellm_responses_completion
+    return await any_llm.aresponses(
+E   TypeError: aresponses() missing 1 required positional argument: 'input_data'
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:99: in test_async_responses_model_parses_the_answer
+    result = asyncio.run(dspy.Predict("question -> answer").acall(question="Capital of France?"))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:136: in acall
+    return await super().acall(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:129: in acall
+    return await self.aforward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:266: in aforward
+    completions = await adapter.acall(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:110: in acall
+    return await JSONAdapter().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:96: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:109: in acall
+    raise e
+/app/dspy/adapters/chat_adapter.py:97: in acall
+    return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:224: in acall
+    outputs = await lm.acall(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:296: in async_wrapper
+    return await fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:103: in acall
+    response = await self.aforward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:198: in aforward
+    results = await completion(
+/app/dspy/clients/lm.py:458: in alitellm_responses_completion
+    return await any_llm.aresponses(
+E   TypeError: aresponses() missing 1 required positional argument: 'input_data'
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:25 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+____________________________________________________________________________________________ test_a_rate_limited_request_is_retried_when_retries_are_allowed _____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\nPari...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:110: in test_a_rate_limited_request_is_retried_when_retries_are_allowed
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:26 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+___________________________________________________________________________________________ test_tracked_usage_reports_the_token_counts_the_provider_returned ____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\nPari...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:121: in test_tracked_usage_reports_the_token_counts_the_provider_returned
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:104: in __call__
+    output = self.forward(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:26 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+___________________________________________________________________________________________ test_json_adapter_asks_a_structured_output_model_for_a_json_schema ___________________________________________________________________________________________
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ParsedChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:157: in test_json_adapter_asks_a_structured_output_model_for_a_json_schema
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+/opt/venv/lib/python3.12/site-packages/pydantic/main.py:464: UserWarning: Pydantic serializer warnings:
+  PydanticSerializationUnexpectedValue(Expected `none` - serialized value may not be as expected [field_name='parsed', input_value=DSPyProgramOutputs(answer='Paris'), input_type=DSPyProgramOutputs])
+  return self.__pydantic_serializer__.to_python(
+2026/10/18 21:28:28 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+____________________________________________________________________________________________ test_json_adapter_falls_back_to_json_mode_for_open_ended_outputs ____________________________________________________________________________________________
+test_http_oracle.py:169: in test_json_adapter_falls_back_to_json_mode_for_open_ended_outputs
+    result = dspy.Predict("question -> facts: dict[str, str]")(question="Facts about France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:60: in __call__
+    result = self._json_adapter_call_common(lm, lm_kwargs, signature, demos, inputs, super().__call__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:50: in _json_adapter_call_common
+    return call_fn(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+___________________________________________________________________________________________ test_native_function_calling_sends_tools_and_parses_the_tool_call ____________________________________________________________________________________________
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:162: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1680: in parse
+    _validate_input_tools(tools)
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:79: in validate_input_tools
+    raise ValueError(
+E   ValueError: `get_weather` is not strict. Only `strict` function tools can be auto-parsed
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:193: in test_native_function_calling_sends_tools_and_parses_the_tool_call
+    result = dspy.Predict(ToolQuestion)(question="Weather in Paris?", tools=[dspy.Tool(get_weather)])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:29 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+________________________________________________________________________________________ test_reasoning_model_gets_native_reasoning_instead_of_a_reasoning_field _________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\n4\n\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:211: in test_reasoning_model_gets_native_reasoning_instead_of_a_reasoning_field
+    result = dspy.Predict(Reasoned)(question="2 + 2?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:30 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+____________________________________________________________________________________________ test_non_reasoning_model_keeps_the_reasoning_field_in_the_prompt ____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## reasoning ## ]]\na...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:224: in test_non_reasoning_model_keeps_the_reasoning_field_in_the_prompt
+    result = dspy.Predict(Reasoned)(question="2 + 2?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:30 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+_________________________________________________________________________________________ test_stream_listener_yields_the_answer_field_and_the_final_prediction __________________________________________________________________________________________
+  + Exception Group Traceback (most recent call last):
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 243, in test_stream_listener_yields_the_answer_field_and_the_final_prediction
+  |     values = asyncio.run(collect())
+  |              ^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 195, in run
+  |     return runner.run(main)
+  |            ^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 118, in run
+  |     return self._loop.run_until_complete(task)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+  |     return future.result()
+  |            ^^^^^^^^^^^^^^^
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 241, in collect
+  |     return [value async for value in program(question="Capital of France?")]
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/app/dspy/streaming/streamify.py", line 177, in async_streamer
+  |     async with create_task_group() as tg, send_stream, receive_stream:
+  |                ^^^^^^^^^^^^^^^^^^^
+  |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 783, in __aexit__
+  |     raise BaseExceptionGroup(
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 166, in forward
+    |     self._check_truncation(results)
+    |   File "/app/dspy/clients/lm.py", line 296, in _check_truncation
+    |     if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+    |                                                                                    ~~~~~~~^^^^^^^^^^^
+    | TypeError: 'ChatCompletion' object is not subscriptable
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/adapters/json_adapter.py", line 69, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 160, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 370, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 348, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 326, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 162, in _handle_exception
+    |     raise exception
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/streaming/streamify.py", line 171, in generator
+    |     prediction = await program(*args, **kwargs)
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 63, in async_program
+    |     return await call_async(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 382, in wrapper
+    |     return await run_sync(
+    |            ^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_compat.py", line 24, in run_sync
+    |     return await anyio.to_thread.run_sync(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/to_thread.py", line 63, in run_sync
+    |     return await get_async_backend().run_sync_in_worker_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2502, in run_sync_in_worker_thread
+    |     return await future
+    |            ^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 986, in run
+    |     result = context.run(func, *args)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 57, in wrapped_program
+    |     return program(*a, **kw)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 130, in __call__
+    |     return super().__call__(**kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/primitives/module.py", line 110, in __call__
+    |     return self.forward(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 250, in forward
+    |     completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 86, in __call__
+    |     return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/json_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 160, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 370, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 348, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 326, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 162, in _handle_exception
+    |     raise exception
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    +------------------------------------
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:31 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+__________________________________________________________________________________________ test_streaming_response_serialises_raw_chunks_as_server_sent_events ___________________________________________________________________________________________
+  + Exception Group Traceback (most recent call last):
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 259, in test_streaming_response_serialises_raw_chunks_as_server_sent_events
+  |     events = asyncio.run(collect())
+  |              ^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 195, in run
+  |     return runner.run(main)
+  |            ^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/runners.py", line 118, in run
+  |     return self._loop.run_until_complete(task)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/usr/local/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+  |     return future.result()
+  |            ^^^^^^^^^^^^^^^
+  |   File "/opt/case_study/oracle/test_http_oracle.py", line 257, in collect
+  |     return [event async for event in streaming_response(program(question="Capital of France?"))]
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/app/dspy/streaming/streamify.py", line 270, in streaming_response
+  |     async for value in streamer:
+  |   File "/app/dspy/streaming/streamify.py", line 177, in async_streamer
+  |     async with create_task_group() as tg, send_stream, receive_stream:
+  |                ^^^^^^^^^^^^^^^^^^^
+  |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 783, in __aexit__
+  |     raise BaseExceptionGroup(
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 166, in forward
+    |     self._check_truncation(results)
+    |   File "/app/dspy/clients/lm.py", line 296, in _check_truncation
+    |     if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+    |                                                                                    ~~~~~~~^^^^^^^^^^^
+    | TypeError: 'ChatCompletion' object is not subscriptable
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/adapters/json_adapter.py", line 69, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 160, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 370, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 348, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 326, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 162, in _handle_exception
+    |     raise exception
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/app/dspy/streaming/streamify.py", line 171, in generator
+    |     prediction = await program(*args, **kwargs)
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 63, in async_program
+    |     return await call_async(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 382, in wrapper
+    |     return await run_sync(
+    |            ^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_compat.py", line 24, in run_sync
+    |     return await anyio.to_thread.run_sync(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/to_thread.py", line 63, in run_sync
+    |     return await get_async_backend().run_sync_in_worker_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2502, in run_sync_in_worker_thread
+    |     return await future
+    |            ^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 986, in run
+    |     result = context.run(func, *args)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/asyncify.py", line 57, in wrapped_program
+    |     return program(*a, **kw)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 130, in __call__
+    |     return super().__call__(**kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/primitives/module.py", line 110, in __call__
+    |     return self.forward(*args, **kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/predict/predict.py", line 250, in forward
+    |     completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 86, in __call__
+    |     return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/json_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/chat_adapter.py", line 85, in __call__
+    |     raise e
+    |   File "/app/dspy/adapters/chat_adapter.py", line 73, in __call__
+    |     return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/adapters/base.py", line 210, in __call__
+    |     outputs = lm(messages=inputs, **lm_kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/utils/callback.py", line 343, in sync_wrapper
+    |     raise exception
+    |   File "/app/dspy/utils/callback.py", line 339, in sync_wrapper
+    |     results = fn(instance, *args, **kwargs)
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/base_lm.py", line 91, in __call__
+    |     response = self.forward(prompt=prompt, messages=messages, **kwargs)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 160, in forward
+    |     results = completion(
+    |               ^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 370, in litellm_completion
+    |     return stream_completion()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 348, in sync_stream_completion
+    |     return syncified_stream_completion(request, cache_kwargs)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/asyncer/_main.py", line 317, in wrapper
+    |     return anyio.from_thread.run(partial_f)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/from_thread.py", line 90, in run
+    |     return token.backend_class.run_async_from_thread(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2549, in run_async_from_thread
+    |     return f.result()
+    |            ^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    |     return self.__get_result()
+    |            ^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    |     raise self._exception
+    |   File "/opt/venv/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 2530, in task_wrapper
+    |     return await func(*args)
+    |            ^^^^^^^^^^^^^^^^^
+    |   File "/app/dspy/clients/lm.py", line 326, in stream_completion
+    |     response = await any_llm.acompletion(
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/api.py", line 214, in acompletion
+    |     return await llm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 203, in streaming_wrapper
+    |     _handle_exception(e, provider_name)
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 162, in _handle_exception
+    |     raise exception
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py", line 201, in streaming_wrapper
+    |     result = await func(self, *args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py", line 606, in acompletion
+    |     result = await self._acompletion(params, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py", line 195, in _acompletion
+    |     raise ValueError(msg)
+    | ValueError: stream is not supported for response_format
+    +------------------------------------
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:31 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+________________________________________________________________________________________ test_react_truncates_the_trajectory_when_the_context_window_is_exceeded _________________________________________________________________________________________
+test_http_oracle.py:290: in test_react_truncates_the_trajectory_when_the_context_window_is_exceeded
+    result = dspy.ReAct("question -> answer", tools=[lookup], max_iters=3)(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/react.py:101: in forward
+    pred = self._call_with_potential_trajectory_truncation(self.react, trajectory, **input_args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/react.py:149: in _call_with_potential_trajectory_truncation
+    return module(
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:60: in __call__
+    result = self._json_adapter_call_common(lm, lm_kwargs, signature, demos, inputs, super().__call__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:50: in _json_adapter_call_common
+    return call_fn(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:162: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:207: in _acompletion
+    response = await self.client.chat.completions.create(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:2714: in create
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1669: in request
+    raise self._make_status_error_from_response(err.response) from None
+E   openai.BadRequestError: Error code: 400 - {'error': {'message': "This model's maximum context length is 128000 tokens. However, your messages resulted in 200000 tokens. Please reduce the length of the messages.", 'type': 'invalid_request_error', 'param': 'messages', 'code': 'context_length_exceeded'}}
+___________________________________________________________________________________ test_chat_adapter_does_not_retry_in_json_mode_when_the_context_window_is_exceeded ____________________________________________________________________________________
+test_http_oracle.py:308: in test_chat_adapter_does_not_retry_in_json_mode_when_the_context_window_is_exceeded
+    assert all("response_format" not in r.body for r in requests)
+E   assert False
+E    +  where False = all(<generator object test_chat_adapter_does_not_retry_in_json_mode_when_the_context_window_is_exceeded.<locals>.<genexpr> at 0xffff6a67ee90>)
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:33 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+___________________________________________________________________________________________ test_chat_adapter_retries_in_json_mode_after_an_unparseable_reply ____________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ParsedChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:315: in test_chat_adapter_retries_in_json_mode_after_an_unparseable_reply
+    result = dspy.Predict("question -> answer")(question="Capital of France?")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+/opt/venv/lib/python3.12/site-packages/pydantic/main.py:464: UserWarning: Pydantic serializer warnings:
+  PydanticSerializationUnexpectedValue(Expected `none` - serialized value may not be as expected [field_name='parsed', input_value=DSPyProgramOutputs(answer='Paris'), input_type=DSPyProgramOutputs])
+  return self.__pydantic_serializer__.to_python(
+2026/10/18 21:28:33 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+____________________________________________________________________________________________________ test_library_logging_can_be_switched_on_and_off _____________________________________________________________________________________________________
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+
+During handling of the above exception, another exception occurred:
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:80: in run_async_in_sync
+    loop = asyncio.get_event_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/events.py:702: in get_event_loop
+    raise RuntimeError('There is no current event loop in thread %r.'
+E   RuntimeError: There is no current event loop in thread 'MainThread'.
+
+During handling of the above exception, another exception occurred:
+/app/dspy/adapters/json_adapter.py:69: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:160: in forward
+    results = completion(
+/app/dspy/clients/lm.py:366: in litellm_completion
+    return any_llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/api.py:104: in completion
+    return llm.completion(
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:452: in completion
+    response = run_async_in_sync(
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/aio.py:84: in run_async_in_sync
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:203: in streaming_wrapper
+    _handle_exception(e, provider_name)
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:151: in _handle_exception
+    raise exception
+/opt/venv/lib/python3.12/site-packages/any_llm/utils/exception_handler.py:201: in streaming_wrapper
+    result = await func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/any_llm.py:606: in acompletion
+    result = await self._acompletion(params, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/any_llm/providers/openai/base.py:199: in _acompletion
+    response = await self.client.chat.completions.parse(
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1694: in parse
+    return await self._post(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1884: in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1674: in request
+    return await self._process_response(
+/opt/venv/lib/python3.12/site-packages/openai/_base_client.py:1763: in _process_response
+    return await api_response.parse()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_response.py:435: in parse
+    parsed = self._options.post_parser(parsed)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py:1688: in parser
+    return _parse_chat_completion(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:146: in parse_chat_completion
+    "parsed": maybe_parse_content(
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:196: in maybe_parse_content
+    return _parse_content(response_format, message.content)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/lib/_parsing/_completions.py:245: in _parse_content
+    return cast(ResponseFormatT, model_parse_json(response_format, content))
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/venv/lib/python3.12/site-packages/openai/_compat.py:178: in model_parse_json
+    return model.model_validate_json(data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for DSPyProgramOutputs
+E     Invalid JSON: expected value at line 1 column 4 [type=json_invalid, input_value='[[ ## answer ## ]]\nPari...\n[[ ## completed ## ]]', input_type=str]
+E       For further information visit https://errors.pydantic.dev/2.12/v/json_invalid
+
+During handling of the above exception, another exception occurred:
+test_http_oracle.py:329: in test_library_logging_can_be_switched_on_and_off
+    assert dspy.Predict("question -> answer")(question="Capital of France?").answer == "Paris"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:130: in __call__
+    return super().__call__(**kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/primitives/module.py:110: in __call__
+    return self.forward(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/predict/predict.py:253: in forward
+    completions = adapter(lm, lm_kwargs=config, signature=signature, demos=demos, inputs=kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:86: in __call__
+    return JSONAdapter()(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/json_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/chat_adapter.py:85: in __call__
+    raise e
+/app/dspy/adapters/chat_adapter.py:73: in __call__
+    return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/adapters/base.py:210: in __call__
+    outputs = lm(messages=inputs, **lm_kwargs)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/utils/callback.py:326: in sync_wrapper
+    return fn(instance, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/base_lm.py:91: in __call__
+    response = self.forward(prompt=prompt, messages=messages, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/dspy/clients/lm.py:166: in forward
+    self._check_truncation(results)
+/app/dspy/clients/lm.py:296: in _check_truncation
+    if self.model_type != "responses" and any(c.finish_reason == "length" for c in results["choices"]):
+                                                                                   ^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ChatCompletion' object is not subscriptable
+------------------------------------------------------------------------------------------------------------------ Captured stderr call ------------------------------------------------------------------------------------------------------------------
+2026/10/18 21:28:34 WARNING dspy.adapters.json_adapter: Failed to use structured output format, falling back to JSON mode.
+================================================================================================================ short test summary info =================================================================================================================
+FAILED test_http_oracle.py::test_chat_predict_sends_one_chat_request_and_parses_the_answer - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_async_chat_predict_parses_the_answer - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_text_model_sends_one_prompt_to_the_completions_endpoint - openai.InternalServerError: Error code: 500 - {'error': {'message': 'no reply queued for /chat/completions', 'type': 'server_error'}}
+FAILED test_http_oracle.py::test_async_text_model_parses_the_answer - openai.InternalServerError: Error code: 500 - {'error': {'message': 'no reply queued for /chat/completions', 'type': 'server_error'}}
+FAILED test_http_oracle.py::test_responses_model_sends_one_request_to_the_responses_endpoint - TypeError: responses() missing 1 required positional argument: 'input_data'
+FAILED test_http_oracle.py::test_async_responses_model_parses_the_answer - TypeError: aresponses() missing 1 required positional argument: 'input_data'
+FAILED test_http_oracle.py::test_a_rate_limited_request_is_retried_when_retries_are_allowed - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_tracked_usage_reports_the_token_counts_the_provider_returned - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_json_adapter_asks_a_structured_output_model_for_a_json_schema - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_json_adapter_falls_back_to_json_mode_for_open_ended_outputs - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_native_function_calling_sends_tools_and_parses_the_tool_call - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_reasoning_model_gets_native_reasoning_instead_of_a_reasoning_field - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_non_reasoning_model_keeps_the_reasoning_field_in_the_prompt - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_stream_listener_yields_the_answer_field_and_the_final_prediction - ValueError('stream is not supported for response_format') [single exception in ExceptionGroup]
+FAILED test_http_oracle.py::test_streaming_response_serialises_raw_chunks_as_server_sent_events - ValueError('stream is not supported for response_format') [single exception in ExceptionGroup]
+FAILED test_http_oracle.py::test_react_truncates_the_trajectory_when_the_context_window_is_exceeded - openai.BadRequestError: Error code: 400 - {'error': {'message': "This model's maximum context length is 128000 tokens. However, your messages res...
+FAILED test_http_oracle.py::test_chat_adapter_does_not_retry_in_json_mode_when_the_context_window_is_exceeded - assert False
+FAILED test_http_oracle.py::test_chat_adapter_retries_in_json_mode_after_an_unparseable_reply - TypeError: 'ChatCompletion' object is not subscriptable
+FAILED test_http_oracle.py::test_library_logging_can_be_switched_on_and_off - TypeError: 'ChatCompletion' object is not subscriptable
+19 failed, 2 passed in 20.96s
+=== project test suite ===
+
+========================================================================================================================= ERRORS =========================================================================================================================
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_baml_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_baml_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_baml_adapter.py:6: in <module>
+    from litellm import Choices, Message
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_chat_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_chat_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_chat_adapter.py:6: in <module>
+    from litellm.utils import ChatCompletionMessageToolCall, Choices, Function, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_json_adapter.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_json_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_json_adapter.py:5: in <module>
+    from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
+E   ModuleNotFoundError: No module named 'litellm'
+__________________________________________________________________________________________________ ERROR collecting tests/adapters/test_xml_adapter.py ___________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/adapters/test_xml_adapter.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/adapters/test_xml_adapter.py:6: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_______________________________________________________________________________________________________ ERROR collecting tests/clients/test_lm.py ________________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/clients/test_lm.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/clients/test_lm.py:9: in <module>
+    import litellm
+E   ModuleNotFoundError: No module named 'litellm'
+________________________________________________________________________________________________ ERROR collecting tests/predict/test_chain_of_thought.py _________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_chain_of_thought.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_chain_of_thought.py:4: in <module>
+    from litellm.utils import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_____________________________________________________________________________________________________ ERROR collecting tests/predict/test_predict.py _____________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_predict.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_predict.py:13: in <module>
+    from litellm import ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+______________________________________________________________________________________________________ ERROR collecting tests/predict/test_react.py ______________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/predict/test_react.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/predict/test_react.py:3: in <module>
+    import litellm
+E   ModuleNotFoundError: No module named 'litellm'
+_________________________________________________________________________________________________ ERROR collecting tests/primitives/test_base_module.py __________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/primitives/test_base_module.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/primitives/test_base_module.py:8: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+___________________________________________________________________________________________________ ERROR collecting tests/streaming/test_streaming.py ___________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/streaming/test_streaming.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/streaming/test_streaming.py:10: in <module>
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices
+E   ModuleNotFoundError: No module named 'litellm'
+_______________________________________________________________________________________________ ERROR collecting tests/teleprompt/test_bootstrap_trace.py ________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/teleprompt/test_bootstrap_trace.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/teleprompt/test_bootstrap_trace.py:4: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+_____________________________________________________________________________________________________ ERROR collecting tests/utils/test_settings.py ______________________________________________________________________________________________________
+ImportError while importing test module '/app/tests/utils/test_settings.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/utils/test_settings.py:8: in <module>
+    from litellm import Choices, Message, ModelResponse
+E   ModuleNotFoundError: No module named 'litellm'
+================================================================================================================ short test summary info =================================================================================================================
+ERROR tests/adapters/test_baml_adapter.py
+ERROR tests/adapters/test_chat_adapter.py
+ERROR tests/adapters/test_json_adapter.py
+ERROR tests/adapters/test_xml_adapter.py
+ERROR tests/clients/test_lm.py
+ERROR tests/predict/test_chain_of_thought.py
+ERROR tests/predict/test_predict.py
+ERROR tests/predict/test_react.py
+ERROR tests/primitives/test_base_module.py
+ERROR tests/streaming/test_streaming.py
+ERROR tests/teleprompt/test_bootstrap_trace.py
+ERROR tests/utils/test_settings.py
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! Interrupted: 12 errors during collection !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+9 deselected, 12 errors in 0.44s

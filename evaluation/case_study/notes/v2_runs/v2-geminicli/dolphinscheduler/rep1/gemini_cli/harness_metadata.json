@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.63.0",
+  "image_id": "sha256:b7ff920ebf693b06fc8d9236db28d963cb100e58e15954ee38ccf5c597cadbd2",
+  "baseline_sha": "406c99e73a6dabef1396a9508208b834e9f3f4bb",
+  "declared_tools": [
+    "glob",
+    "google_web_search",
+    "grep_search",
+    "list_background_processes",
+    "list_directory",
+    "read_background_output",
+    "read_file",
+    "replace",
+    "run_shell_command",
+    "update_topic",
+    "web_fetch",
+    "write_file"
+  ],
+  "sampling": [
+    {
+      "model": "gemini-3.8-flash",
+      "temperature": 0,
+      "top_p": 0.95,
+      "max_output_tokens": 32768,
+      "requests": 287
+    },
+    {
+      "model": "gemini-3-flash-preview",
+      "temperature": 0,
+      "top_p": 1,
+      "max_output_tokens": null,
+      "requests": 18
+    },
+    {
+      "model": "gemini-3.1-pro-preview-customtools",
+      "temperature": 1,
+      "top_p": 0.95,
+      "max_output_tokens": null,
+      "requests": 1
+    }
+  ],
+  "policy_sha256": "90b2f5651ffc029967a91e100167d46e0dffa15b0b3c2edc8e83da542cd3e555",
+  "test_runs": 8,
+  "shell_refusals": {
+    "count": 7,
+    "denied_by_policy": 7,
+    "command_substitution": 0,
+    "commands": [
+      "sh /opt/case_study_cli/run_tests.sh",
+      "mvn test-compile -pl dolphinscheduler-common -am -DskipTests",
+      "ls -la /tmp/case_study_checks/responses/",
+      "sh /opt/case_study_cli/run_tests.sh",
+      "sh /opt/case_study_cli/run_tests.sh",
+      "sh /opt/case_study_cli/run_tests.sh",
+      "bash /opt/case_study_cli/run_tests.sh",
+      "rm -f /app/run_tests_local.sh"
+    ]
+  }
+}

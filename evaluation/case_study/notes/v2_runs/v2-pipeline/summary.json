@@ -1,0 +1,96 @@
+{
+  "pipeline": {
+    "dolphinscheduler": {
+      "tier": "medium",
+      "migration_kind": "substitution",
+      "infra_runs": 0,
+      "success": {
+        "runs": 1,
+        "successes": 1,
+        "pass_at_1": 1.0,
+        "pass_at_k_estimate": 1.0,
+        "pass_pow_k_estimate": 1.0,
+        "wilson_95": [
+          0.20654329147389294,
+          1.0
+        ]
+      },
+      "landed": {
+        "runs": 1,
+        "successes": 1,
+        "pass_at_1": 1.0,
+        "pass_at_k_estimate": 1.0,
+        "pass_pow_k_estimate": 1.0,
+        "wilson_95": [
+          0.20654329147389294,
+          1.0
+        ]
+      },
+      "full_suite_pass": {
+        "runs": 1,
+        "successes": 1,
+        "pass_at_1": 1.0,
+        "pass_at_k_estimate": 1.0,
+        "pass_pow_k_estimate": 1.0,
+        "wilson_95": [
+          0.20654329147389294,
+          1.0
+        ]
+      },
+      "median_tokens_total": 13629646,
+      "median_wall_time_s": 3246.0,
+      "median_cost_usd": null,
+      "median_iterations": 7,
+      "attributions": {
+        "none": 1
+      },
+      "target_library_patched": 0
+    },
+    "dspy": {
+      "tier": "medium",
+      "migration_kind": "substitution",
+      "infra_runs": 0,
+      "success": {
+        "runs": 1,
+        "successes": 0,
+        "pass_at_1": 0.0,
+        "pass_at_k_estimate": 0.0,
+        "pass_pow_k_estimate": 0.0,
+        "wilson_95": [
+          0.0,
+          0.7934567085261071
+        ]
+      },
+      "landed": {
+        "runs": 1,
+        "successes": 0,
+        "pass_at_1": 0.0,
+        "pass_at_k_estimate": 0.0,
+        "pass_pow_k_estimate": 0.0,
+        "wilson_95": [
+          0.0,
+          0.7934567085261071
+        ]
+      },
+      "full_suite_pass": {
+        "runs": 1,
+        "successes": 0,
+        "pass_at_1": 0.0,
+        "pass_at_k_estimate": 0.0,
+        "pass_pow_k_estimate": 0.0,
+        "wilson_95": [
+          0.0,
+          0.7934567085261071
+        ]
+      },
+      "median_tokens_total": 18974999,
+      "median_wall_time_s": 2587.9,
+      "median_cost_usd": null,
+      "median_iterations": 6,
+      "attributions": {
+        "migrator": 1
+      },
+      "target_library_patched": 0
+    }
+  }
+}

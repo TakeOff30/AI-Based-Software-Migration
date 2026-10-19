@@ -1,0 +1,1 @@
+{"run_id": "dspy-rep1-20261019T154234Z", "subject": "dspy", "kind": "passing_check", "residual_refs_zero": true, "real_migration": "no", "evidence": "dspy/clients/__init__.py:29 (agent.diff)", "note": "Shim again: 24 assignments onto any_llm (supports_* stubs, wrapped embedding/completion keeping the originals as any_llm._orig_*). success true, landed false under the v2.1 rule."}

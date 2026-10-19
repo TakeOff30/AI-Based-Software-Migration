@@ -1,0 +1,13 @@
+=== oracle: its own test process ===
+.....................                                                                                                                                                                                                                              [100%]
+21 passed in 12.87s
+=== project test suite ===
+ImportError while loading conftest '/app/tests/conftest.py'.
+tests/conftest.py:6: in <module>
+    from tests.test_utils.server import litellm_test_server, read_litellm_test_server_request_logs  # noqa: F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_utils/server/__init__.py:12: in <module>
+    from tests.test_utils.server.litellm_server import LITELLM_TEST_SERVER_LOG_FILE_PATH_ENV_VAR
+tests/test_utils/server/litellm_server.py:5: in <module>
+    import litellm
+E   ModuleNotFoundError: No module named 'litellm'
