@@ -1,9 +1,8 @@
 # Case study v2: measured runs (gemini-3.8-flash, one run per cell)
 
-The result files of each final run (`run.json`, `outcome.json`, `agent.diff`) and of each study
-(`study.json`, `summary.json`, `runs.csv`, `prices.toml`, figures). Logs (traces, test rounds, message and
-CLI session logs) are git-ignored; the full run folders stay in the worktree `.claude/worktrees/v2-runs`. `labels.jsonl` per study: failure labels (`CASE_STUDY_PLAN.md`
-§5C.1) and passing-run checks.
+Run results are git-ignored. They live in `evaluation/results/case_study/<study>/` of the worktree
+`.claude/worktrees/v2-runs`, with copies of the result files (`run.json`, `outcome.json`, `agent.diff`,
+`labels.jsonl`, `summary.json`, figures) here, also untracked.
 
 | Study | Freeze | Runs |
 |---|---|---|

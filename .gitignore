@@ -53,3 +53,13 @@ llm_calls.csv
 **/rep[0-9]*/junit/
 **/rep[0-9]*/messages/
 **/rep[0-9]*/gemini_cli/
+
+# Case-study research data, run results and helper scripts stay local; only the Markdown reports are tracked
+evaluation/case_study/notes/**
+!evaluation/case_study/notes/**/
+!evaluation/case_study/notes/**/*.md
+
+# Harness caches written next to each subject file; recomputed when missing or stale
+evaluation/case_study/subjects/*.measured.json
+evaluation/case_study/subjects/*.R_pre.csv
+evaluation/case_study/subjects/*.reference_tests.json

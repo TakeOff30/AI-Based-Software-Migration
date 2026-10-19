@@ -18,7 +18,7 @@ Each session updates its own row: `in progress` when it starts, `done` with its 
 | T5 docs v2, drop nanobot | todo | cs/T5 | |
 | T6 pilots + freeze | todo (after T2, T4) | cs/T6 | |
 | T7 measured runs | done: 4 cells on gemini-3.8-flash; dspy cells rerun after the v2.1 fixes | case-study | `evaluation/case_study/notes/v2_runs/` |
-| T8 analysis + walkthroughs | in progress: analysis and labels done; walkthroughs pending | cs/T8 | `notes/v2_runs/*/labels.jsonl`, `summary.json`, `figures/` |
+| T8 analysis + walkthroughs | in progress: analysis and labels done; walkthroughs pending | cs/T8 | `notes/v2_runs/README.md` (results local, git-ignored) |
 
 ## Context
 

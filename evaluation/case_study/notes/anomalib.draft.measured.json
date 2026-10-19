@@ -1,9 +1,0 @@
-{
-  "subject_id": "anomalib",
-  "files_total": 562,
-  "r_size": 1116,
-  "files_in_r": 102,
-  "api_breadth": 434,
-  "measured_at": "2026-10-12T07:44:59.459029+00:00",
-  "note": "Recounted 2026-10-14: the macOS CodeQL run also extracted 430 sites under capitalised paths (e.g. models/image/Ganomaly/) that do not exist in the repo; only rows on tracked files are kept."
-}

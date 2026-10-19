@@ -1,3 +1,0 @@
-# scope common + api, PostgreSQL 11 + ZooKeeper 3.5.10 on an internal network; {'classes': 73, 'failing': 2, 'uses_tpl': 5, 'all_skipped': 0, 'no_source': 0, 'eligible': 66}
-eligible: 11/98 sites run (11%)
-all: 52/98 sites run (53%)

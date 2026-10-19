@@ -1,3 +1,0 @@
-# {'classes': 14, 'failing': 13, 'uses_tpl': 0, 'all_skipped': 0, 'no_source': 0, 'eligible': 1}
-eligible: 0/47 sites run (0%)
-all: 0/47 sites run (0%)

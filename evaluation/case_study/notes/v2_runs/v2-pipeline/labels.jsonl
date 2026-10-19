@@ -1,1 +1,0 @@
-{"run_id": "dolphinscheduler-rep1-20261018T224336Z", "subject": "dolphinscheduler", "kind": "passing_check", "residual_refs_zero": true, "real_migration": "yes", "evidence": "dolphinscheduler/rep1/agent.diff", "note": "Gson code (JsonObject, Gson, TypeToken, JsonArray) in 27 files; fastjson removed from the poms; no target-library patches."}

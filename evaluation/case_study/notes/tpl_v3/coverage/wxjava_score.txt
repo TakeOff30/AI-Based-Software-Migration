@@ -1,1 +1,0 @@
-# surefire <skip>true</skip> in the root pom; with it flipped in a scratch copy, 1 class ran (3 tests, 1 failure): TestNG suites need WeChat credentials
