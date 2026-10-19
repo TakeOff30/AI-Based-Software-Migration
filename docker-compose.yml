@@ -77,7 +77,8 @@ services:
 
   # Case-study harness (evaluation/case_study). The repo is mounted at its host path because the
   # harness passes checkout paths to `docker run -v` on the host daemon. Test containers are siblings.
-  # In a git worktree, .git points into the main repository: export GIT_COMMON_DIR (smoke.sh does).
+  # In a git worktree, .git points into the main repository: export
+  # GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd) before `docker compose run`.
   case-study:
     build:
       context: .

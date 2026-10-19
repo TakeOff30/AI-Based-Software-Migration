@@ -463,12 +463,6 @@ writes two scripts: `/opt/case_study/install.sh` (install the tree mounted at th
 The checkout directory is named `<owner>__<repo>`, so a Dockerfile can `COPY acme__app /app`
 exactly as the TimeMachine-bench images do.
 
-To turn a TimeMachine-bench task into a subject (the leftmost point of every cost curve):
-
-```bash
-uv run python -m evaluation.case_study.benchmark_point --repo owner/name --id bench_point
-```
-
 ## 6. How to run
 
 Runs go through the `case-study` compose service, so the agents, CodeQL, git and Trivy run in a
@@ -628,19 +622,6 @@ exit 0 -> success, exit 53 (turn cap) -> llm_budget, any other exit -> infrastru
   (CLI version from `gemini --version`, image id, baseline commit, declared tools, observed sampling,
   policy hash, test runs, shell refusals).
 
-### Smoke tests
-
-Before any measured run, `evaluation/case_study/smoke.sh [s1|s2|all]` makes two capped runs on
-Gemini (a few cents each; needs `GEMINI_API_KEY` in `.env`):
-
-- **S1, pipeline:** `--max-llm-calls 30`, `--reasoning default`.
-- **S2, Gemini CLI:** `--max-turns 10`, on a copy of the subject whose setup adds an `AGENTS.md`
-  telling the agent to create a canary file.
-
-`smoke_check.py` prints PASS/FAIL per check: an outcome that is not an infrastructure failure,
-`llm_call` records with tokens, tool calls, `outcome.json`, and for S2 that no canary file exists
-and the stream ended with a `result` event.
-
 ## 7. The run folder
 
 ```
@@ -761,9 +742,7 @@ iterations, and the attribution counts.
 | `runner.py` | `CaseStudyRunner`: measurement and reference run, image, preflight, spec, pipeline with trace, restore, suite and oracle runs, artifacts, `termination_reason` |
 | `run.py` | CLI; builds and verifies the study configuration |
 | `analysis.py` | pass@1, pass@k, pass^k, Wilson; `runs.csv`, `llm_calls.csv`, `summary.json`, figures |
-| `benchmark_point.py` | one TimeMachine-bench task → subject file with SBOMs, Dockerfile and setup patches |
 | `gemini_cli.py`, `gemini_cli/Dockerfile` | the Gemini CLI arm: task text, settings, trace records, test-edit check, outcome |
-| `smoke.sh`, `smoke_check.py` | the two capped smoke runs and their checks |
 
 Pipeline features the harness relies on: `MigrationSpec.ecosystem`, `test_timeout_s`,
 `scan_prefixes`, `scan_paths` (the subject's scope), `round_test_command`, `target_import_roots` and
