@@ -46,7 +46,7 @@ not an axis.
 read from its trace and no rates are computed. The tier is measured and recorded, for comparison
 with the benchmark point only. Held fixed for the
 whole study: model, provider, per-agent temperature, prompts, retry cap, the orchestrator's budget
-(LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot of external lookups,
+(LLM calls, fixer rounds), the agents' output and recursion limits, the retry-round early stop, manifest caps, snapshot id and mode for external lookups,
 tier thresholds. The runner refuses to start when any of these differs from the
 frozen `study.json`.
 
@@ -86,8 +86,14 @@ with nothing to review. Now each fixer round may make at most `FIXER_ROUND_MAX_C
 less when the budget is lower; at the cap the fixer is asked for its edits (6 calls are held back for
 that turn). `run_fixer` is refused once only the reserve is left: the dearest patch review so far
 (else `REVIEWER_ESTIMATE_CALLS=15`) plus `LLM_RESERVE_MARGIN_CALLS=10`. The run stops as
-`no_progress` after `NO_PROGRESS_ROUNDS=3` test rounds in a row without progress (a new best of oracle passes, then suite passes at that oracle count) (the
-baseline counts as the start). The orchestrator sees all of it as `budget` in its first message,
+`no_progress` after `NO_PROGRESS_ROUNDS=3` test rounds in a row without progress. A round makes
+progress when it sets a new best on any of four measures: more oracle tests passing, more suite tests
+passing, fewer collection errors, or fewer uses of the outgoing library left after the rescan. The
+baseline is the start for the two pass counts. Collection errors and remaining uses compare only the
+rounds' own counts: the baseline fails before it collects, and it has no rescan. Oracle passes alone
+are not enough: dspy's oracle cannot load until every `litellm` import on the package's import path
+is gone, which takes rounds that pass nothing (`utils/budget_tracker.py`).
+The orchestrator sees all of it as `budget` in its first message,
 in `read_blackboard_status` and in every fixer and review result.
 
 **Search engines.** The profile sets `WEB_SEARCH_BACKENDS=yahoo,duckduckgo` (asked one at a time
@@ -131,7 +137,7 @@ the image installs 1.82.6. How they were found and why:
 
 | Subject | Base commit | Scope | files_total | \|R\| | files_in_R | Reference tests (untouched env) | Baseline in the target env |
 | ------- | ----------- | ----- | ----------- | ----- | ---------- | ------------------------------- | -------------------------- |
-| dspy | `a3874e34` (2026-03-23, parent of the litellm pin) | `dspy` | 141 | 29 | 11 | 734 passed, 47 deselected | collection fails: `import litellm` in a test helper |
+| dspy | `a3874e34` (2026-03-23, parent of the litellm pin) | `dspy` | 141 | 29 | 11 | 715 passed, 47 deselected (734 before the oracle's 19 tests left `tests/`) | collection fails: `import litellm` in a test helper |
 
 **The oracle is added, not found.** dspy's own tests reach the litellm call sites only by patching
 litellm (9 of 29 sites by litellm-free tests), so a test that patches the old library cannot judge the
@@ -515,8 +521,11 @@ Tables and figures:
 uv run python -m evaluation.case_study.analysis --study evaluation/results/case_study/s1
 ```
 
-Options worth knowing: `--snapshot-mode record|replay|live` (record during the pilot, replay
-during the study; frozen), `--max-retries`, `--model-cutoff YYYY-MM` (required for a measured run,
+Options worth knowing: `--snapshot-mode record|replay|live` (frozen; the default `record` is what
+the v2.1 studies used: an external lookup goes to the network the first time and is kept in the
+study's snapshot, and the same lookup later is answered from it; `replay` answers only from the
+snapshot and fails on a lookup it does not hold), `--max-retries`,
+`--model-cutoff YYYY-MM` (required for a measured run,
 frozen for the contamination argument; smoke runs and `--measure-only` may omit it),
 `--round-maxfail`, `--cli-timeout-s` (Gemini CLI wall-clock cap, frozen), the four `--files-*-max` /
 `--r-*-max` tier thresholds, and `--allow-dirty` to run with uncommitted pipeline changes: the diff,
@@ -666,8 +675,9 @@ evaluation/results/case_study/<study>/
 
 `termination_reason` is one of `success`, `pipeline_abort` (the orchestrator stopped on its own),
 `max_retries` (fixer budget used up), `llm_budget` (LLM-call budget used up, or only the reserve for
-one patch review left), `no_progress` (the oracle passed no new test for `NO_PROGRESS_ROUNDS` test
-rounds in a row), `cli_timeout` (the Gemini CLI ran past its wall-clock limit and was killed),
+one patch review left), `no_progress` (no test round set a new best on oracle passes, suite passes,
+collection errors or remaining outgoing uses for `NO_PROGRESS_ROUNDS` rounds in a row),
+`cli_timeout` (the Gemini CLI ran past its wall-clock limit and was killed),
 `recursion_limit`, `test_timeout`, `llm_timeout`, `llm_unavailable` (the model provider kept failing
 or refused the call, e.g. a used-up quota), `harness_error`, `infra_fail`. The first seven are
 outcomes of the arm.

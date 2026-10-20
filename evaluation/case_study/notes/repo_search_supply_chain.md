@@ -300,10 +300,12 @@ PraisonAI (litellm plus 5 packages; aiohttp, urllib3 and chromadb are direct dep
 Run on the host with `recon-pipeline` at `426dd47`, CodeQL 2.27.0, DeepSeek v4 flash through
 OpenRouter; details in `candidates_dspy.md`.
 
-- **dspy:** 10 passed the gate. Substitutes: `portkey-ai` (coverage 0.66, +3 dependencies), `openai`
-  (0.59, +0 dependencies, the lowest security score 0.25), `freellmpool` (0.59, little known). The rest
-  are litellm upgrades 1.88.6–1.94.3 (coverage 0.46; all 17 advisories of 1.82.6 are fixed by 1.88.6).
-  78 dropped, mostly below 0.20 coverage, 6 because they depend on litellm.
+- **dspy:** 14 of 92 passed the gate, and the default `--top-k 10` returned the best 10. Substitutes:
+  `portkey-ai` (coverage 0.66, +3 dependencies), `openai` (0.59, +0 dependencies, the lowest security
+  score 0.25), `freellmpool` (0.59, little known). The rest of the 10 are litellm upgrades
+  1.88.6–1.94.3 (coverage 0.46; all 17 advisories of 1.82.6 are fixed by 1.88.6). The top 10 cut
+  litellm 1.95.1 and 1.96.2, `langchain` 1.4.6 (0.44) and `langchain-openai` 1.7.2 (0.32). 78 dropped:
+  72 below 0.20 coverage, 6 because they depend on litellm.
 - **PraisonAI:** only litellm upgrades passed (1.88.6–1.96.2, coverage 0.53). `openai` was dropped at
   coverage 0.08: retrieval measures the whole repository (1,038 litellm rows: batches, files,
   fine-tuning, assistants, vector stores), while the subject's scope is `llm.py`, whose litellm use is
@@ -314,7 +316,8 @@ OpenRouter; details in `candidates_dspy.md`.
   `get_supported_openai_params`), its exception types and its logging/callback hooks. The migration
   must replace those with project code, as dspy upstream did in `d0b89320`.
 
-The subject files keep `target_libraries = ["openai"]`; T3's rule is that the user picks the target.
+T3's rule is that the user picks the target. The user picked any-llm-sdk after §7.1, and commit
+`2ed86cb` set dspy's `target_libraries = ["any-llm-sdk"]` at 1.12.1.
 
 ### 7.1 any-llm-sdk scored by hand on dspy (2026-10-17)
 
@@ -343,7 +346,10 @@ no pipeline change. Result: `candidates_dspy_anyllm.json`.
 - **Why any-llm scores badly on security:** Scorecard for `mozilla-ai/any-llm` gives Code-Review 0
   ("Found 2/21 approved changesets") and Security-Policy 0 (no policy file). Not scored, in its favour:
   both releases carry verified PyPI publish attestations, and OSV lists no advisories.
-- **API mapping for 1.13.0** (the version the dspy image would install): `ContextWindowExceededError ->
+- **1.13.0 is not the version the dspy image installs.** It was uploaded on 2026-03-23 at 10:27 UTC,
+  after the snapshot's date-level cut-off, so the image installs 1.12.1
+  (`subjects/dspy/sbom_target.json`). 1.12.1 itself was not scored.
+- **API mapping for 1.13.0:** `ContextWindowExceededError ->
   any_llm.ContextLengthExceededError`, `BadRequestError -> any_llm.InvalidRequestError`, streaming types
   to `ChatCompletionChunk` / `ChunkChoice`; `completion`, `acompletion`, `responses`, `aresponses`,
   `embedding` and `aembedding` match by name. Not covered: `text_completion` (the LLM mapped it to

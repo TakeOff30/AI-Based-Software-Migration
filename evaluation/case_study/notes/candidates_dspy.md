@@ -11,7 +11,9 @@ Repository [stanfordnlp/dspy](https://github.com/stanfordnlp/dspy) at `a3874e343
 - CodeQL rows for `litellm` over the whole repository (tests included): 1137. The subject's scope is narrower (`dspy`, 29 sites).
 - Two earlier attempts in Docker were killed for memory while fetching the API surface of `transformers` 5.20.1 (a candidate); a third hung on OpenRouter with `:floor` routing. This run is the first complete one.
 
-## Candidates that passed the gate (10, ranked, lower security score is safer)
+## Candidates that passed the gate (14, top 10 shown, ranked, lower security score is safer)
+
+The run generated 92 candidates. The gate dropped 78 and kept 14. The run used the default `--top-k 10`, so it returned only the 10 best ranked. The 4 it cut were `litellm` 1.95.1, `litellm` 1.96.2, `langchain` 1.4.6 (API coverage 0.44) and `langchain-openai` 1.7.2 (API coverage 0.32).
 
 | Rank | Candidate | Kind | Relation | API coverage | Security score | added_dependencies | Scorecard maintained / code_review / security_policy | What it is |
 |---|---|---|---|---|---|---|---|---|
@@ -33,6 +35,8 @@ API mappings the LLM chose for the substitutes:
 - `freellmpool`: `ContextWindowExceededError` -> `freellmpool.ContextWindowExceeded`; `ModelResponseStream` -> `freellmpool.client.stream_call`; `OpenAIChatCompletion` -> `freellmpool.Reply`; `RateLimitError` -> `freellmpool.errors.ProviderHTTPError`; `_logging.verbose_logger` -> `freellmpool.observe.logger`; `acompletion` -> `freellmpool.aio.AsyncPool.achat`; `atext_completion` -> `freellmpool.aio.AsyncPool.achat`; `completion` -> `freellmpool.Pool.chat`; `embedding` -> `freellmpool.Pool.embed`; `supports_function_calling` -> `freellmpool.conformance.FEATURE_TOOLS`; `supports_response_schema` -> `freellmpool.conformance.FEATURE_JSON_SCHEMA`; `text_completion` -> `freellmpool.Pool.ask`; `types.llms.openai.ResponseAPIUsage` -> `freellmpool.artifacts.RunRecord.usage`; `types.llms.openai.ResponsesAPIResponse` -> `freellmpool.Reply.raw`; `types.utils.Delta` -> `freellmpool.stats.StatsStore.add`; `types.utils.GenericStreamingChunk` -> `freellmpool.client.stream_call`; `types.utils.ModelResponseStream` -> `freellmpool.client.stream_call`; `types.utils.Usage` -> `freellmpool.artifacts.RunRecord.usage`; `utils.Choices` -> `freellmpool.panel.PanelResult.__init__`; `utils.Function` -> `freellmpool.client.PostFn`; `utils.Message` -> `freellmpool.client.Message`; `utils.ModelResponse` -> `freellmpool.Model.name`
 
 ## Candidates the gate dropped (78)
+
+72 were dropped only for API coverage below 0.20. The other 6 depend on `litellm` itself, and their coverage was also below 0.20.
 
 - litellm-proxy-extras: API coverage 0.00 below 0.20
 - litellm-enterprise: API coverage 0.00 below 0.20
