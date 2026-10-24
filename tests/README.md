@@ -1,26 +1,13 @@
-# Unit tests
+# Tests
 
-Focused pytest suite grouped by domain:
+Unit tests of the pipeline and of `candidate_retrieval`.
 
-| Module | Coverage |
-|--------|----------|
-| `test_tools.py` | diff, write, filesystem, execution tools |
-| `test_subagents.py` | fixer, code reviewer, patch reviewer, fixer graph |
-| `test_pipeline.py` | blackboard, orchestrator, patch apply, migrator batch |
-| `test_evaluation.py` | SBOM adapter, outcome mapping, results JSONL |
-| `test_utils.py` | budget limits, structured output, JSON extraction |
+- `unit/`: the pipeline: tools, subagents, the orchestrator, the CodeQL code reviewer, the oracle, budget and logging helpers. `unit/conftest.py` holds the shared `MigrationSpec` factory; `unit/data/` and `unit/fixtures/` hold the test inputs.
+- `candidate_retrieval/`: the dependency search, the CodeQL queries, the ranking and the snapshot store.
 
-Shared fixtures live in `conftest.py`. The repo-root `conftest.py` unsets every key named in `.env` before each test, so results do not depend on the developer's `.env`.
-
-## Run
+The evaluation has its own tests in `evaluation/tests/` and `evaluation/case_study/tests/`. `pyproject.toml` lists all three folders as test paths. The repository's root `conftest.py` unsets every key named in `.env` before each test, so the results do not depend on the developer's `.env`.
 
 ```bash
-uv sync --group dev
-uv run pytest tests/ -q
-```
-
-Verbose:
-
-```bash
-uv run pytest tests/ -v
+uv sync
+uv run pytest -q
 ```
