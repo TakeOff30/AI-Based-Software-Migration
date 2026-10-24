@@ -28,12 +28,8 @@ from langgraph.errors import GraphRecursionError
 from utils.budget_tracker import load_llm_timeout_seconds
 from utils.llm_config import LlmSettings, load_llm_settings
 
-#: Sampling temperature for every pipeline agent; 0 keeps benchmark runs reproducible.
 AGENT_TEMPERATURE = 0.0
 
-#: Generated-token cap per agent turn (orchestrator, fixer, patch reviewer, web search).
-#: Reasoning counts against it. Uncapped, every agent looped for 131,072 tokens in one turn
-#: at least once (7-9 minutes); legitimate turns peaked at 24.8k, so the cap only stops loops.
 DEFAULT_SUBAGENT_NUM_PREDICT = 32768
 
 logger = logging.getLogger(__name__)
@@ -45,9 +41,7 @@ class AgentRun:
 
     state: dict[str, Any] = field(default_factory=dict)
     recursion_limit_hit: bool = False
-    #: Raised by provider-native structured output when the final reply does not parse.
     structured_output_error: StructuredOutputError | None = None
-    #: The provider could not parse a tool call of the model's last reply (kept only on request).
     tool_call_error: Exception | None = None
 
 
@@ -198,7 +192,6 @@ class ToolNamingChatOllama(ChatOllama):
             if isinstance(message, AIMessage)
             for call in message.tool_calls
         }
-        # The conversion is one Ollama message per input message, in order.
         for message, ollama_message in zip(messages, converted, strict=True):
             if isinstance(message, ToolMessage):
                 ollama_message["tool_name"] = message.name or called.get(message.tool_call_id, "")
@@ -283,8 +276,6 @@ def _build_chat_gemini(
     temperature: float,
     num_predict: int | None,
 ) -> ChatGoogleGenerativeAI:
-    # Gemini 3 rejects a turn whose earlier tool calls come back without their thought
-    # signatures; its OpenAI-compatible endpoint drops them, the native client keeps them.
     return ChatGoogleGenerativeAI(
         model=settings.model,
         temperature=temperature,
@@ -515,13 +506,12 @@ def extract_last_valid_json(text: str) -> dict[str, Any] | None:
 
 _T = TypeVar("_T")
 
-#: Provider-side noise worth one more try; anything else is a real fault.
 _TRANSIENT_PROVIDER_MARKERS = (
-    "Provider returned error",       # upstream 400 relayed by OpenRouter
-    "A Timeout Occurred",            # OpenRouter 504 gateway timeout
+    "Provider returned error",
+    "A Timeout Occurred",
     "'code': 504",
     "'code': 502",
-    "Internal Server Error",         # Ollama cloud error sent inside the stream (status -1)
+    "Internal Server Error",
 )
 _RETRY_BACKOFF_SECONDS = (5, 20)
 

@@ -62,7 +62,7 @@ def _first_difference(content: str, old_string: str) -> dict[str, Any] | None:
     lines = content.splitlines()
     if len(wanted) < 2:
         return None
-    best: tuple[int, int] | None = None  # (lines matched, start index)
+    best: tuple[int, int] | None = None
     for start, line in enumerate(lines):
         if line != wanted[0]:
             continue
@@ -125,7 +125,6 @@ def replace_once(
         return error("no_change", "old_string and new_string are identical.")
     occurrences = content.count(old_string)
     if occurrences == 0:
-        # An empty new_string is in every text, so it cannot show the edit was made.
         if new_string and new_string in content:
             return error("already_applied", "old_string is absent and new_string is already present.")
         result, _ = error("old_string_not_found", f"old_string was not found. {not_found_hint}")
@@ -173,7 +172,6 @@ def compute_diff(
     Returns ``reason`` on error: ``file_not_found``, ``old_string_not_found``,
     ``already_applied``, ``ambiguous_old_string``, ``no_change``, ``invalid_args``.
     """
-    # An empty new_string is a deletion; the text to replace is always needed.
     partial = bool(old_string or new_string)
     full = bool(original_content or modified_content)
 
@@ -283,7 +281,6 @@ def apply_diff(
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
 
-    # Bytes, not text: a text round trip turns CRLF into LF and rewrites every line.
     backup = path.read_bytes()
     normalized_diff = _normalize_diff_headers(unified_diff, path.name)
     if b"\r\n" in backup:
@@ -295,7 +292,6 @@ def apply_diff(
 
     try:
         result = subprocess.run(
-            # No .rej or .orig files: a failed hunk must not leave debris in the target repo.
             ["patch", "--forward", "--no-backup-if-mismatch", "--reject-file=-", "-p0", str(path), tmp_path],
             capture_output=True,
             text=True,

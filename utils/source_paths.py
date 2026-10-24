@@ -18,7 +18,6 @@ SOURCE_SUFFIX: dict[str, str] = {"pypi": ".py", "maven": ".java"}
 
 _TEST_DIR_NAMES = frozenset({"test", "tests", "testing"})
 
-#: Directories that never hold migration targets, shared by both ecosystems.
 _EXCLUDED_DIR_NAMES = frozenset(
     {".eggs", ".git", ".tox", ".venv", "__pycache__", "build", "dist", "node_modules", "site-packages", "venv"}
 )

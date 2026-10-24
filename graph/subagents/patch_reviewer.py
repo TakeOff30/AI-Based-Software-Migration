@@ -65,7 +65,6 @@ def build_patch_reviewer_task(
         "last_test": _last_test(board),
         "orchestrator_instructions": orchestrator_instructions,
     }
-    # The fixer's one-line-per-member view: raw rows grew the first prompt to 157k tokens.
     manifest_text = ManifestPromptRenderer(Path(board.spec.target_repo_path)).render(
         board.manifest, error_text=None
     )

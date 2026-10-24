@@ -8,10 +8,7 @@ from .test_companion import TestCompanion
 
 class OccurrenceManifest(BaseModel):
     occurrences: list[CodeOccurrence]
-    #: Uses of the outgoing library inside test code (R_test). Collected only when the
-    #: run lets the migrator edit test harness code; never counted in `occurrences`.
     test_occurrences: list[CodeOccurrence] = Field(default_factory=list)
-    #: Test-imported packages that require a removed package; their test uses are in `test_occurrences`.
     test_companions: list[TestCompanion] = Field(default_factory=list)
     search_summary: str
     empty: bool

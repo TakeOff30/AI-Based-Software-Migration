@@ -15,7 +15,6 @@ from models import Blackboard, MigrationOutcome
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 BudgetKind = Literal["llm_calls", "fixer_iterations"]
-#: Chars of the last test output kept on the outcome (the tail is at most 150 lines).
 TEST_SUMMARY_MAX_CHARS = 8000
 
 
@@ -23,17 +22,12 @@ TEST_SUMMARY_MAX_CHARS = 8000
 class BudgetLimits:
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
-    #: Most model calls one fixer round may make; None leaves only the remaining budget as its bound.
     fixer_round_max_calls: int | None = None
-    #: Calls kept on top of one patch review, so a round never starts that leaves no room to review it.
     reserve_margin_calls: int = 10
-    #: What one patch review is assumed to cost until one was measured in this run.
     reviewer_estimate_calls: int = 15
-    #: Test rounds in a row without more oracle passes after which the run stops; 0 never stops.
     no_progress_rounds: int = 3
 
 
-#: A fixer round with fewer calls left cannot read the failing code and edit it.
 MIN_FIXER_ROUND_CALLS = 5
 
 
@@ -131,7 +125,6 @@ class BudgetTracker:
     def __init__(self, board: Blackboard, limits: BudgetLimits | None = None) -> None:
         self.board = board
         self.limits = limits or load_budget_limits()
-        # Subagents run on LangGraph tool-node threads and share this board.
         self._lock = threading.Lock()
 
     def record_llm_call(self, count: int = 1) -> None:
@@ -238,8 +231,6 @@ class LlmCallBudgetHandler(BaseCallbackHandler):
     otherwise it only logs it and the call goes ahead, so a subagent round never stops.
     """
 
-    #: LangChain logs and swallows callback exceptions unless the handler opts in; without
-    #: this a subagent went on calling the model past the cap until its recursion limit.
     raise_error = True
 
     def __init__(self, tracker: BudgetTracker) -> None:

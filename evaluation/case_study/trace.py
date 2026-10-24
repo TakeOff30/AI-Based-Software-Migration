@@ -36,13 +36,9 @@ from utils.pipeline_callbacks import TEST_RUN_EVENT
 TRACE_FILE = "trace.jsonl"
 MESSAGES_DIR = "messages"
 
-#: Top-level nodes of the orchestrator graph, in the order they run.
 PIPELINE_NODES = ("baseline_tests", "deep_orchestrator")
-#: Agents that make LLM calls, as named by their `lc_agent_name` metadata.
 AGENTS = ("migration_orchestrator", "web-search-agent", "fixer-agent", "patch-reviewer-agent")
-#: One call of this orchestrator tool is one retry round.
 ITERATION_TOOL = "run_fixer"
-#: This tool applies an approved batch and returns the test result.
 TEST_ROUND_TOOL = "run_patch_reviewer"
 _ROUND_FIELDS = ("passed", "total_tests", "failed_tests", "collection_errors", "failure_kind", "summary", "output_tail")
 
@@ -173,10 +169,8 @@ class TraceCallbackHandler(BaseCallbackHandler):
         self._started: dict[UUID, _Started] = {}
         self.iteration = 0
         self._test_rounds = 0
-        #: Full output of the test run the pipeline last reported (`TEST_RUN_EVENT`).
         self._test_run_output: str | None = None
 
-    # -- attribution helpers ------------------------------------------------
 
     @property
     def recorder(self) -> TraceRecorder:
@@ -228,7 +222,6 @@ class TraceCallbackHandler(BaseCallbackHandler):
         )
         return started
 
-    # -- graph nodes ----------------------------------------------------------
 
     def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, tags=None, metadata=None, **kwargs):
         self._remember(run_id, parent_run_id)
@@ -237,7 +230,6 @@ class TraceCallbackHandler(BaseCallbackHandler):
             return
         self._node_runs[run_id] = name
         self._start("node_span", run_id, parent_run_id, metadata)
-        # `_start` resolved the node before this run was registered; fix it up.
         self._started[run_id].node = name
 
     def on_chain_end(self, outputs, *, run_id, **kwargs):
@@ -248,7 +240,6 @@ class TraceCallbackHandler(BaseCallbackHandler):
         if run_id in self._node_runs:
             self._finish(run_id, ok=False, error=f"{type(error).__name__}: {error}")
 
-    # -- LLM calls --------------------------------------------------------------
 
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, tags=None, metadata=None, **kwargs):
         prompt = [_prompt_entry(m) for batch in messages for m in batch]
@@ -278,7 +269,6 @@ class TraceCallbackHandler(BaseCallbackHandler):
     def on_llm_error(self, error, *, run_id, **kwargs):
         self._finish(run_id, ok=False, error=f"{type(error).__name__}: {error}", **_usage(None))
 
-    # -- tool calls ---------------------------------------------------------------
 
     def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, tags=None, metadata=None, inputs=None, **kwargs):
         name = kwargs.get("name") or (serialized or {}).get("name") or "tool"

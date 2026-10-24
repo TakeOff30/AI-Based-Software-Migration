@@ -30,7 +30,6 @@ from typing import TypeVar
 _Item = TypeVar("_Item", bound=Hashable)
 
 HOLE = "·"
-#: An exception type from the outgoing library; it may become an allowed replacement type.
 LIBRARY_TYPE = "⟨LIB⟩"
 
 
@@ -52,11 +51,8 @@ class TestOracle:
     __test__ = False
 
     asserts: tuple[str, ...] = ()
-    #: Per assert, the inputs that reach it through the test's locals; empty when the checker follows none.
     assert_inputs: tuple[frozenset[str], ...] = ()
-    #: One fingerprint per parametrized case; empty for a plain test.
     cases: tuple[str, ...] = ()
-    #: The case fingerprints per parametrize decorator; the runner collects their product.
     case_groups: tuple[tuple[str, ...], ...] = ()
     skips: tuple[str, ...] = ()
 
@@ -73,7 +69,6 @@ class TestFileOracle:
     __test__ = False
 
     tests: dict[str, TestOracle] = field(default_factory=dict)
-    #: Skip markers outside a test: module ``pytestmark``, class decorators.
     scope_skips: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def node_ids(self) -> list[str]:
@@ -100,7 +95,6 @@ class OracleParseError(Exception):
     """The source cannot be parsed, so its oracle is unknown."""
 
 
-#: What a library exception type may become when the checker allows no builtins.
 TARGET_ONLY_PATTERN = r"(?:⟨LIB⟩|⟨TARGET:[^⟩]*⟩)"
 
 
@@ -150,7 +144,6 @@ class OracleChecker(ABC):
     types such an exception may become.
     """
 
-    #: Regex alternatives a ``LIBRARY_TYPE`` fingerprint may turn into.
     replacement_pattern: str = TARGET_ONLY_PATTERN
 
     def __init__(self, library_prefixes: Sequence[str] = (), replacement_prefixes: Sequence[str] = ()) -> None:
@@ -232,7 +225,6 @@ class OracleChecker(ABC):
             if already[fingerprint] > 0:
                 already[fingerprint] -= 1
                 continue
-            # The k-th assert of a shape is compared with the k-th new one of that shape, as written.
             ordinal = [a for a in old_asserts if a[0] == fingerprint].index((fingerprint, inputs))
             same_shape = [n for f, n in new_asserts if _fingerprint_matches(fingerprint, f, self.replacement_pattern)]
             counterpart = same_shape[ordinal] if ordinal < len(same_shape) else min(same_shape, key=len)

@@ -68,9 +68,6 @@ class SearchResult:
     title: str
     url: str
     snippet: str
-    #: Stable identifier of the backing page, derived from its URL. It is what a
-    #: candidate cites as evidence, and is present in every mode so the agents are
-    #: given the same contract live as on a frozen corpus.
     doc_id: str | None = None
 
     def as_payload(self) -> dict[str, str]:
@@ -216,19 +213,13 @@ class LiveDDGSBackend:
     the whole interpreter when every call constructed its own Rust HTTP client at once.
     """
 
-    #: Per-request timeout handed to the engines; the tool adds a hard deadline on top.
     DEFAULT_TIMEOUT_SECONDS = 20
-    #: Searches allowed at the same time; engines rate-limit bursts anyway.
     DEFAULT_MAX_CONCURRENT = 2
     MAX_CONCURRENT_ENV = "WEB_SEARCH_MAX_CONCURRENT"
-    #: Comma-separated engines tried one at a time, e.g. "yahoo,duckduckgo"; "auto" is `AUTO_ENGINES`.
     BACKENDS_ENV = "WEB_SEARCH_BACKENDS"
     AUTO_ENGINES = ("yahoo", "duckduckgo", "brave", "mojeek")
-    #: Seconds between two engine requests from this process; 0 = no pacing.
     MIN_INTERVAL_ENV = "WEB_SEARCH_MIN_INTERVAL_S"
-    #: Seconds to wait before asking once more when no engine answered; 0 = no second pass.
     RETRY_AFTER_ENV = "WEB_SEARCH_RETRY_AFTER_S"
-    #: Seconds a blocked engine is skipped; asking it again at once only extends the block.
     BLOCK_COOLDOWN_ENV = "WEB_SEARCH_BLOCK_COOLDOWN_S"
     DEFAULT_BLOCK_COOLDOWN_S = 300.0
 

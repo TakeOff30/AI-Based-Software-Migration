@@ -38,7 +38,6 @@ _LITERALS = frozenset(
         "text_block", "true", "false", "null_literal",
     }
 )
-#: `true`/`false`/`null` are as often library flags that a substitution drops as they are test data.
 _DATA_LITERALS = _LITERALS - {"true", "false", "null_literal"}
 
 
@@ -174,7 +173,6 @@ class _Fingerprinter:
         if kind == "unary_expression":
             operator = _text(node.child_by_field_name("operator"))
             operand = self.expr(node.child_by_field_name("operand"))
-            # Arithmetic on a hole is still a hole (`MIN` -> `-MAX`); `!` is assert logic.
             if operand == HOLE and operator != "!":
                 return HOLE
             return f"({operator} {operand})"
@@ -189,7 +187,6 @@ class _Fingerprinter:
         if kind in ("array_initializer", "element_value_array_initializer"):
             return "{" + ", ".join(self.expr(c) for c in node.named_children) + "}"
         if kind == "method_invocation" and node.child_by_field_name("object") is None:
-            # A bare call inside an assert is a matcher (`equalTo(200)`): its name is part of the oracle.
             return self._call(node)
         parts = [part for child in node.named_children if (part := self.expr(child)) != HOLE]
         return HOLE + (f"({', '.join(parts)})" if parts else "")
@@ -203,7 +200,6 @@ class _Fingerprinter:
         written = _text(node)
         qualified = written if "." in written else self._imports.get(written)
         if qualified is None:
-            # java.lang or the test's own package: either way the type must not change.
             return builtin_type(written)
         if self._checker.is_library_name(qualified):
             return LIBRARY_TYPE
@@ -324,7 +320,6 @@ def _assert_fingerprints(
         if found is None:
             continue
         fingerprint, outer = found
-        # An expected value kept in a local (`int expected = 3;`) is part of the assert.
         read = {_text(n) for n in _descendants(outer) if n.type == "identifier"}
         bound = sorted(value for name in read for value in bindings.get(name, ()))
         if bound:

@@ -50,7 +50,6 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
     assert "\n## base_urls.py\n" in text
     assert "\n## faktura/admin.py\n" in text
     assert text.count(str(ROOT.resolve())) == 1
-    # The example prefers a real use over the import line; lines list every use.
     assert "  removed*  Django.url          L12 L20-21  url(r'^admin/', admin.site.urls)," in text
     assert "  kept      Django.get_version  L9          from django import get_version" in text
     assert "  unknown   Django.gettext      L3          from django.utils.translation import gettext" in text
@@ -60,8 +59,6 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
 
 
 def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_path, monkeypatch):
-    # The benchmark spec carries `workspace/repos_x/target/<repo>` while CodeQL
-    # reports absolute paths; both must resolve to the same root.
     monkeypatch.chdir(tmp_path)
     root = Path("workspace/target/repo")
     manifest = OccurrenceManifest(

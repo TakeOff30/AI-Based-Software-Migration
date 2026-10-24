@@ -57,7 +57,7 @@ def research_digest_for(packages: Sequence[str], modules: Collection[str]) -> ty
         "ApiMigrationNote", __base__=ApiMigrationNote, package_name=(Literal[tuple(packages)], ...)  # type: ignore[valid-type]
     )
 
-    class ResearchDigest(_ResearchDigest):  # the answer tool is named after the class
+    class ResearchDigest(_ResearchDigest):
         notes: list[note_model]  # type: ignore[valid-type]
 
         def accept(self) -> tuple["ResearchDigest", str]:

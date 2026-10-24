@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 from utils.agent_utils import tool_guard
 
-#: Seconds a timed-out test command gets between SIGTERM and SIGKILL.
 _STOP_GRACE_S = 10
 
 _CACHE_DIR_NAME = ".pytest_cache"

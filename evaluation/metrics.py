@@ -43,8 +43,6 @@ def _extract_edits(diff_text: str) -> dict[str, set[int]]:
         header_match = _RE_FILE_HEADER.match(file_diff.splitlines()[0])
         if not header_match:
             continue
-        # git diff writes a/pkg/mod.py; the benchmark's gold patches are p0 and
-        # write pkg/mod.py. Both sides must key on the same repo-relative path.
         filename = header_match.group(1)
         if filename == "/dev/null":
             new_header = _RE_NEW_FILE_HEADER.search(file_diff)
@@ -74,7 +72,6 @@ def _extract_edits(diff_text: str) -> dict[str, set[int]]:
                             edits[filename].add(current_line)
                             current_line += 1
                 else:
-                    # pure insertion: record the insertion point once
                     edits[filename].add(current_line)
 
     return edits
@@ -226,8 +223,6 @@ def compute_retrieval_quality(results: list[dict], window: int = 3) -> dict:
         precisions.append(len(relevant) / len(occurrences))
         recalls.append(len(covered) / len(gold_locations))
 
-        # Rows the API-surface check marked `removed` are the leads the migrator is
-        # told to patch unconditionally, so they get their own precision/recall.
         removed = [occ for occ in occurrences if occ.get("api_status") == "removed"]
         removed_rows += len(removed)
         if removed:

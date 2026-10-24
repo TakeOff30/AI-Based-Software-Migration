@@ -20,12 +20,7 @@ logger = logging.getLogger(__name__)
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 
 
-#: PyPI distribution name -> importable module root, for the cases where they differ.
-#: Keys are canonical (see `_canonical_distribution`); without them CodeQL matches
-#: nothing and the retriever silently reports zero occurrences.
 IMPORT_NAME_OVERRIDES: dict[str, str] = {
-    # Stopgap: the pipeline reads the real roots from the installed distribution
-    # (tools/target_inspection.py); this covers the CodeQL scan and runs without that inspection.
     "any-llm-sdk": "any_llm",
     "attrs": "attr",
     "ax-platform": "ax",
@@ -57,8 +52,6 @@ class CodeRetrievalLimits:
 
     context_lines: int = 3
 
-    # Safety bounds for pathological repos. The migrator prompt aggregates rows per
-    # (file, member), so prompt size no longer depends on the row count directly.
     max_occurrences_per_file: int = 100
     max_occurrences: int = 1500
 
@@ -269,8 +262,6 @@ def dedupe_and_cap(
         key=lambda o: (o.file_path, o.line_start, o.api_call),
     )
 
-    # Both caps pick round-robin so that a rare member deep in a file, or a file
-    # late in path order, survives ahead of the thirteenth use of a common one.
     per_file_kept = [
         _round_robin(_group_by(rows, key=lambda o: o.api_call), limits.max_occurrences_per_file)
         for rows in _group_by(ordered, key=lambda o: o.file_path)

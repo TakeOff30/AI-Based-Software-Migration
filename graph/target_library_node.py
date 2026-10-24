@@ -20,8 +20,6 @@ from tools.installed_packages import register_installed_packages
 from tools.target_inspection import environment_for, inspect_target_libraries
 from utils import log_pipeline_section, log_write
 
-#: Characters of surface listing in the fixer task (resent on every fixer call) and in the
-#: orchestrator's first message.
 FIXER_LISTING_CHARS = 6000
 ORCHESTRATOR_LISTING_CHARS = 2500
 

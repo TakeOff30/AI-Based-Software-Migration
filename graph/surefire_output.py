@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from models.testing import TestFailure
 
 _SUMMARY = re.compile(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$", re.MULTILINE)
-#: A module's own summary, as Surefire prints it; the run script's summed line has no `[LEVEL]` prefix.
 _MODULE_SUMMARY = re.compile(
     r"^\[(?:INFO|WARNING|ERROR)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$", re.MULTILINE
 )
@@ -28,7 +27,6 @@ _TEST_HEADER = re.compile(r"^\[ERROR\] (\S+)\(([\w.$]+)\)\s+Time elapsed: .*<<< 
 _FRAME = re.compile(r"^\s+at (\S+\(.*\))\s*$")
 _JAVAC = re.compile(r"^\[ERROR\] (/\S+\.java):\[(\d+),(\d+)\] (.+)$")
 _MAVEN_MARKER = re.compile(r"^\[(INFO|ERROR|WARNING)\] ", re.MULTILINE)
-#: Frames of the JDK, the test and mocking frameworks and Maven: never where the fix goes.
 _LIBRARY_PREFIXES = (
     "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.junit.", "junit.", "org.mockito.", "org.powermock.",
     "net.bytebuddy.", "org.apache.maven.", "org.springframework.", "org.hamcrest.", "org.assertj.",
@@ -38,7 +36,6 @@ _MAX_FRAMES = 6
 
 @dataclass
 class SurefireFailure:
-    #: `org.x.FooTest.testName`
     test_id: str
     outcome: str
     message: str = ""

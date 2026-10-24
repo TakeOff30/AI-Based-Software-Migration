@@ -81,7 +81,7 @@ class EcosystemSurfacePaths:
                 return self._pypi.paths(package, version)
             surface = self._maven.surface(self._ecosystem.ref(package, version))
             return set(surface) or None
-        except Exception as exc:  # network, install or parser failure: judge nothing
+        except Exception as exc:
             logger.warning("API surface of %s %s unavailable: %s", package, version, exc)
             return None
 
@@ -492,7 +492,7 @@ def annotate_blackboard_manifest(
         annotator = ApiStatusAnnotator(surfaces, judge)
         result = annotator.annotate(manifest, spec.sbom_diff, replaced) if manifest.occurrences else None
         test_rows = _annotated_test_rows(annotator, manifest, spec.sbom_diff, replaced)
-    except Exception as exc:  # the manifest is still usable without status
+    except Exception as exc:
         logger.warning("Manifest annotation failed; rows stay unknown: %s", exc)
         return None
     annotated = result.manifest if result is not None else manifest

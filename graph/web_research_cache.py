@@ -29,7 +29,6 @@ def configure_web_research_from_env() -> SnapshotMode:
         snapshot_id=SNAPSHOT_ID,
         mode=mode,
     )
-    # In replay the store answers from disk or raises, so the live backend is never called.
     set_search_backend(RecordedSearchBackend(LiveDDGSBackend(), store))
     knowledge.configure(cache=store)
     return mode

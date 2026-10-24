@@ -58,7 +58,6 @@ def test_the_rescan_runs_after_apply_and_names_the_removed_members_still_used(mo
     assert board.remaining_removed == 1
     assert board.fixer_directives.startswith("1 removed member(s) still used after apply")
     assert "collections.Mapping  app.py:6" in board.fixer_directives
-    # Passing tests are not the end when the scan still sees a removed member.
     assert response["passed"] is True and response["next_action"] == "run_fixer"
 
 
@@ -95,7 +94,7 @@ def test_the_reviewers_manifest_survives_the_rescan_for_metrics(monkeypatch):
         return {"status": "ok", "remaining_removed": 0, "removed_members": []}
 
     _apply_and_test(board, rescan, monkeypatch)
-    _apply_and_test(board, rescan, monkeypatch)  # a second wave must not overwrite the copy
+    _apply_and_test(board, rescan, monkeypatch)
 
     assert board.manifest is after and board.reviewed_manifest is reviewed
     assert board.remaining_removed == 0

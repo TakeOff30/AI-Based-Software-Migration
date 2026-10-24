@@ -24,7 +24,6 @@ from typing import Any, Iterable
 from .study import STUDY_FILE
 from .trace import TRACE_FILE
 
-#: Same set as `runner.INFRA_REASONS`; not imported, so the analysis runs without the pipeline's dependencies.
 INFRA_REASONS = frozenset({"test_timeout", "llm_timeout", "llm_unavailable", "harness_error", "infra_fail"})
 
 RUN_FILE = "run.json"
@@ -32,7 +31,6 @@ OUTCOME_FILE = "outcome.json"
 PRICES_FILE = "prices.toml"
 FIGURES_DIR = "figures"
 
-# --- statistics ------------------------------------------------------------------
 
 
 def pass_at_1(successes: int, runs: int) -> float | None:
@@ -76,7 +74,6 @@ def wilson_interval(successes: int, runs: int, z: float = 1.96) -> tuple[float, 
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
-# --- cost ----------------------------------------------------------------------
 
 
 def load_prices(study_dir: Path) -> dict[str, Any]:
@@ -101,7 +98,6 @@ def cost_usd(tokens_in: int, tokens_out: int, tokens_cached: int, price: dict[st
     )
 
 
-# --- loading -------------------------------------------------------------------
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -118,7 +114,6 @@ def run_dirs(study_dir: Path) -> list[Path]:
     return sorted(p for p in study_dir.glob("*/rep*") if p.is_dir() and (p / RUN_FILE).exists())
 
 
-#: The orchestrator's delegating tools; their spans give wall time per pipeline step.
 ORCHESTRATOR_TOOLS = frozenset({"run_code_reviewer", "run_web_search", "run_fixer", "run_patch_reviewer"})
 
 
@@ -145,7 +140,6 @@ def _trace_totals(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
             totals["tool_calls"] += 1
             totals["tool_latency_ms"] += int(record.get("latency_ms") or 0)
             if record.get("tool_name") in ORCHESTRATOR_TOOLS:
-                # Wall time per orchestrator step: the subagent it delegates to, plus tests and apply.
                 totals["wall_by_node_ms"][record["tool_name"]] += int(record.get("latency_ms") or 0)
         elif kind == "node_span":
             totals["wall_by_node_ms"][node] += int(record.get("latency_ms") or 0)
@@ -223,7 +217,6 @@ def load_llm_calls(study_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-# --- summaries -----------------------------------------------------------------
 
 
 def _rate_block(successes: int, runs: int) -> dict[str, Any]:
@@ -267,7 +260,6 @@ def summarize(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "median_cost_usd": _median_or_none([r.get("cost_usd") for r in rows]),
             "median_iterations": _median_or_none([r.get("iterations") for r in rows]),
             "attributions": dict(attributions),
-            #: Runs whose production code wrote onto the target library's module (a flag, not part of success).
             "target_library_patched": sum(1 for r in rows if r.get("target_library_patched")),
         }
     return summary
@@ -294,7 +286,6 @@ def write_tables(study_dir: Path) -> dict[str, Any]:
     return summary
 
 
-# --- figures -------------------------------------------------------------------
 
 _TIER_X = {"easy": 0, "medium": 1, "hard": 2}
 _KIND_MARKER = {"version_minimal": "o", "version_maximal": "s", "substitution": "^", None: "x"}

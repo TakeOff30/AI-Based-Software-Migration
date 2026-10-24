@@ -51,7 +51,6 @@ def test_codeql_rows_keep_only_files_git_lists_with_the_same_case(tmp_path: Path
             return repo_root / "db"
 
         def query(self, roots, db_path, label):
-            # On macOS CodeQL also extracts `pkg/Ganomaly/model.py`: the file system resolves it to the real file.
             return [
                 {"filePath": str(repo / rel), "startLine": "1", "endLine": "1", "memberName": "lightning"}
                 for rel in ("pkg/ganomaly/model.py", "pkg/Ganomaly/model.py", "pkg/added_by_agent.py")

@@ -204,8 +204,6 @@ def _repair_message(schema: type[BaseModel], error: str) -> HumanMessage:
     )
 
 
-#: `__start__` plus one structured-output step, with room for one disobedient tool
-#: round and two validation retries.
 _STRUCTURED_REPAIR_RECURSION_LIMIT = 6
 
 
@@ -262,7 +260,6 @@ def _invoke_agent_with_structured_repair(
     prior_messages = close_dangling_tool_calls(list(run.state.get("messages") or initial_messages))
     failed_reply = run.structured_output_error
     if failed_reply is not None:
-        # The unparseable reply is not in the snapshot; show it to the model with the error.
         if not failed_reply.ai_message.tool_calls:
             prior_messages.append(failed_reply.ai_message)
         error = str(getattr(failed_reply, "source", failed_reply))
@@ -343,8 +340,6 @@ def invoke_web_search(
         model=make_chat_model(temperature=AGENT_TEMPERATURE, num_predict=web_search_num_predict()),
         tools=[*web_search_tools(search, board.spec.migration_type), _answer_tool(schema)],
         system_prompt=web_search_system_prompt,
-        # Raise once retries run out: a repair turn after a failed call made the model write
-        # a digest from memory, without one search, and the fixer trusted it.
         middleware=[TransientModelRetry(on_exhausted="raise"), RepeatedCallGuard(hint=WEB_SEARCH_REPEAT_HINT)],
         name=WEB_SEARCH_AGENT_NAME,
     )
@@ -510,7 +505,6 @@ def invoke_patch_reviewer(
         config=config,
         schema=PatchReview,
         agent_name=PATCH_REVIEWER_AGENT_NAME,
-        # An approve applies and tests immediately, so a partial review must never approve.
         partial_hint=(
             "Review only the patches you have read. If any patch was not reviewed, set "
             "batch_decision to revise and name those files."

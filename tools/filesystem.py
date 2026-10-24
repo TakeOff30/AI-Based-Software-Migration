@@ -4,7 +4,6 @@ import re
 import fnmatch
 from utils.agent_utils import tool_guard
 
-#: Text `read_file` returns per call (~25k tokens); longer ranges are cut at a whole line.
 READ_FILE_MAX_CHARS = 100_000
 _BINARY_SNIFF_BYTES = 8192
 
@@ -40,7 +39,6 @@ def is_excluded(path: Path, root: Path, exclude_patterns: list[str]) -> bool:
     for pat in exclude_patterns:
         if fnmatch.fnmatch(rel, pat):
             return True
-        # **/.venv/** won't match .venv/ at root — strip **/ and retry
         if pat.startswith('**/') and fnmatch.fnmatch(rel, pat[3:]):
             return True
     return False

@@ -45,7 +45,6 @@ class SbomRisk(BaseModel):
     cvss_sum: float = 0.0
     epss_sum: float = 0.0
     kev_hits: int = 0
-    #: Components whose lookup failed; the columns above are lower bounds when non-empty.
     lookup_failures: list[str] = Field(default_factory=list)
 
     @property
@@ -93,7 +92,6 @@ class RiskScorer:
 class SecurityDelta(BaseModel):
     source: SbomRisk
     twin: SbomRisk
-    #: twin − source per column; negative is safer.
     delta: dict[str, float]
     introduced: list[str]
     eliminated: list[str]
@@ -101,7 +99,6 @@ class SecurityDelta(BaseModel):
     target_cve: str | None
     target_cve_eliminated: bool | None
     landed: bool
-    #: potential gain per column (source − twin), and the same gated on `landed`.
     potential_gain: dict[str, float]
     realised_gain: dict[str, float]
 

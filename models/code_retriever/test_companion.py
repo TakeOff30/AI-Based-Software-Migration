@@ -10,5 +10,4 @@ class TestCompanion(BaseModel):
 
     import_root: str
     distribution: str
-    #: The removed distributions it requires.
     depends_on: list[str]

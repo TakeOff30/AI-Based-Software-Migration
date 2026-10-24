@@ -87,16 +87,11 @@ TERMINATION_REASONS = (
     "harness_error",
     "infra_fail",
 )
-#: Marker `tools.execution.run_tests` writes when the test command hit its timeout.
 _TEST_TIMEOUT_MARKER = "test run timed out after"
-#: Must match oracle_support/run_tests.sh: run_suite.sh could not start the tests (a test service did not come up).
 _ENVIRONMENT_DOWN_MARKER = "=== the test environment did not start ==="
-#: Environment variable the subject images read to stop a retry round after N failures.
 ROUND_MAXFAIL_ENV = "CASE_STUDY_MAXFAIL"
 SECURITY_ATTEMPTS = 3
-#: Where run_suite.sh / run_oracle.sh write suite.xml / oracle.xml when set.
 JUNIT_DIR_ENV = "CASE_STUDY_JUNIT_DIR"
-#: run_tests.sh runs the suite alone; the harness runs the oracle in a container of its own.
 SKIP_ORACLE_ENV = "CASE_STUDY_SKIP_ORACLE"
 _CONTAINER_JUNIT_DIR = "/case_study_junit"
 _ORACLE_COMMAND = "sh /opt/case_study/run_oracle.sh"
@@ -123,7 +118,6 @@ def _docker_name(text: str) -> str:
     return re.sub(r"[^a-z0-9_.-]+", "-", text.lower())
 
 
-# --- classification ---------------------------------------------------------------
 
 
 def _provider_failure(error: BaseException) -> bool:
@@ -184,7 +178,6 @@ def preflight_failure(environment: EnvironmentCheck, search: dict[str, Any], har
     return None
 
 
-# --- per-run artifact writer -----------------------------------------------------------
 
 
 class StateUpdateWriter:
@@ -242,31 +235,23 @@ class FinalTests:
     oracle_output: str = ""
 
 
-# --- the runner ---------------------------------------------------------------------------
 
 
 @dataclass
 class RunnerSettings:
     study_dir: Path
-    #: Parent of every study's workspace; the runner works in `<workspace_dir>/<study id>/`.
     workspace_dir: Path
     snapshot_dir: Path
     snapshot_id: str
     snapshot_mode: SnapshotMode = SnapshotMode.RECORD
     thresholds: TierThresholds = field(default_factory=TierThresholds)
     max_retries: int = 5
-    #: Retry rounds stop after this many failures; None runs the full suite every round.
     round_maxfail: int | None = None
     model: str = field(default_factory=lambda: os.getenv("MODEL", "unknown"))
-    #: Recorded per run: the same weights served by another provider are another setup.
     provider: str = "unknown"
-    #: "pipeline" or "gemini-cli"; decides whether a failed search probe stops the run.
     harness: str = "pipeline"
-    #: Injected so tests can run the loop without a graph; defaults to `main.run_pipeline`.
     pipeline: Callable[..., PipelineOutcome] | None = None
-    #: Injected so tests run without the network; defaults to `preflight.probe_search`.
     search_probe: Callable[[], dict[str, Any]] | None = None
-    #: Seconds before the n-th retry of the security lookups is n times this.
     security_retry_wait_s: float = 10.0
 
     @property
@@ -281,7 +266,6 @@ class CaseStudyRunner:
         self._store = SnapshotStore(root=settings.snapshot_dir, snapshot_id=settings.snapshot_id, mode=settings.snapshot_mode)
         self._references: dict[str, ReferenceTests | None] = {}
 
-    # -- preparation -----------------------------------------------------------------
 
     def workspace(self, subject: Subject) -> SubjectWorkspace:
         return SubjectWorkspace(self._s.workspace_dir / self._s.study_id, subject)
@@ -395,7 +379,6 @@ class CaseStudyRunner:
                           regression_set=len(reference.regression_set()))
         return reference
 
-    # -- one repetition --------------------------------------------------------------------
 
     def run_dir(self, subject: Subject, rep: int) -> Path:
         return self._s.study_dir / subject.id / f"rep{rep}"
@@ -434,7 +417,6 @@ class CaseStudyRunner:
         flags = "".join(f" -e {key}={value}" for key, value in env.items())
         flags += "".join(f" --label {key}={value}" for key, value in self._labels(subject).items())
         flags += "".join(f" -v {path.resolve()}:{inside}" for path, inside in (mounts or {}).items())
-        # --init: a timeout's SIGTERM reaches the tests through tini, so the container stops and --rm removes it.
         docker = (
             f"docker run --rm --init --network {subject.build.network} --user {_CURRENT_UID_GID}{flags}"
             f" -v {target.resolve()}:{subject.build.workdir} {image}"
@@ -537,7 +519,7 @@ class CaseStudyRunner:
                 outcome = pipeline(spec, callbacks=[TraceCallbackHandler(recorder)], on_update=updates)
             else:
                 self._journal.log("preflight_failed", run_id=run_id, reason=refused)
-        except BaseException as exc:  # every failure is data; the artifacts must still be written
+        except BaseException as exc:
             error = exc
             (run_dir / "error.txt").write_text("".join(traceback.format_exception(exc)), encoding="utf-8")
         finally:
@@ -641,7 +623,7 @@ class CaseStudyRunner:
 
     @staticmethod
     def _default_pipeline() -> Callable[..., PipelineOutcome]:
-        from main import run_pipeline  # graph modules build LLM clients at import time
+        from main import run_pipeline
 
         return run_pipeline
 
@@ -686,7 +668,6 @@ class CaseStudyRunner:
             record["r_post_error"] = f"{type(exc).__name__}: {exc}"
             self._journal.log("r_post_failed", run_id=record["run_id"], error=record["r_post_error"])
         if subject.ecosystem == "pypi":
-            # CodeQL sees a use only through its import; uses left under a removed import are found here.
             dangling = dangling_uses(source, target, {row.file for row in required_rows}, subject.migration.outgoing)
             write_rows_csv(dangling, run_dir / "R_dangling.csv")
             residual_rows = residual_rows + dangling
@@ -752,7 +733,6 @@ class CaseStudyRunner:
         source_path, twin_path = run_dir / "sbom_source.json", run_dir / "sbom_twin.json"
         if not (source_path.exists() and twin_path.exists()):
             return None
-        # OSV and EPSS answer 5xx now and then; the store keeps every answer already read, so a retry repeats only the failed one.
         for attempt in range(1, SECURITY_ATTEMPTS + 1):
             try:
                 ecosystem = ecosystem_object(subject.ecosystem)

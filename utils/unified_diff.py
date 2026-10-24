@@ -61,7 +61,7 @@ def apply_unified_diff(source: str, diff: str) -> str | None:
     """``source`` with ``diff`` applied, or None when a context or removed line does not match."""
     lines = source.splitlines(keepends=True)
     out: list[str] = []
-    position = 0  # index in `lines` of the next line not yet copied
+    position = 0
     for line in diff.splitlines(keepends=True):
         header = _RE_HUNK_HEADER.match(line)
         if header:

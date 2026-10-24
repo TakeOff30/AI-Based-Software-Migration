@@ -28,46 +28,31 @@ class StudyConfig(BaseModel):
     started_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     pipeline_git_sha: str
     pipeline_dirty: bool
-    #: sha256 of the uncommitted pipeline changes (saved next to study.json); None for a clean tree.
     pipeline_dirty_diff_sha256: str | None = None
     model: str
     provider: str
-    #: The model id the provider actually served, observed during the pilot.
     served_model: str | None = None
     temperatures: dict[str, float]
     max_retries: int
-    #: The orchestrator's hard caps (`[budget]` in pipeline.toml): LLM calls and fixer passes.
     budget_limits: dict[str, int] = Field(default_factory=dict)
-    #: Retry rounds stop after this many test failures; None runs the full suite every round.
     round_maxfail: int | None = None
-    #: Output-token caps and recursion limits of the agents, read from the environment
-    #: (`FIXER_NUM_PREDICT`, `ORCHESTRATOR_RECURSION_LIMIT`, ...). None = no cap.
     agent_limits: dict[str, int | None] = Field(default_factory=dict)
-    #: Environment variables the run CLI sets for every run (`run.CASE_STUDY_PROFILE`):
-    #: budget, output guard, search engines and pacing, reasoning mode.
     environment_profile: dict[str, str] = Field(default_factory=dict)
-    #: `--reasoning`: on, off, or the provider default (`LLM_REASONING`).
     llm_reasoning: str = "default"
     code_retrieval_limits: dict[str, int]
     snapshot_id: str
-    #: live, record or replay: whether lookups hit the web, are recorded, or come only from the snapshot.
     snapshot_mode: str = "record"
     model_knowledge_cutoff: str | None = None
-    #: Sampling each agent actually runs with (`temperature`, `top_p`; None = provider default).
     sampling: dict[str, dict[str, float | None]] = Field(default_factory=dict)
     prompt_hashes: dict[str, str]
     subject_hashes: dict[str, str] = Field(default_factory=dict)
     tier_thresholds: TierThresholds = Field(default_factory=TierThresholds)
     price_list: str | None = None
-    #: Which arm runs the migration: the multi-agent pipeline or the single-agent Gemini CLI.
     harness: str = "pipeline"
     harness_version: str | None = None
-    #: Gemini CLI only: session turn cap and wall-clock cap of one CLI run.
     max_turns: int | None = None
     cli_timeout_s: int | None = None
 
-    #: Everything a later run must reproduce. `started_at` and `served_model` are
-    #: observations, `subject_hashes` may grow but never change an existing entry.
     HELD_FIXED: ClassVar[frozenset[str]] = frozenset(
         {
             "pipeline_git_sha",

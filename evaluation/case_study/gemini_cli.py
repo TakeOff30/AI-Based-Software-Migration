@@ -54,31 +54,21 @@ from utils.source_paths import is_test_path
 from .subject import Subject
 from .trace import TraceCallbackHandler, TraceRecorder
 
-#: Must match ARG GEMINI_CLI_VERSION in gemini_cli/Dockerfile; recorded in study.json.
 GEMINI_CLI_VERSION = "0.63.0"
 NODE = "gemini-cli"
 DOCKERFILE = Path(__file__).parent / "gemini_cli" / "Dockerfile"
-#: Matches the pipeline's 500 LLM calls: in headless mode a session turn is one model request.
 DEFAULT_MAX_TURNS = 500
-#: Exit code of a headless run that hit `model.maxSessionTurns`.
 EXIT_TURN_LIMIT = 53
 API_RESPONSE_EVENT = "gemini_cli.api_response"
 API_ERROR_EVENT = "gemini_cli.api_error"
-#: Emitted after each request with the sampling the request was sent with.
 INFERENCE_DETAILS_EVENT = "gen_ai.client.inference.operation.details"
-#: Attribute of the `llm_call` span holding the tools declared to the model.
 TOOL_DEFINITIONS_ATTRIBUTE = "gen_ai.tool.definitions"
-#: Inside the image HOME is /tmp, so this is ~/.gemini: settings in, telemetry and session logs out.
 GEMINI_HOME = "/tmp/.gemini"
-#: Tools 0.63.0 declares although subagents and skills are off: a subagent, a skill loader, plan mode.
 EXCLUDED_TOOLS = ("invoke_agent", "activate_skill", "enter_plan_mode")
-#: Read-only harness scripts inside the container, and the folder the test wrapper exchanges requests through.
 HARNESS_DIR = "/opt/case_study_cli"
 CHECKS_DIR = "/tmp/case_study_checks"
 TEST_WRAPPER = f"{HARNESS_DIR}/run_tests.sh"
-#: Seconds the wrapper waits on top of the test timeout (the install before the tests).
 WRAPPER_WAIT_MARGIN_S = 300
-#: Messages of a shell command the CLI refused: its taint check, and its command-substitution block.
 DENIED_BY_POLICY = "Tool execution denied by policy"
 COMMAND_SUBSTITUTION = "Command injection detected"
 POLICY_FILE = "case_study.toml"
@@ -149,11 +139,9 @@ def settings(model: str, max_turns: int, *, max_output_tokens: int | None = None
         "modelConfigs": {
             "customOverrides": [{"match": {"model": model}, "modelConfig": {"generateContentConfig": sampling}}]
         },
-        # `enableAgents: false` and `skills.enabled: false` leave invoke_agent and activate_skill declared.
         "tools": {"exclude": list(EXCLUDED_TOOLS)},
         "experimental": {"enableAgents": False},
         "skills": {"enabled": False},
-        # The shell's child processes do not see GEMINI_API_KEY.
         "security": {"environmentVariableRedaction": {"enabled": True}},
         "general": {"enableAutoUpdate": False, "enableAutoUpdateNotification": False},
         "privacy": {"usageStatisticsEnabled": False},
@@ -330,7 +318,6 @@ class TestRequestService:
         self._requests, self._responses = exchange / "requests", exchange / "responses"
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
-        #: (started_at, whole test output) of every test run, in order.
         self.rounds: list[tuple[str, str]] = []
 
     def __enter__(self) -> "TestRequestService":
@@ -348,14 +335,13 @@ class TestRequestService:
             for request in sorted(self._requests.iterdir()):
                 output, exit_code = self._answer()
                 (self._responses / f"{request.name}.out").write_text(output, encoding="utf-8")
-                # Written last: the wrapper waits for this file.
                 (self._responses / f"{request.name}.exit").write_text(str(exit_code), encoding="utf-8")
                 request.unlink(missing_ok=True)
 
     def _answer(self) -> tuple[str, int]:
         try:
             report = check_test_edits(self._spec, self._baseline)
-        except Exception as exc:  # a failed check must not stop the CLI's test run
+        except Exception as exc:
             report = f"=== test-edit check failed: {type(exc).__name__}: {exc} ===\n"
         started_at = datetime.now(timezone.utc).isoformat()
         result = execution.run_tests(
@@ -365,7 +351,6 @@ class TestRequestService:
         output = str(result.get("raw_output") or result.get("message") or "")
         self.rounds.append((started_at, output))
         code = int(result.get("exit_code") or 1)
-        # A timed-out run reports -1, which `exit` in sh cannot take.
         return report + output, 0 if result.get("passed") else (code if 1 <= code <= 255 else 1)
 
 
@@ -476,7 +461,6 @@ class GeminiCliHarness:
         try:
             stdout, stderr = process.communicate(timeout=self._timeout_s)
         except subprocess.TimeoutExpired:
-            # Killing the docker client leaves the container running and editing the tree.
             timed_out = True
             subprocess.run(["docker", "kill", name], capture_output=True)
             stdout, stderr = process.communicate()
@@ -495,7 +479,6 @@ class GeminiCliHarness:
                  timed_out: bool) -> MigrationOutcome:
         result = next((e for e in map(_json_or_none, reversed(stream)) if isinstance(e, dict) and e.get("type") == "result"), {})
         if not timed_out and exit_code not in (0, EXIT_TURN_LIMIT):
-            # API failures and bad arguments are infrastructure: the runner labels them for a rerun.
             error = (result.get("error") or {}).get("message") or "no result event"
             raise RuntimeError(f"Gemini CLI exited {exit_code}: {error}")
         hit_cap = exit_code == EXIT_TURN_LIMIT
@@ -505,7 +488,6 @@ class GeminiCliHarness:
             reason = f"Gemini CLI turn limit ({self._max_turns}) reached" if hit_cap else None
         return MigrationOutcome(
             status="abort" if hit_cap or timed_out else "success",
-            # The CLI makes no test claim; the harness's oracle run decides "tests pass".
             tests_passed=False,
             abort_reason=reason,
             wave=1, reviewer_rounds=0, fixer_iterations=0,
@@ -573,7 +555,6 @@ def _is_main(attributes: dict[str, Any]) -> bool:
 def _llm_call(index: int, attributes: dict[str, Any]) -> dict[str, Any]:
     tokens_in = int(attributes.get("input_token_count") or 0)
     thoughts = int(attributes.get("thoughts_token_count") or 0)
-    # Thinking is billed as output; the pipeline's Gemini client counts it the same way.
     tokens_out = int(attributes.get("output_token_count") or 0) + thoughts
     record = {
         "kind": "llm_call",
@@ -656,10 +637,8 @@ def _unlogged_call(result: dict[str, Any], calls: list[dict[str, Any]]) -> dict[
     """Tokens the result event counts that no telemetry record has: a call cut off at exit."""
     stats = result.get("stats") or {}
     missing_in = int(stats.get("input_tokens") or 0) - sum(c["tokens_in"] for c in calls)
-    # The result's output excludes thinking; the records count it in tokens_out.
     missing_out = int(stats.get("output_tokens") or 0) - sum(c["tokens_out"] - c["tokens_reasoning"] for c in calls)
     missing_cached = int(stats.get("cached") or 0) - sum(c["tokens_cached"] for c in calls)
-    # A call that never reached the telemetry always had a prompt.
     if missing_in <= 0:
         return None
     tokens_in, tokens_out = max(missing_in, 0), max(missing_out, 0)

@@ -25,7 +25,6 @@ from utils.pipeline_callbacks import emit_test_run
 
 _REPORT_RAW_MAX_LINES = 150
 _ORCHESTRATOR_OUTPUT_TAIL_CHARS = 1500
-#: Distinct failures that carry a short traceback in the fixer's task.
 _TRACEBACK_FAILURES = 3
 
 
@@ -212,11 +211,9 @@ def _infer_collection_errors(raw_output: str) -> int:
     if interrupted:
         return int(interrupted.group(1))
     sections = len(re.findall(r"ERROR collecting", raw_output, flags=re.IGNORECASE))
-    # pytest stops before collecting anything when a conftest does not import.
     return sections or int("ImportError while loading conftest" in raw_output)
 
 
-#: Where the case-study images mount the tree; javac reports paths under it.
 _MAVEN_WORKDIR = "/app"
 
 _RE_PYTEST_COUNT = re.compile(r"(\d+)\s+(passed|failed)\b", re.IGNORECASE)
@@ -247,7 +244,6 @@ def _infer_test_counts(raw_output: str) -> tuple[int, int, int]:
     unittest_counts = _infer_unittest_counts(tail)
     if unittest_counts is not None:
         return unittest_counts
-    # pytest's final line lists counts in any order: "30 failed, 414 passed, 12 errors in 23.7s".
     summary = next((line for line in reversed(tail.splitlines()) if _RE_PYTEST_COUNT.search(line)), None)
     if summary is not None:
         counts = {kind.lower(): int(n) for n, kind in _RE_PYTEST_COUNT.findall(summary)}
@@ -325,7 +321,6 @@ def build_test_run_snapshot(test_result: dict[str, Any]) -> TestRunSnapshot:
     )
     failures: list[TestFailure] = []
     if not passed:
-        # From the whole output: a long short-summary list pushes the FAILURES section out of the tail.
         failures = (
             parse_test_failures_from_raw(suite)
             or parse_collection_failures_from_raw(suite)
@@ -611,8 +606,6 @@ def apply_approved_batch_and_run_tests(
         }
 
     if apply_payload["applied"] > 0 and board.reviewed_manifest is None:
-        # The tree changes from here on; any later scan describes the patched
-        # code, not the migration problem metrics are scored against.
         board.reviewed_manifest = board.manifest
     rescan_payload = _rescan_patched_tree(board, rescan) if rescan and apply_payload["applied"] else None
     rescan_directives = board.fixer_directives if rescan_payload and rescan_payload.get("remaining_removed") else None
@@ -634,7 +627,6 @@ def apply_approved_batch_and_run_tests(
         if snapshot.passed and (rescan_payload.get("remaining_removed") or 0):
             response["next_action"] = "run_fixer"
     if rejections:
-        # The rejected test files are back to their pre-apply content; the tests above ran on that tree.
         pending = board.fixer_directives if not snapshot.passed or board.remaining_removed else None
         board.fixer_directives = "\n\n".join(filter(None, [rejections, pending]))
         response["test_edit_gate"] = _test_edit_gate_payload(board, report)
@@ -701,7 +693,7 @@ def _rescan_patched_tree(
     """Re-scan after a successful apply; failures never fail the apply."""
     try:
         payload = rescan(board)
-    except Exception as exc:  # the patches are already on disk
+    except Exception as exc:
         return {"status": "error", "message": str(exc)}
     board.remaining_removed = payload.get("remaining_removed")
     remaining = payload.get("remaining_removed") or 0
@@ -844,8 +836,6 @@ def _failure_from_section(test_id: str | None, body: str, *, default_type: str) 
 
 
 def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
-    # Truncated output can lose the FAILURES header while keeping its sections (pyswarms: the
-    # last 2500 of 3596 lines); then every section is read, collection errors left to their parser.
     region = re.split(r"(?:^|\n)=+ FAILURES =+\n", raw_output)[-1]
     failures = [
         _failure_from_section(title, body, default_type="AssertionError")
@@ -856,7 +846,6 @@ def parse_test_failures_from_raw(raw_output: str) -> list[TestFailure]:
 
 
 _UNITTEST_SECTION = re.compile(
-    # A test with a docstring has its first line between the header and the dashes.
     r"^={20,}\n(?:FAIL|ERROR): \S+ \(([^)\n]+)\)\n(?:[^\n]*\n)??-{20,}\n(.*?)(?=^={20,}\n|^-{20,}\nRan \d+ tests?)",
     re.MULTILINE | re.DOTALL,
 )
@@ -903,7 +892,6 @@ def parse_uncaught_traceback_from_raw(raw_output: str) -> list[TestFailure]:
     start = raw_output.rfind("Traceback (most recent call last):")
     if start >= 0:
         return [_traceback_failure(None, raw_output[start:])]
-    # pytest prints a conftest import error in its own format: `path.py:N: in` frames, `E   ` lines.
     conftest = raw_output.rfind("ImportError while loading conftest")
     if conftest >= 0:
         return [_failure_from_section(None, raw_output[conftest:], default_type="ImportError")]

@@ -9,12 +9,8 @@ class TestEditRecord(BaseModel):
     __test__: ClassVar[bool] = False
 
     wave: int
-    #: Repo-relative path of the test file.
     file_path: str
-    #: accepted: applied, oracle preserved; rejected: applied then reverted; forbidden: never applied.
     verdict: Literal["accepted", "rejected", "forbidden"]
-    #: Violation reason codes (``assert_changed``, ``test_removed``, ...); empty when accepted.
     reasons: list[str] = Field(default_factory=list)
     details: list[str] = Field(default_factory=list)
-    #: The proposed unified diff, for manual audit of accepted edits.
     diff: str = ""

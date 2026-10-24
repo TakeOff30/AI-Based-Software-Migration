@@ -34,7 +34,6 @@ from utils.source_paths import SOURCE_SUFFIX, is_protected, is_test_source_file
 logger = logging.getLogger(__name__)
 
 _PYPI_JSON = "https://pypi.org/pypi/{name}/json"
-#: Import roots of test runners: they run the tests whatever library the code uses.
 TEST_RUNNERS = frozenset({"pytest", "_pytest", "pluggy", "py", "nose", "nose2", "unittest"})
 
 
@@ -136,7 +135,7 @@ def _test_import_roots(root: Path, ecosystem: str, protected: list[str]) -> set[
             continue
         try:
             with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)  # invalid escapes in the repo's own strings
+                warnings.simplefilter("ignore", SyntaxWarning)
                 tree = ast.parse((root / relative).read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
             continue

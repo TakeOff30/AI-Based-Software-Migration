@@ -88,7 +88,6 @@ def test_off_target_excludes_imports_manifests_and_tests() -> None:
 
 
 @pytest.mark.parametrize("output, ecosystem, counts", [
-    # dspy's baseline: the oracle errors, then the suite stops loading conftest and prints no summary.
     ("=== oracle: its own test process ===\n1 error in 0.28s\n=== project test suite ===\n"
      "ImportError while loading conftest '/app/tests/conftest.py'.\n", "pypi", (0, 0, 0)),
     ("FAILED tests/a.py::t\n1 failed, 594 passed, 1 deselected, 4 warnings in 38.69s\n", "pypi", (595, 594, 1)),
@@ -129,8 +128,6 @@ def test_score_run_substitution_lands_only_without_residual_references() -> None
 
 
 def test_test_count_is_checked_against_the_reference_when_the_baseline_breaks() -> None:
-    # In the target environment the old imports fail, so the baseline counts no tests;
-    # the reference count from the untouched environment is the bar.
     common = dict(
         ecosystem="pypi", migration_type="substitution", required_rows=[], residual_rows=[],
         manifest_rows=[], diff_text="", full_suite_pass=True,
@@ -151,7 +148,7 @@ def test_version_bump_does_not_read_remaining_uses_as_leftovers() -> None:
         full_suite_pass=True, baseline_output="3 passed", final_output="3 passed",
         twin_versions={"requests": "2.32.0"}, upgraded={"requests": ("2.31.0", "2.32.0")},
     )
-    assert scores.residual_refs == 1            # still reported as exposure
+    assert scores.residual_refs == 1
     assert scores.outgoing_removed is True and scores.landed is True
     assert scores.attribution == "none"
 
@@ -186,7 +183,6 @@ def test_success_is_every_oracle_test_passing_and_no_regression_outside_the_libr
 
 def test_success_is_unknown_without_a_reference_run_unless_the_oracle_failed() -> None:
     unknown = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=None, **ORACLE_COMMON)
-    # A Java tree that does not compile runs no test: no suite report, so no regressions to count.
     failed = score_run(full_suite_pass=False, oracle=_oracle(0), regressions=None, **ORACLE_COMMON)
 
     assert unknown.success is None and unknown.landed is False

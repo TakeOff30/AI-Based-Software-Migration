@@ -17,7 +17,6 @@ from utils.budget_tracker import BudgetTracker
 from utils.unified_diff import new_line_ranges
 
 FIXER_AGENT_NAME = "fixer-agent"
-#: Lines shown above and below each hunk the last round applied, and the cap on all windows together.
 EDITED_WINDOW_CONTEXT = 10
 EDITED_WINDOWS_MAX_CHARS = 12_000
 
@@ -153,7 +152,6 @@ def build_fixer_task(
     if board.manifest is not None:
         manifest_payload = board.manifest.model_dump(mode="json")
     prior_payload: Any = _summarize_prior_proposed(board.proposed)
-    # The baseline is the failure signal until a patch was tested; then last_test supersedes it.
     baseline_payload = summarize_test_snapshot(board.baseline) if board.last_test is None else None
     knowledge_payload = [n.model_dump(mode="json") for n in board.knowledge]
     payload = {

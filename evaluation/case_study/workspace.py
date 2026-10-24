@@ -81,7 +81,7 @@ class SubjectWorkspace:
         try:
             os.replace(staging, self.root / folder)
         except OSError:
-            shutil.rmtree(staging, ignore_errors=True)  # another process finished the same tree first
+            shutil.rmtree(staging, ignore_errors=True)
         return final
 
     def _upstream(self) -> Path:

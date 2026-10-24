@@ -139,7 +139,6 @@ def harness(tmp_path: Path, monkeypatch):
     rows_by_call = {"n": 0}
 
     def fake_codeql(repo_root, ecosystem, prefixes, output_dir, **_):
-        # First call = pre-migration tree (one hit); later calls scan the migrated tree.
         rows_by_call["n"] += 1
         text = (Path(repo_root) / "pkg" / "client.py").read_text()
         return [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")] if "requests" in text else []
@@ -194,7 +193,6 @@ def test_crashing_pipeline_still_leaves_artifacts_and_a_reason(harness):
     assert "provider exploded" in record["error"]
     assert (run_dir / "error.txt").exists() and (run_dir / "outcome.json").exists()
     outcome = json.loads((run_dir / "outcome.json").read_text())
-    # The oracle runs on the untouched tree: the old code still passes, but nothing was migrated.
     assert outcome["full_suite_pass"] is True and outcome["landed"] is False and outcome["residual_refs"] == 1
     assert outcome["manifest_recall"] == 0.0 and outcome["attribution"] == "incomplete_weak_suite"
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]

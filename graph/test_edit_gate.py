@@ -42,7 +42,6 @@ _KEEP_RULE = (
     "Migrate only harness code (setup, fixtures, mocks, calls); keep every test name, "
     "assert, expected value and exception type, and add no skip."
 )
-#: What the stand-in check (`graph/oracle/stand_ins.py`) refuses; it has no rules for Maven.
 _STAND_IN_RULE = {
     "pypi": " Never stand in for a library (sys.modules entries, module objects, patches at module scope "
             "or in autouse fixtures) and never patch the code under test.",
@@ -59,9 +58,7 @@ PYTEST_CONFIG_MESSAGE = (
 )
 GIT_MESSAGE = ".git holds the repository's history; it is never written."
 
-#: Files that are pytest configuration as a whole.
 PYTEST_CONFIG_FILES = frozenset({"pytest.ini", ".pytest.ini"})
-#: Files whose pytest section is configuration; the rest of the file (dependencies) may change.
 _PYTEST_SECTIONS: dict[str, re.Pattern[str]] = {
     "pyproject.toml": re.compile(r"^\s*\[+\s*tool\.pytest\b"),
     "setup.cfg": re.compile(r"^\s*\[\s*(tool:pytest|pytest)\s*\]"),
@@ -198,7 +195,6 @@ class TestEditGate:
         if not violations:
             self._record(relative, "accepted", unified_diff, [])
             return result
-        # Restore what was on disk before this patch, so earlier accepted harness edits survive.
         self._restore(path, pre_apply)
         self._record(relative, "rejected", unified_diff, violations)
         detail = "; ".join(v.describe() for v in violations)

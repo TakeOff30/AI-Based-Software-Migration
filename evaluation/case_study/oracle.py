@@ -27,14 +27,12 @@ from utils.source_paths import SOURCE_SUFFIX, excluded_dir_names, is_test_source
 from .subject import Subject
 
 SUPPORT_DIR = Path(__file__).parent / "oracle_support"
-#: Folder in the image's build context; the subject Dockerfile does `COPY case_study_support/ /opt/case_study/`.
 CONTEXT_FOLDER = "case_study_support"
 NODE_IDS_FILE = "node_ids.txt"
 SUITE_JUNIT = "suite.xml"
 ORACLE_JUNIT = "oracle.xml"
 _GENERIC_SCRIPTS = ("offline_env.sh", "run_oracle.sh", "run_tests.sh")
 _GUARD_FILES = ("case_study_env.py", "case_study_oracle_guard.py")
-#: A Maven oracle is a Maven project run by `maven/run_oracle.sh`; its guard is one of its own tests.
 _MAVEN_SCRIPTS = ("run_oracle.sh", "merge_junit.sh", "sum_surefire.sh")
 _JAVA_TEST_ROOT = "src/test/java/"
 
@@ -81,15 +79,12 @@ def expected_node_ids(subject: Subject) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
 
 
-# --- junit ------------------------------------------------------------------------------------
 
 
 class TestOutcomes(BaseModel):
     __test__ = False
 
-    #: Node id (`tests/clients/test_lm.py::TestLM::test_call[a]`) -> worst outcome seen for it.
     outcomes: dict[str, Outcome] = Field(default_factory=dict)
-    #: Modules pytest could not import or collect.
     collection_errors: list[str] = Field(default_factory=list)
 
     def count(self, outcome: str) -> int:
@@ -114,7 +109,7 @@ def read_junit(path: Path, test_files: Iterable[str]) -> TestOutcomes | None:
         kinds = {child.tag for child in case}
         outcome = "error" if "error" in kinds else "failed" if "failure" in kinds else "skipped" if "skipped" in kinds else "passed"
         if not classname:
-            if outcome in ("error", "failed"):  # a module-level skip is written the same way
+            if outcome in ("error", "failed"):
                 result.collection_errors.append(name)
             continue
         node_id = "::".join([*_file_and_classes(classname.replace("$", "."), modules), name])
@@ -155,19 +150,15 @@ def files_referencing(root: Path, files: Iterable[str], names: Iterable[str]) ->
     return sorted(f for f in files if pattern.search((root / f).read_text(encoding="utf-8", errors="replace")))
 
 
-# --- the oracle score ---------------------------------------------------------------------------
 
 
 class OracleScore(BaseModel):
     expected: int
     passed: int = 0
-    #: The run collected exactly the expected node ids: none missing, none added.
     collected_exactly: bool = False
     missing: list[str] = Field(default_factory=list)
     unexpected: list[str] = Field(default_factory=list)
-    #: Expected node ids that did not pass (failed, error, skipped or missing).
     not_passed: list[str] = Field(default_factory=list)
-    #: False when the oracle run wrote no junit file (it crashed or timed out).
     ran: bool = False
 
     @property
@@ -193,20 +184,16 @@ def score_oracle(outcomes: TestOutcomes | None, expected: list[str]) -> OracleSc
     )
 
 
-# --- the reference run and regressions ----------------------------------------------------------
 
 
 class ReferenceTests(BaseModel):
     """The project's suite on the untouched environment: what must keep passing."""
 
     subject_id: str
-    #: `Subject.reference_key()` of the inputs this was measured from.
     inputs_sha256: str
     measured_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     counts: dict[str, int] = Field(default_factory=dict)
-    #: Test files (relative to `build.test_root`) that reference a source library on the untouched tree.
     source_touching_files: list[str] = Field(default_factory=list)
-    #: Passed node ids whose test reaches a source library on the untouched tree (`source_reach`).
     source_touching_tests: list[str]
     passed: list[str] = Field(default_factory=list)
 

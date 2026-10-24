@@ -11,7 +11,6 @@ class PatchReviewItem(BaseModel):
     minimal_ok: bool
     prec_risks: list[str] = []
     revise_instructions: str | None = None
-    #: Required to approve a test file: what the edit changes and why it migrates harness code, not a stand-in.
     rationale: str | None = None
 
 

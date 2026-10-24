@@ -60,13 +60,10 @@ def test_members_missing_from_the_new_surface_but_present_in_the_old_are_removed
 
     assert [o.api_status for o in result.manifest.occurrences] == ["removed", "kept", "kept", "unknown"]
     assert "numpy 1.26.4 -> 2.0.0: removed 1, kept 2, unknown 1" in result.manifest.search_summary
-    # One surface per (package, version), whatever the row count.
     assert sorted(set(surfaces.calls)) == [("numpy", "1.26.4"), ("numpy", "2.0.0")]
 
 
 def test_paths_match_exactly_so_a_moved_class_counts_as_removed():
-    # openpyxl 3 moved Worksheet one module down; a tail match on
-    # `worksheet.Worksheet` would call the old import path kept.
     surfaces = FakeSurfaces({
         ("openpyxl", "2.6.4"): {"openpyxl.worksheet.Worksheet", "openpyxl.worksheet.worksheet.Worksheet",
                                 "openpyxl.Workbook.active"},
@@ -98,8 +95,6 @@ def test_unavailable_surfaces_and_unlisted_packages_leave_rows_unknown():
 
 
 def test_package_names_match_the_sbom_regardless_of_case_and_separators():
-    # The LLM retriever writes package names as it likes ("NumPy", "Flask_JWT_Extended");
-    # the SBOM diff keys are distribution names. Both normalise to the PyPI canonical form.
     surfaces = FakeSurfaces({
         ("numpy", "1.26.4"): {"numpy.NaN"}, ("numpy", "2.0.0"): {"numpy.nan"},
         ("Flask-JWT-Extended", "3.25.1"): {"flask_jwt_extended.get_raw_jwt"},
@@ -117,8 +112,6 @@ def test_package_names_match_the_sbom_regardless_of_case_and_separators():
 
 
 def test_free_form_member_names_fall_back_to_their_last_identifier():
-    # The LLM retriever writes `np.NaN` or `numpy.linalg.norm(...)`; only the last
-    # identifier is comparable with the surface.
     surfaces = FakeSurfaces({
         ("numpy", "1.26.4"): {"numpy.NaN", "numpy.linalg.norm"},
         ("numpy", "2.0.0"): {"numpy.linalg.norm"},
@@ -134,9 +127,6 @@ def test_free_form_member_names_fall_back_to_their_last_identifier():
 
 
 def test_unknown_source_versions_are_not_looked_up():
-    # Benchmark tasks without pinned source versions carry "unknown"; there is no
-    # surface to fetch for that, so rows can only be kept or unknown, and no
-    # install is attempted for the pseudo-version.
     surfaces = FakeSurfaces({("numpy", "2.0.0"): {"numpy.nan"}})
     manifest = OccurrenceManifest(
         occurrences=[occ("nan", "numpy.nan"), occ("NaN", "numpy.NaN")],
@@ -180,7 +170,6 @@ def test_interpreter_judge_probes_only_paths_in_neither_surface():
     interpreter = FakeInterpreter(
         by_version={"3.12.11": {"os.path.join", "collections.abc.Mapping"},
                     "3.6.4": {"os.path.join", "inspect.getargspec"}},
-        # `dir()` never listed these; the interpreters answer for them.
         resolving={"3.12.11": {"os.environ.get"}, "3.6.4": {"os.environ.get", "collections.Mapping"}},
     )
     judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
@@ -191,7 +180,6 @@ def test_interpreter_judge_probes_only_paths_in_neither_surface():
 
     assert [r.api_status for r in rows] == ["kept", "removed", "removed", "kept", "unknown"]
     assert counts == {"kept": 2, "removed": 2, "unknown": 1}
-    # New interpreter asked about the three ambiguous paths; the old one only about what it rejected.
     assert interpreter.probes == [
         ("3.12.11", ["collections.Mapping", "os.environ.get", "typing.Nope"]),
         ("3.6.4", ["collections.Mapping", "typing.Nope"]),
@@ -238,9 +226,6 @@ def test_interpreter_judge_reads_agent_rows_as_paths_and_never_by_last_identifie
             agent_row("Callable"), agent_row("c.Callable")]
     judge.judge(rows)
 
-    # The dotted chain is probed like a CodeQL path: 3.6 serves it, 3.12 does not.
-    # A bare name or an aliased chain cannot be judged; `Callable` must not become
-    # `kept` because `typing.Callable` exists.
     assert [r.api_status for r in rows] == ["removed", "kept", "unknown", "unknown"]
 
 

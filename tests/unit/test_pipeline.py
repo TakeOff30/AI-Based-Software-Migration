@@ -139,7 +139,6 @@ def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
     result = run_deep_orchestrator_node(state)
     outcome = result["outcome"]
     assert outcome["status"] == "abort"
-    # The cause is kept: an evaluation must tell a recursion stop from the orchestrator giving up.
     assert outcome["abort_reason"].startswith("Orchestrator recursion limit reached")
 
 
@@ -770,8 +769,6 @@ def _finish_successfully(board):
 
 
 def test_orchestrator_is_resumed_when_it_stops_with_unfinished_work(monkeypatch):
-    # The free endpoint sometimes answers with an empty message; the agent loop reads
-    # that as "done" while a proposed batch still waits for review.
     board, calls = _resume_fixture(monkeypatch, [_leave_patch_unreviewed, _finish_successfully])
 
     result = run_deep_orchestrator_node({"blackboard": board.model_dump(mode="json")})
@@ -818,8 +815,6 @@ def test_retry_rounds_run_the_round_test_command_when_one_is_set(tmp_path, monke
 
 
 def test_study_callbacks_reach_the_orchestrator_through_the_compiled_graph(monkeypatch):
-    # Calling the node directly skips LangGraph, which only hands a node its config
-    # when it recognises the parameter's annotation; this goes through the real graph.
     import graph.orchestrator_graph as orchestrator_graph
     from langchain_core.callbacks import BaseCallbackHandler
 

@@ -30,10 +30,6 @@ def prepare_task_repo(task: dict, workspace_dir: Path, *, apply_test_patch: bool
         shutil.rmtree(target_path)
     shutil.copytree(source_path, target_path)
 
-    # Upstream (`03_apply_patches.sh`) applies both before the agent runs: the
-    # setup patch unpins dependencies, the test patch updates the suite to the new
-    # API. Without the second one a correct migration still fails its own tests,
-    # unless the migrator is asked to migrate the test harness itself.
     _apply_patch(task["patch"], target_path)
     if apply_test_patch:
         _apply_patch(task.get("test_patch") or "", target_path)
@@ -41,8 +37,6 @@ def prepare_task_repo(task: dict, workspace_dir: Path, *, apply_test_patch: bool
     return source_path, target_path
 
 
-#: Tasks whose image injects a Poetry mirror source must re-lock, or the build
-#: resolves against the wrong index.
 _POETRY_MIRROR_MARKER = "[[tool.poetry.source]]"
 _POETRY_LOCK_RUN = (
     "RUN pip install poetry && rm -f poetry.lock && poetry lock --no-interaction"
@@ -74,7 +68,7 @@ def build_task_dockerfile(task: dict, tmp_dir: Path) -> Path:
 
 def _clone_at_commit(repo_url: str, commit_hash: str, dest: Path) -> None:
     if dest.exists():
-        return  # skip re-clone for resume support
+        return
     dest.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "clone", repo_url, str(dest)], check=True)
     subprocess.run(["git", "checkout", commit_hash], cwd=dest, check=True)

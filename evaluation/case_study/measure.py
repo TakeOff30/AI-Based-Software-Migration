@@ -192,7 +192,6 @@ def _java_classes_in_library_package(file: str, path: Path, roots: tuple[str, ..
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    # Comments are blanked line for line, so the package declaration keeps its line number.
     code = _JAVA_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
     match = _JAVA_PACKAGE.search(code)
     if match is None:

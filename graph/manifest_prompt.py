@@ -14,7 +14,6 @@ from pathlib import Path
 
 from models import CodeOccurrence, OccurrenceManifest
 
-#: pytest's `E   ...` lines, the last line of a traceback, and the FAILED/ERROR summary.
 _RE_ERROR_LINE = re.compile(r"^E\s|\b\w*(?:Error|Exception|Warning)\b|^(?:FAILED|ERROR)\b")
 _RE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RE_IMPORT = re.compile(r"^\s*(?:from\s+\S+\s+import\b|import\s)")
@@ -90,7 +89,6 @@ class ManifestPromptRenderer:
     """Text block for the migrator's user message, one section per file."""
 
     def __init__(self, target_root: Path) -> None:
-        # The spec may name the repo relative to the cwd; CodeQL reports absolute paths.
         self._root = Path(target_root).resolve()
 
     def render(self, manifest: OccurrenceManifest | None, *, error_text: str | None) -> str:

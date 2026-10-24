@@ -114,7 +114,7 @@ def test_a_gemini_md_anywhere_in_the_target_is_found_before_the_cli_starts(tmp_p
 def test_tokens_the_cli_counted_but_never_logged_are_added_as_one_record():
     """Smoke run S2: the result event counted 175,296 input tokens, the telemetry file 153,474 —
     the call cut off by the turn cap was never written before the CLI exited."""
-    telemetry = json.dumps(_api_response("p#1", 1000, 50, 30, 200))  # STREAM's result says 1200 in, 200 out, 300 cached
+    telemetry = json.dumps(_api_response("p#1", 1000, 50, 30, 200))
 
     records = trace_records([json.dumps(e) for e in STREAM], telemetry)
 

@@ -64,8 +64,6 @@ def collect_migrator_findings(messages: list[BaseMessage]) -> dict[str, Any]:
                 continue
             if name in _MIGRATOR_EDIT_TOOLS:
                 essential_tool_outputs.append(_serialize_edit_tool_output(name, content))
-    # Every successful edit builds the batch; only the failed attempts are capped. Keeping
-    # just the last 24 outputs dropped the edits of passes with many refused calls.
     failed = [i for i, output in enumerate(essential_tool_outputs) if output.get("content", {}).get("status") != "success"]
     dropped = set(failed[:-_MAX_FAILED_EDIT_OUTPUTS])
     essential_tool_outputs = [output for i, output in enumerate(essential_tool_outputs) if i not in dropped]

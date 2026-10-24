@@ -27,7 +27,6 @@ _METHOD = re.compile(r"^(?P<head>.*?)(?P<name>[\w$]+)\((?P<params>.*)\)(?: throw
 _MODIFIERS = re.compile(r"^(?:(?:static|final|abstract|synchronized|native|default|transient|volatile|strictfp) )*")
 _TYPE_PARAMS = re.compile(r"^<.*?> ")
 _EXCEPTION_SUFFIXES = ("Exception", "Error", "Throwable")
-#: Overloads listed per method; the rest are in the jar's sources.
 _MAX_OVERLOADS = 3
 
 
@@ -91,7 +90,6 @@ def surface_from_javap(coordinate: str, version: str | None, javap_output: str) 
         overloads.setdefault(path, []).append(f"({params}) -> {returns}" + ("  [static]" if static else ""))
     signatures = {path: " | ".join(found[:_MAX_OVERLOADS]) for path, found in overloads.items()}
     root = common_package(classes)
-    # A library's entry points are its large facades (ObjectMapper, JsonNode): list classes by public method count.
     rank: dict[str, int] = {}
     for path, kind in kinds.items():
         if kind == "function":

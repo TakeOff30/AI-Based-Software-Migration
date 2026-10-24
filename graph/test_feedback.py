@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 
-#: Printed by evaluation/case_study/oracle_support/run_tests.sh; a test there checks they match.
 ORACLE_SECTION_START = "=== oracle:"
 SUITE_SECTION_START = "=== project test suite ==="
 

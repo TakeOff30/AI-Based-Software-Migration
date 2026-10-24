@@ -31,25 +31,15 @@ def ecosystem_object(name: str) -> ecosystems.Ecosystem:
 
 class MigrationSection(BaseModel):
     migration_type: Literal["version", "substitution"]
-    #: Secondary label, reported as a covariate; never an axis of the study.
     migration_kind: MigrationKind
-    #: CodeQL prefixes that define R: import roots for pypi, package prefixes for maven.
     outgoing: list[str] = Field(min_length=1)
     sbom_source: Path
     sbom_target: Path
-    #: The bundle that goes and the bundle the developer picked to replace it (substitution only).
     source_libraries: list[str] = Field(default_factory=list)
     target_libraries: list[str] = Field(default_factory=list)
-    #: The advisory that motivated the migration, when there is one.
     target_cve: str | None = None
-    #: Repo-relative directories the migration covers. R and the residual check count
-    #: only sites under them; empty means the whole repository.
     scope: list[str] = Field(default_factory=list)
-    #: "harness_only" lets the migrator edit test setup that imports the outgoing library;
-    #: the pipeline reverts any edit to test names, asserts, expected values or skips.
     test_edit_policy: Literal["forbid", "harness_only"] = "forbid"
-    #: Repo-relative files or directories no agent may edit under any policy (the test-edit gate
-    #: refuses them, the runner restores them before scoring).
     protected_test_paths: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -82,35 +72,16 @@ class ContextSection(BaseModel):
 
 
 class BuildSection(BaseModel):
-    #: Image in which the tests run; None runs `test_command` directly on the host.
-    #: The build context is the parent of the checkout, whose directory is named
-    #: `<owner>__<repo>` as in TimeMachine-bench, so `COPY <owner>__<repo> ...` works.
     dockerfile: Path | None = None
     workdir: str = "/app"
-    #: Command run inside the image (or on the host without one). Empty with a
-    #: dockerfile means the image's own CMD runs the tests.
     test_command: str = ""
-    #: Generous on purpose: a timeout is an infrastructure failure and forces a rerun.
     test_timeout_s: int = 900
-    #: Tests collected on the untouched environment (before the dependency change). The
-    #: run must not end with fewer; the in-run baseline may count none once imports break.
     reference_tests: int | None = None
-    #: Docker network of the test container. "host" lets the test script reach the
-    #: frozen PyPI proxy on localhost to install the dependencies the migration declares.
     network: Literal["bridge", "host", "none"] = "bridge"
     python_version: str = "3.12"
-    #: Patches applied (`git apply -p0`) to the checkout before anything runs, e.g.
-    #: a benchmark's dependency unpin and test update.
     setup_patches: list[Path] = Field(default_factory=list)
-    #: Directory of the oracle: HTTP-level tests outside the agent's tree, baked into the image at
-    #: /opt/case_study/oracle and run as their own pytest process (README §4). It holds the test
-    #: files, conftest.py, pytest.ini and node_ids.txt, the exact node ids the run must collect.
     oracle_dir: Path | None = None
-    #: Repo-relative directory pytest runs in (a package inside a monorepo); junit node ids are relative to it.
     test_root: str = ""
-    #: Run like `test_command`, once on the base commit without the setup patches and once on
-    #: the migrated tree; prints `pip list --format json`. The two lists are the environment
-    #: SBOMs the security delta compares. Empty: `trivy fs`, which reads only lock files.
     sbom_command: str = ""
 
     @model_validator(mode="after")
@@ -243,10 +214,7 @@ class SubjectMeasurement(BaseModel):
     r_size: int
     files_in_r: int
     api_breadth: int
-    #: Use sites of R that name the outgoing library on their line; the rest are reached through
-    #: data flow (`.choices`, `.data`) and are a covariate, not part of call-site recall.
     r_direct: int | None = None
-    #: `Subject.measurement_key()` of the inputs this was measured from.
     inputs_sha256: str | None = None
     measured_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 

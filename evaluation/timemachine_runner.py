@@ -30,10 +30,7 @@ from utils.llm_config import load_llm_settings
 
 TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
 WORKSPACE_DIR = Path("workspace/repos")
-#: Override so two benchmark variants can run side by side without sharing clones.
 WORKSPACE_DIR_ENV = "BENCH_WORKSPACE_DIR"
-#: Label for this run: names the Docker tags and the results file, so two
-#: configurations (say a prompt ablation) can run at once without colliding.
 VARIANT_ENV = "BENCH_VARIANT"
 DEFAULT_VARIANT = "orchestrator"
 RESULTS_DIR = Path("evaluation/results")
@@ -126,7 +123,6 @@ def _build_docker_image(task: dict, target_path: Path, variant: str) -> tuple[st
     return image_tag, workdir
 
 
-#: Same per-run limit as the single-agent baseline's test container.
 VERIFICATION_TIMEOUT_SECONDS = 600
 
 
@@ -234,7 +230,6 @@ def _relative_occurrences(manifest, target_path: Path) -> list[dict]:
     return rows
 
 
-#: Margin after the advertised reset before the first request goes out.
 _QUOTA_RESET_MARGIN_SECONDS = 120
 
 
@@ -242,7 +237,6 @@ def _wait_for_daily_quota(reset_epoch: float, *, now=time.time, sleep=time.sleep
     """Block until OpenRouter's daily free-tier quota is back; the task is then retried."""
     delay = max(0.0, reset_epoch - now()) + _QUOTA_RESET_MARGIN_SECONDS
     resume_at = datetime.fromtimestamp(now() + delay).strftime("%Y-%m-%d %H:%M:%S")
-    # Flushed: with stdout redirected to a file, a buffered line would leave the log silent for hours.
     print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).", flush=True)
     sleep(delay)
 
@@ -276,8 +270,6 @@ def run_benchmark(
     """Run the tasks; with ``agent_migrates_tests`` the benchmark's ``test_patch`` is left out and the
     migrator migrates the test harness itself under ``test_edit_policy = "harness_only"``."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    # Validate the LLM settings once here; otherwise a bad MODEL, key or routing
-    # would surface inside every task's child process as a campaign of error rows.
     model = load_llm_settings().model
     variant = _variant()
     workspace_dir = _workspace_dir()
@@ -307,7 +299,6 @@ def run_benchmark(
             try:
                 result = _run_task(task, model, variant, workspace_dir, agent_migrates_tests)
             except CreditsExhausted:
-                # No row is written, so rerunning the same command resumes at this task.
                 print(f"CREDITS EXHAUSTED at {repo_name}, stopping")
                 raise SystemExit(3)
             results_file.write(json.dumps(result) + "\n")
@@ -390,7 +381,6 @@ def _attempt_task(task: dict, model: str, variant: str,
         spec = _build_migration_spec(
             task, source_path, target_path, image_tag, workdir, agent_migrates_tests=agent_migrates_tests
         )
-        # One task per child process, so a hung LLM call cannot stall the campaign.
         outcome = PipelineOutcome.model_validate(
             run_in_subprocess(
                 run_pipeline_payload,
@@ -398,7 +388,6 @@ def _attempt_task(task: dict, model: str, variant: str,
                 timeout_seconds=task_timeout_seconds(),
             )
         )
-        # The pipeline's root test runs left root-owned caches that clear_test_caches must remove.
         _chown_clone_to_current_user(image_tag, target_path, workdir)
         pipeline_succeeded = outcome.succeeded
         _apply_outcome_to_result(result, outcome.outcome)
@@ -414,7 +403,6 @@ def _attempt_task(task: dict, model: str, variant: str,
         result["occurrences"] = _relative_occurrences(manifest, target_path)
         result["test_files"] = task.get("test_files")
         if pipeline_succeeded:
-            # Fresh-container semantics: no last-failed cache from the pipeline's runs.
             clear_test_caches(target_path)
             passed, verification_output = _run_docker_verification(
                 image_tag, target_path, workdir
@@ -427,7 +415,6 @@ def _attempt_task(task: dict, model: str, variant: str,
         result["agent_diff"] = _capture_agent_diff(target_path)
         result["gold_patch"] = task.get("gold_patch", "")
     except TaskTimeout as e:
-        # The killed child returns no outcome, so budget and token fields stay unset.
         result["timed_out"] = True
         result["duration_seconds"] = task_timeout_seconds()
         result["error"] = str(e)
@@ -447,7 +434,6 @@ def _attempt_task(task: dict, model: str, variant: str,
 if __name__ == "__main__":
     import argparse
 
-    # Loaded here rather than at import time so `.env` does not leak into test runs.
     load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="Max number of tasks to run")

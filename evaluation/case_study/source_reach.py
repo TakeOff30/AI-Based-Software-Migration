@@ -24,7 +24,6 @@ from tree_sitter import Language, Node, Parser
 
 from utils.source_paths import is_test_path
 
-#: A ref that marks a unit as reaching the library through something read from another file.
 REACHES = "<reaches the library>"
 
 
@@ -104,7 +103,6 @@ class FileReach(ABC):
         return any(self._direct(unit, touching) for unit in self.module.setup)
 
 
-# --- Python ---------------------------------------------------------------------------------------
 
 _PY_SETUP = frozenset({
     "setUp", "tearDown", "setUpClass", "tearDownClass", "setup_method", "teardown_method", "setup_class",
@@ -214,7 +212,6 @@ class PythonProject:
 
     def __init__(self, root: Path, mentions: re.Pattern[str]) -> None:
         self._root, self._mentions = root, mentions
-        #: Module path -> its module-level names that reach the library; None when all of them do.
         self._exports: dict[str, set[str] | None] = {}
         self._conftests: dict[PurePosixPath, Scope | None] = {}
 
@@ -279,7 +276,6 @@ class PythonProject:
         return (self._root / path).read_text(encoding="utf-8", errors="replace")
 
 
-# --- Java -----------------------------------------------------------------------------------------
 
 _JAVA = Language(tree_sitter_java.language())
 _JAVA_TEST = frozenset({"Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate"})
@@ -384,12 +380,10 @@ def _annotations(member: Node) -> set[str]:
     return found
 
 
-# --- entry point ----------------------------------------------------------------------------------
 
 
 def source_touching_tests(root: Path, node_ids: Iterable[str], names: Iterable[str], ecosystem: str) -> list[str]:
     """The node ids (`<file relative to root>::<test>`) whose test reaches any of `names`."""
-    # `_` separates words here: `litellm_completion` is the library's glue, `my_litellm_like` too.
     mentions = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])")
     project = PythonProject(root, mentions) if ecosystem == "pypi" else None
     by_file: dict[str, list[str]] = defaultdict(list)

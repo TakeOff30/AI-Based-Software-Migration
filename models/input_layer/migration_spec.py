@@ -11,67 +11,37 @@ def _canonical(distribution: str) -> str:
 class MigrationSpec(BaseModel):
     migration_type: Literal["version", "substitution"]
 
-    # Package ecosystem of the repository: selects the CodeQL pack, the test-path
-    # rule and which source files count as migratable.
     ecosystem: Literal["pypi", "maven"] = "pypi"
 
-    # Whether the migrator may edit test files. "forbid" refuses every test patch;
-    # "harness_only" applies it and reverts it unless the test oracle (names, asserts,
-    # expected values, skips) is preserved. See graph/test_edit_gate.py.
     test_edit_policy: Literal["forbid", "harness_only"] = "forbid"
 
-    # source_sbom: SBOM
-    # target_sbom: SBOM
     sbom_diff: SBOMDiff
 
     source_repo_path: Path
     target_repo_path: Path
 
-    # Docker image the tests run in (the case study's subject image). The target libraries of a
-    # substitution are read from it before the migration starts (graph/target_library_node.py);
-    # without it `python_executable` is used, and without both they are not read.
     environment_image: str | None = None
-    #: Stop with TargetInspectionError instead of a note when the target libraries cannot be read (the case study).
     require_target_inspection: bool = False
 
-    # Path to the Python interpreter inside the target project's venv.
-    # Pre-built by pipeline_setup before the pipeline starts so graph nodes never
-    # need to install packages themselves.
     python_executable: Optional[Path] = None
 
     test_command: str
-    #: Wall-clock cap for one run of `test_command`. Large suites need more than the default.
     test_timeout_s: int = 120
     python_version: str
 
-    # CodeQL prefixes to scan for occurrences: import roots for pypi, package prefixes
-    # for maven. When None they are derived from the SBOM diff (pypi only).
     scan_prefixes: list[str] | None = None
 
-    # Repo-relative directories the migration covers. The CodeQL scan reports only
-    # sites under them; None means the whole repository.
     scan_paths: list[str] | None = None
 
-    # Test command for the retry rounds after an apply; None reuses `test_command`.
-    # A study can make it stop early (pytest --maxfail) while the baseline and the
-    # final check run the full suite.
     round_test_command: str | None = None
 
-    # Caps how many validation reports may be emitted before the pipeline stops retrying
-    # (see migration.max_retries in pipeline.toml).
     max_retries: int = 5
 
-    # library-substitution fields (type='substitution'): the bundle of libraries that
-    # goes and the bundle the developer picked to replace it, e.g. requests +
-    # requests-oauthlib -> httpx + oauthlib. The orchestrator is told this pairing.
     source_libraries: list[str] = Field(default_factory=list)
     target_libraries: list[str] = Field(default_factory=list)
 
-    # Import roots of the target libraries as installed (any-llm-sdk -> any_llm), resolved from the
-    # distribution's top_level.txt / RECORD in the test image; empty when nobody resolved them.
     target_import_roots: list[str] = Field(default_factory=list)
 
-    # Repo-relative paths (files or directories) the test-edit gate refuses under every policy.
     protected_test_paths: list[str] = Field(default_factory=list)
     
     @model_validator(mode="after")

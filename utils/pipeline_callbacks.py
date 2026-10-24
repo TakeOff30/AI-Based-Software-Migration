@@ -20,8 +20,6 @@ from utils.token_usage import TokenUsageHandler
 if TYPE_CHECKING:
     from models.testing import TestRunSnapshot
 
-#: Custom callback event with the output of a test run on the migrated tree. The agents get
-#: a short tail; an evaluation that wants the whole output listens for this event.
 TEST_RUN_EVENT = "migration_test_run"
 
 
@@ -35,8 +33,6 @@ _GENERIC_RUN_NAMES = frozenset(
     }
 )
 
-#: Tools that hand off to a subagent. `run_code_reviewer` is absent on purpose:
-#: the CodeQL scan is not an agent and logs its own invocation.
 _DELEGATE_TOOL_HANDOFFS = {
     "run_web_search": "web-search-agent",
     "run_fixer": "fixer-agent",
@@ -199,7 +195,6 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         if response.llm_output and isinstance(response.llm_output, dict):
             tokens = response.llm_output.get("token_usage") or response.llm_output.get("usage")
         if not tokens:
-            # Clients that leave `llm_output` empty (the Gemini client) report usage on the message.
             generations = [g for batch in response.generations for g in batch]
             message = getattr(generations[0], "message", None) if generations else None
             tokens = getattr(message, "usage_metadata", None)

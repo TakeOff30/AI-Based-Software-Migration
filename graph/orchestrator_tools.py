@@ -62,7 +62,6 @@ def _board_summary(board: Blackboard, budget: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-#: What the orchestrator is told `run_code_reviewer` does.
 RUN_CODE_REVIEWER_DESCRIPTION = (
     "Deterministic CodeQL scan of the target repo (no model): every use of every "
     "package in the SBOM diff, each row marked api_status removed/kept/unknown against "
@@ -81,12 +80,9 @@ class OrchestratorToolContext:
     board: Blackboard
     tracker: BudgetTracker
     callbacks: list[BaseCallbackHandler] | None = None
-    #: Re-scan of the patched tree after a successful apply; None leaves the
-    #: manifest as the reviewer left it.
     rescan: Callable[[Blackboard], dict[str, Any]] | None = None
     _reviewer_failed_for_wave: int | None = None
     _reviewed_waves: set[int] = field(default_factory=set)
-    #: (wave, packages, focus APIs) of each successful research handoff.
     _researched: set[tuple[int, tuple[str, ...], tuple[str, ...]]] = field(default_factory=set)
 
     def _check_llm_budget(self) -> None:

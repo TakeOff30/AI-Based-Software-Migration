@@ -14,16 +14,11 @@ from .testing import TestEditRecord
 
 class PipelineOutcome(BaseModel):
     outcome: MigrationOutcome | None
-    #: The reviewer's manifest (before any post-apply rescan replaced it on the blackboard).
     occurrence_manifest: OccurrenceManifest | None = None
-    #: `removed` members still used after the last rescan; None when no rescan ran.
     remaining_removed: int | None = None
     duration_seconds: float = 0.0
     test_edit_policy: str = "forbid"
-    #: Every test-file patch the test-edit gate saw, in order.
     test_edits: list[TestEditRecord] = Field(default_factory=list)
-    #: What a harness other than the pipeline records about itself (Gemini CLI: version, image id,
-    #: declared tools, sampling seen in its telemetry).
     harness_metadata: dict[str, Any] = Field(default_factory=dict)
 
     @computed_field

@@ -263,7 +263,6 @@ def _read_call_turn(call_id: str) -> AIMessage:
 class _StepCapAgent:
     """First run reads until the step cap stops it; later runs replay ``repair_states``."""
 
-    #: The fixer agent's graph nodes: one model call passes the four that are not `__start__`.
     nodes = dict.fromkeys(("__start__", "model", "tools", "ModelCallCap.before_model", "RepeatedFailingCallGuard.after_model"))
 
     def __init__(self, repair_states):
@@ -291,7 +290,7 @@ def test_step_cap_without_edits_continues_the_pass_instead_of_discarding_its_rea
     repair_inputs, repair_config = agent.calls[1]
     sent = repair_inputs["messages"]
     assert [type(m) for m in sent] == [HumanMessage, AIMessage, ToolMessage, AIMessage, ToolMessage, HumanMessage]
-    assert sent[4].tool_call_id == "r2"  # the call the stop left unanswered is closed
+    assert sent[4].tool_call_id == "r2"
     assert "compute_diff" in sent[-1].content
     assert repair_config["recursion_limit"] == 4 * ROUND_CAP_HELD_BACK + 1 and repair_config["tags"] == ["t"]
     assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 1

@@ -160,7 +160,6 @@ def test_harness_only_refuses_test_data_files(repo):
     assert [r.verdict for r in board.test_edit_log] == ["forbidden"]
 
 
-# --- library stand-ins, protected paths and pytest config ------------------------------------------
 
 DATA = Path(__file__).parent / "data" / "dspy_fake_conftest"
 PYPROJECT = (

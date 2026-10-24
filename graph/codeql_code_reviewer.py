@@ -202,7 +202,6 @@ def scan_manifest(
                 row, package_name=package, target_root=target_root, limits=limits,
                 file_cache=file_cache, ecosystem=spec.ecosystem, include_tests=include_tests,
             )
-            # The scope names production directories; test rows (harness_only) live outside it.
             if occurrence is not None and (
                 _in_scope(row, spec, target_root) or _in_test_tree(occurrence.file_path, target_root, spec.ecosystem)
             ):
@@ -322,7 +321,7 @@ def plan_stdlib_scan(spec: MigrationSpec) -> tuple[StdlibScanPlan, InterpreterJu
     try:
         judge = interpreter_judge_for(spec)
         return StdlibScanPlanner(judge).plan(spec), judge
-    except Exception as exc:  # the library scan must still run
+    except Exception as exc:
         logger.warning("Stdlib scan planning failed; interpreter stays uncovered: %s", exc)
         return StdlibScanPlan(change=change, basis="unavailable"), None
 
@@ -389,7 +388,6 @@ def rescan_after_apply(board: Blackboard) -> dict[str, Any]:
     is the ground truth of remaining breakage, whatever the tests say."""
     response = invoke_codeql_code_reviewer(board)
     api_status = response.get("api_status") or {}
-    # An empty manifest is not annotated, so it carries no counts: nothing left means 0.
     remaining = 0 if response["occurrences"] == 0 else api_status.get("removed")
     payload = {
         "status": "ok",

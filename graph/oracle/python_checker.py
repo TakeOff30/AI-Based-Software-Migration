@@ -25,7 +25,6 @@ _RAISES_FORMS = frozenset(
     {"raises", "warns", "assertRaises", "assertRaisesRegex", "assertRaisesRegexp", "assertWarns", "assertWarnsRegex"}
 )
 
-#: Deprecated unittest names (several removed in Python 3.12) and the assertion each one is.
 _UNITTEST_ALIASES = {
     "assertEquals": "assertEqual", "failUnlessEqual": "assertEqual",
     "assertNotEquals": "assertNotEqual", "failIfEqual": "assertNotEqual",
@@ -111,7 +110,6 @@ class _Fingerprinter:
             return "(" + joiner.join(self.expr(v) for v in node.values) + ")"
         if isinstance(node, ast.UnaryOp):
             operand = self.expr(node.operand)
-            # Arithmetic on a hole is still a hole (`np.NINF` -> `-np.inf`); `not` is assert logic.
             if operand == HOLE and not isinstance(node.op, ast.Not):
                 return HOLE
             return f"({type(node.op).__name__} {operand})"
@@ -159,8 +157,6 @@ class _Fingerprinter:
 
 
 class PythonOracleChecker(OracleChecker):
-    #: A specific builtin is an allowed replacement (`requests.Timeout` -> `TimeoutError`); the catch-alls
-    #: `Exception` and `BaseException` are not, since they would make the assert hold for any error.
     replacement_pattern = r"(?:⟨LIB⟩|⟨TARGET:[^⟩]*⟩|⟨BUILTIN:(?!(?:Exception|BaseException)⟩)[^⟩]*⟩)"
 
     def extract(self, source: str) -> TestFileOracle:
@@ -262,7 +258,6 @@ def _assert_fingerprints(
         fingerprint = fingerprinter.assertion(node)
         if fingerprint is None:
             continue
-        # An expected value kept in a local (`expected = {...}`) is part of the assert.
         read = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
         bound = sorted(value for name in read for value in literal_bindings.get(name, ()))
         if bound:

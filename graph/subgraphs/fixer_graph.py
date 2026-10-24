@@ -160,7 +160,6 @@ def _ends_with_empty_reply(messages: list[BaseMessage]) -> bool:
     return isinstance(last, AIMessage) and not last.tool_calls and not message_text(last).strip()
 
 
-#: Model calls of a capped round kept for the repair turn; with no call cap, the calls the repair turn may make.
 ROUND_CAP_HELD_BACK = 6
 
 _STEP_CAP_REPAIR_MESSAGE = (

@@ -38,7 +38,6 @@ def test_llm_call_is_attributed_to_its_agent_and_fixer_round(tmp_path: Path) -> 
                            metadata={"langgraph_node": "deep_orchestrator", "langgraph_step": 2})
     handler.on_tool_start({"name": "run_fixer"}, "{}", run_id=fixer_tool, parent_run_id=None, name="run_fixer",
                           metadata={"lc_agent_name": "migration_orchestrator"})
-    # The orchestrator passes its callbacks explicitly, so a subagent run starts a new root.
     handler.on_chat_model_start({}, [[HumanMessage(content="key=secret123 migrate this")]],
                                 run_id=llm, parent_run_id=None, metadata={"lc_agent_name": "fixer-agent"})
     handler.on_llm_end(_llm_result(), run_id=llm)

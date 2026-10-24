@@ -72,22 +72,16 @@ class WebSearchToolContext:
     limits: WebSearchLimits = field(default_factory=WebSearchLimits.from_env)
     searches_used: int = 0
     pages_used: int = 0
-    #: Searches some engine answered with results.
     successful_searches: int = 0
-    #: Searches some engine answered with none: a refusal can look like this, so they never stop the search.
     empty_searches: int = 0
-    #: Searches no engine answered: blocked, timed out or unreachable.
     unavailable_searches: int = 0
     consecutive_unavailable: int = 0
     seen_queries: set[str] = field(default_factory=set)
     pages: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
     pages_opened: set[str] = field(default_factory=set)
-    #: Target library -> version whose PyPI README `read_package_readme` serves (substitutions).
     releases: dict[str, str] = field(default_factory=dict)
-    # One AI turn may issue parallel tool calls, which ToolNode runs on threads.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    #: `knowledge.web_search` statuses that mean no engine could be asked; only these stop the search.
     UNAVAILABLE_STATUSES = frozenset({"unavailable", "timeout"})
 
     def _stop(self, status: str, reason: str) -> dict[str, Any]:

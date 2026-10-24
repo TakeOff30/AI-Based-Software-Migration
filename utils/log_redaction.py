@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-#: Query parameters and header-ish fields whose value must never be written out.
 _SENSITIVE = ("api_key", "apikey", "access_token", "token", "key")
 
 _PATTERNS = [

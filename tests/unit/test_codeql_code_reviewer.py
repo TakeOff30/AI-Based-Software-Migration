@@ -66,9 +66,7 @@ class FakeInterpreter:
 @pytest.fixture(autouse=True)
 def codeql_on_path(monkeypatch):
     monkeypatch.setattr(node.shutil, "which", lambda _: "/opt/codeql/codeql")
-    # API surfaces are exercised in test_api_status; here every row stays unknown.
     monkeypatch.setattr(node, "annotate_blackboard_manifest", lambda board, judge=None: None)
-    # No interpreter unless a test installs one: the stdlib scan is skipped.
     with_interpreter(monkeypatch, FakeInterpreter())
 
 
@@ -127,7 +125,6 @@ def test_database_is_built_once_and_queried_per_import_name(tmp_path, monkeypatc
 
     assert len(calls["build"]) == 1
     assert calls["build"][0][0] == str(tmp_path.resolve())
-    # Sorted by distribution name: beautifulsoup4 -> bs4, then requests.
     assert [library for library, _ in calls["query"]] == ["bs4", "requests"]
     assert {db for _, db in calls["query"]} == {"/db/repo-db"}
 
@@ -173,9 +170,6 @@ def test_one_failing_package_does_not_lose_the_others(tmp_path, monkeypatch):
 
 
 def test_interpreter_upgrade_without_a_surface_is_not_scanned(tmp_path, monkeypatch):
-    # TimeMachine's builtin tasks anchor the SBOM diff on the Python version. With no
-    # interpreter surface the stdlib modules cannot be selected: no database is built,
-    # the summary says why and the interpreter stays uncovered.
     calls: dict = {}
     stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
     diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
@@ -184,7 +178,6 @@ def test_interpreter_upgrade_without_a_surface_is_not_scanned(tmp_path, monkeypa
 
     assert manifest.empty is True
     assert "build" not in calls
-    # Uncovered, so the orchestrator's "partial coverage -> web search + baseline" rule engages.
     assert manifest.coverage == "partial" and manifest.uncovered_packages == ["python"]
     assert "interpreter" in manifest.search_summary.lower()
     assert "3.6.4" in manifest.search_summary and "3.12.11" in manifest.search_summary
@@ -231,7 +224,6 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
 
     assert type(ecosystems[0]).__name__ == "MavenEcosystem"
     assert calls["query"] == [("javax.servlet", ["javax.servlet"]), ("javax.persistence", ["javax.persistence"])]
-    # The src/test tree is filtered out; only the main-tree hit survives.
     assert [o.file_path for o in manifest.occurrences] == [str(main_file), str(main_file)]
     assert manifest.occurrences[0].package_name == "javax.servlet"
 
@@ -260,7 +252,6 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
     with_interpreter(monkeypatch, FakeInterpreter(
         by_version={"3.6.4": {"collections.OrderedDict", "collections.abc.Mapping"},
                     "3.12.11": {"collections.OrderedDict", "collections.abc.Mapping"}},
-        # `collections.Mapping` is in neither dir(): 3.6 answers it through the probe, 3.12 does not.
         resolving={"3.12.11": set(), "3.6.4": {"collections.Mapping"}},
     ))
     calls: dict = {}
@@ -271,7 +262,6 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
             "stdlib": [
                 stdlib_row(tmp_path, 6, "Mapping", "collections.Mapping"),
                 stdlib_row(tmp_path, 2, "Mapping", "collections.abc.Mapping"),
-                # A flow path through a call result: no interpreter resolves it as a name.
                 stdlib_row(tmp_path, 12, "findall", "re.compile.findall"),
             ],
         },
@@ -288,12 +278,9 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
     (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
     manifest = reviewed_manifest(board)
 
-    # One library query, one stdlib query over the imported modules; `requests` is not stdlib.
     assert [label for label, _ in calls["query"]] == ["requests", "stdlib"]
     assert calls["prefixes"] == {"requests": ["requests"], "stdlib": ["collections"]}
     stdlib_rows = [o for o in manifest.occurrences if o.package_name == "python"]
-    # `collections.abc.Mapping` still resolves at 3.12 (kept) and `re.compile.findall` is
-    # unresolvable on both (unknown): neither is a lead, only the removed row stays.
     assert [(o.line_start, o.api_path, o.api_status) for o in stdlib_rows] == [
         (6, "collections.Mapping", "removed")
     ]

@@ -2,8 +2,6 @@ from pydantic import BaseModel, Field
 from .version_change import VersionChange
 from .sbom import SBOM
 
-#: Pseudo-package under which an interpreter upgrade travels in the diff: the
-#: benchmark adapter writes `python: 3.6 -> 3.12` when a task breaks on the stdlib.
 INTERPRETER_PACKAGE = "python"
 
 
@@ -11,8 +9,6 @@ class SBOMDiff(BaseModel):
     upgraded: dict[str, VersionChange] = Field(default_factory=dict)
     added: dict[str, str] = Field(default_factory=dict)
     removed: dict[str, str] = Field(default_factory=dict)
-    #: Present before only as a transitive dependency, a direct dependency now: the code must
-    #: start using it (tweepy calls oauthlib itself once requests-oauthlib is gone).
     promoted: dict[str, str] = Field(default_factory=dict)
     
     @property

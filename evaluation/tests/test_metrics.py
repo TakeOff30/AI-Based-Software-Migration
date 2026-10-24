@@ -5,13 +5,7 @@ from evaluation.metrics import (
 )
 
 
-# --- fixtures / shared test data ---
 
-# Real gold/agent pair for jakemcaferty/insurapy, taken from
-# evaluation/results/run_20260417_110947_ollama_chat_qwen3.5:cloud.jsonl.
-# The gold patch carries bare repo-relative paths (``diff -Naur`` p0 style, the
-# format the benchmark ships); the agent diff is ``git diff`` output with a/ b/
-# prefixes. Both describe the same one-line edit.
 
 INSURAPY_GOLD = """\
 --- insurapy/mortality.py
@@ -51,9 +45,6 @@ INSURAPY_RESULT = {
     "agent_diff": INSURAPY_AGENT,
 }
 
-# An agent that edited both a source file and the repo's declared test file.
-# Upstream's get_patch.sh drops the declared test files before scoring, so only
-# the source edit belongs in the prec denominator.
 ORDERING_GOLD = """\
 --- ordering/models.py
 +++ ordering/models.py
@@ -89,7 +80,6 @@ ORDERING_RESULT = {
 }
 
 
-# --- _extract_edits ---
 
 
 def test_extract_edits_names_a_new_file_by_its_new_path():
@@ -99,7 +89,6 @@ def test_extract_edits_names_a_new_file_by_its_new_path():
     assert _extract_edits(diff) == {"pkg/compat.py": {0}}
 
 
-# --- prec@1 ---
 
 
 def test_prec_at_1_is_perfect_when_agent_matches_gold():
@@ -121,7 +110,6 @@ def test_prec_at_1_excludes_declared_test_files():
     assert compute_prec_at_1([ORDERING_RESULT])["overall"] == 0.5
 
 
-# --- pass@1 ---
 
 
 def test_pass_at_1_mixes_current_and_legacy_records():
@@ -138,7 +126,6 @@ def test_pass_at_1_mixes_current_and_legacy_records():
     assert metrics["by_module"] == {"numpy": 1.0, "builtin": 0.0}
 
 
-# --- retrieval quality: occurrences vs gold-patch edit locations ---
 
 from evaluation.metrics import compute_retrieval_quality, summarize_run  # noqa: E402
 
@@ -149,8 +136,6 @@ def _occ(file: str, start: int, end: int | None = None) -> dict:
 
 class TestComputeRetrievalQuality:
     def test_occurrence_near_a_gold_edit_counts_as_relevant_and_covers_it(self):
-        # Gold edit is insurapy/mortality.py:49; an occurrence two lines away is
-        # inside the default window, a second one in another file is noise.
         results = [
             {
                 "repo_name": "r",
@@ -171,7 +156,6 @@ class TestComputeRetrievalQuality:
 
         assert quality["recall"] == 0.0
         assert quality["empty_manifests"] == 1
-        # No occurrences means precision is undefined for this task, not zero.
         assert quality["precision_tasks"] == 0
 
     def test_gold_edits_in_declared_test_files_are_ignored(self):
@@ -224,7 +208,7 @@ def test_summarize_run_reports_duration_iterations_and_retrieval():
 
     assert summary["total"] == 3
     assert summary["passed"] == 1
-    assert summary["errors"] == 1  # the timed-out row is not double-counted as an error
+    assert summary["errors"] == 1
     assert summary["mean_duration_seconds"] == 1250.0
     assert summary["mean_iterations"] == 2.0
     assert summary["mean_input_tokens"] == 2000.0
@@ -234,8 +218,6 @@ def test_summarize_run_reports_duration_iterations_and_retrieval():
 
 
 def test_retrieval_quality_scores_removed_rows_separately():
-    # Two `removed` rows: one on the gold line, one elsewhere; `kept` rows are noise
-    # the status column should let the migrator skip.
     results = [
         {
             "repo_name": "r",

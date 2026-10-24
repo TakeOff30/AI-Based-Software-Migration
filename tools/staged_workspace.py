@@ -76,27 +76,17 @@ class StagedWorkspace(RepoScopedFileTools):
     Files are keyed by their resolved path inside the repository.
     """
 
-    #: Above this many lines a failed edit is told to go in pieces. Nemotron sent whole
-    #: 650-line files as old_string and none matched (six of six, ~12k output tokens each);
-    #: Gemini sends whole functions that do match, so size alone is no reason to refuse.
     LARGE_EDIT_LINES = 60
-    #: Lines one `read_file` call returns. A whole 4,000-line module is ~34k tokens, and every
-    #: read stays in the agent's context for the rest of the round.
     MAX_READ_LINES = 400
-    #: Matching lines one `grep_files` call returns; files above GREP_MAX_FILE_BYTES are skipped.
     GREP_MAX_MATCHES = 100
     GREP_MAX_FILE_BYTES = 1_000_000
 
     def __init__(self, root: Path | str, *, max_reads: int | None = None) -> None:
         super().__init__(root)
-        #: Reads are budgeted because Gemini 3.8 Flash's fixer read 80-92 times on five
-        #: tasks without ever calling ``compute_diff``.
         self.max_reads = fixer_max_reads() if max_reads is None else max_reads
         self.reads = 0
         self._staged: dict[Path, str] = {}
-        #: Line ranges returned per file since the file last changed (an edit shifts the lines).
         self._seen: dict[Path, list[tuple[int, int]]] = {}
-        # One AI turn may issue parallel tool calls, which the tool node runs on threads.
         self._lock = threading.Lock()
 
     def _notes(self, name: str) -> str:
@@ -187,8 +177,6 @@ class StagedWorkspace(RepoScopedFileTools):
         resolved = self.resolve(file_path)
         if resolved is None:
             return self._outside(file_path)
-        # The full-file form diffs whatever text it is given, so an excerpt produced a hunk at
-        # line 1 that could not apply; on the working copy it is an ordinary edit of that text.
         full_form = bool(original_content or modified_content)
         if full_form:
             if old_string or new_string:

@@ -36,7 +36,6 @@ _TIMEOUT_S = 300
 class EnvironmentCheck(BaseModel):
     ok: bool
     problems: list[str] = Field(default_factory=list)
-    #: Target distribution -> the import roots it installs (`any-llm-sdk` -> [`any_llm`]).
     target_roots: dict[str, list[str]] = Field(default_factory=dict)
     skipped: str | None = None
 

@@ -28,7 +28,6 @@ from models import Blackboard
 from models.research import TargetLibrarySurface
 from utils.code_retrieval import naive_import_name
 
-#: Members reported, and locations named per member; enough to steer one fixer round.
 MAX_FINDINGS = 40
 MAX_LOCATIONS = 4
 _SKIPPED_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "site-packages", "__pycache__", ".tox", "build", "dist"})
@@ -79,7 +78,6 @@ class _FileCheck(ast.NodeVisitor):
     def __init__(self, by_root: dict[str, TargetLibrarySurface], wrong_names: dict[str, TargetLibrarySurface]) -> None:
         self._by_root = by_root
         self._wrong_names = wrong_names
-        #: Local name -> the dotted module path or member it stands for.
         self._aliases: dict[str, str] = {}
         self._findings: list[tuple[int, str]] = []
 

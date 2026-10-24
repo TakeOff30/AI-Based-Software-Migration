@@ -90,11 +90,9 @@ with open(os.path.join(workdir, "inspection.json"), "w") as handle:
     json.dump(result, handle)
 '''
 
-#: Script names must not shadow a module the scripts import: their folder comes first on sys.path.
 SURFACE_SCRIPT = "surface_walk.py"
 INSPECT_SCRIPT = "inspect_targets.py"
 
-#: Seconds the whole inspection may take; walking every submodule of a large SDK takes a while.
 INSPECTION_TIMEOUT_S = 900
 
 
@@ -219,13 +217,9 @@ def environment_for(spec: MigrationSpec) -> PythonEnvironment | MavenImage | Non
 @dataclass
 class TargetInspection:
     surfaces: list[TargetLibrarySurface] = field(default_factory=list)
-    #: Copied files of every inspected distribution, laid out as in site-packages; None when nothing was copied.
     packages_dir: Path | None = None
-    #: Target distributions the environment does not have installed.
     missing: list[str] = field(default_factory=list)
-    #: Why the inspection, or a distribution's walk, failed; empty when it all worked.
     error: str = ""
-    #: Lower-cased names of every distribution installed in the environment; None when the inspection failed.
     installed: list[str] | None = None
 
 

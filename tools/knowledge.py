@@ -61,11 +61,9 @@ _CHANGELOG_SOURCE = "pypi_metadata"
 _CHANGELOG_PAGE_SOURCE = "changelog_page"
 _WEB_PAGE_SOURCE = "web_page"
 
-#: Lines of page text one read returns. A whole GitHub changelog page was 20k tokens.
 PAGE_WINDOW_LINES = 150
 
 
-# Keys to look for in PyPI project_urls when searching for a changelog.
 _CHANGELOG_URL_KEYS = [
     "Changelog",
     "Change log",
@@ -295,7 +293,6 @@ def _http_get(url: str) -> FetchedPage | None:
     return FetchedPage(url=str(response.url or url), body=response.text, content_type=headers.get("content-type", ""))
 
 
-#: Meta-refresh redirects followed before a page counts as unreadable.
 MAX_REFRESH_HOPS = 2
 
 
@@ -351,7 +348,6 @@ def _find_changelog_url(project_urls: dict) -> str | None:
     for key in _CHANGELOG_URL_KEYS:
         if key in project_urls:
             return project_urls[key]
-    # Case-insensitive fallback for non-standard key casing
     lower_map = {k.lower(): v for k, v in project_urls.items()}
     for key in _CHANGELOG_URL_KEYS:
         if key.lower() in lower_map:
@@ -389,13 +385,11 @@ def _html_to_text(html: str) -> str:
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
         tag.decompose()
 
-    # Preserve block-level spacing by inserting newlines before block elements
     for tag in soup.find_all(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "br"]):
         tag.insert_before("\n")
 
     text = soup.get_text(separator=" ")
 
-    # Collapse excessive blank lines while keeping paragraph breaks
     lines = [line.strip() for line in text.splitlines()]
     cleaned = "\n".join(line for line in lines if line)
 

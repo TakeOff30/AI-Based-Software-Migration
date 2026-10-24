@@ -47,15 +47,12 @@ PROMPT_DIR = REPO_ROOT / "system_prompts"
 
 
 def _agent_temperatures() -> dict[str, float]:
-    # Imported lazily: graph modules build LLM clients at import time.
     from utils.agent_utils import AGENT_TEMPERATURE
 
     agents = ("migration_orchestrator", "web-search-agent", "fixer-agent", "patch-reviewer-agent")
     return {agent: AGENT_TEMPERATURE for agent in agents}
 
 
-#: What Gemini CLI 0.63.0 samples with when its settings set nothing (audit H12, checked on the smoke run);
-#: its settings override the temperature and the output cap, top_p stays the model's default.
 GEMINI_CLI_DEFAULT_SAMPLING: dict[str, float | None] = {"temperature": 1.0, "top_p": 0.95}
 DEFAULT_CLI_TIMEOUT_S = 10_800
 
@@ -90,47 +87,22 @@ def sampling_settings(harness: str, model: str, max_turns: int) -> dict[str, dic
     }
 
 
-#: The case study measures what the agents can do in a realistic setting, so their
-#: recursion limits are out of reach and their per-call output cap only stops a runaway
-#: generation (see `RUNAWAY_OUTPUT_TOKENS`). Each run
-#: stays bounded by the orchestrator's budget (LLM calls over all agents, fixer rounds),
-#: raised from the benchmark's 100 calls because a real migration touches far more sites.
-#: Output tokens per call. The default 4,096 starved a reasoning model: Nemotron spent it
-#: thinking and never wrote an edit. Uncapped, one call in 317 looped in hidden reasoning to
-#: the server's 65,536 (8 minutes, empty answer) while every other stayed under 14,670.
 RUNAWAY_OUTPUT_TOKENS = 32_768
 
 CASE_STUDY_PROFILE: dict[str, str] = {
     "MAX_LLM_CALLS": "500",
-    # The benchmark's 5 fixer rounds fit one-file tasks; on certbot (194 uses in 8 files) a
-    # round covered about one file. The call budget above stays the bound on cost.
     "MAX_FIXER_ITERATIONS": "20",
-    # The first dspy run spent ~120 calls per fixer round and started its fifth round with 47 calls left,
-    # which ended with nothing to review. A round now stops at this many calls and is made to edit; no round
-    # starts unless one patch review (the dearest so far, else the estimate) plus the margin stays available.
     "FIXER_ROUND_MAX_CALLS": "60",
     "REVIEWER_ESTIMATE_CALLS": "15",
     "LLM_RESERVE_MARGIN_CALLS": "10",
-    # Test rounds in a row without progress (more oracle passes, or more suite passes at the same oracle count) after which the run stops as `no_progress`.
     "NO_PROGRESS_ROUNDS": "3",
-    # ddgs 9.16 has no bing or yandex engine any more; naming them made it search "auto"
-    # (Wikipedia first). From this host Yahoo answered 5 of 5 queries, DuckDuckGo 1 of 5,
-    # Brave, Google, Mojeek and Startpage none. Engines also block a burst of queries.
     "WEB_SEARCH_BACKENDS": "yahoo,duckduckgo",
     "WEB_SEARCH_MIN_INTERVAL_S": "4",
-    # Yahoo refused queries in bursts and answered the same query a minute later.
     "WEB_SEARCH_RETRY_AFTER_S": "20",
-    # Two passes over two paced engines plus the pause must fit in one lookup's deadline.
     "LOOKUP_TIMEOUT_SECONDS": "90",
-    # The benchmark's per-handoff research budget (6 searches, 3 pages) fits one-API tasks; a
-    # substitution has several focus APIs, and the tweepy research used all 6 searches.
     "WEB_SEARCH_MAX_SEARCHES": "12",
     "WEB_SEARCH_MAX_PAGES": "8",
-    # The benchmark's 40 reads per fixer round fit one-file tasks; a certbot round touches up to
-    # 8 files, read in 400-line windows.
     "FIXER_MAX_READS": "80",
-    # pipeline.toml's 180 s read timeout cut off a certbot fixer call; with long reasoning and
-    # up to 32k output tokens a real call can take 4-5 minutes.
     "LLM_TIMEOUT": "600",
     "FIXER_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
     "WEB_SEARCH_NUM_PREDICT": str(RUNAWAY_OUTPUT_TOKENS),
@@ -143,10 +115,6 @@ CASE_STUDY_PROFILE: dict[str, str] = {
 }
 
 
-#: `--reasoning` -> `LLM_REASONING`. A per-model choice, so not in the fixed profile: Nemotron
-#: reasons before every answer and, unless the client keeps that reasoning, each call of the
-#: fixer's loop started without its plan (api.py lines 1-20 read six times in one round); with
-#: reasoning on, Gemini 2.5 Flash-Lite sent malformed tool calls (5 of 16 calls, 0 of 16 off).
 REASONING_SETTINGS = {"on": "true", "off": "false", "default": None}
 
 
@@ -161,7 +129,6 @@ def apply_agent_profile(env: MutableMapping[str, str], *, reasoning: str = "defa
 
 
 def _agent_limits() -> dict[str, int | None]:
-    # Imported lazily: graph modules build LLM clients at import time.
     from graph.deep_orchestrator import max_resumes, orchestrator_recursion_limit, orchestrator_tool_call_repair_attempts
     from graph.orchestrator_delegate import patch_reviewer_recursion_limit, web_search_recursion_limit
     from graph.subagents.patch_reviewer import patch_reviewer_num_predict
@@ -216,7 +183,6 @@ def build_study_config(
         budget_limits=asdict(load_budget_limits()),
         round_maxfail=round_maxfail,
         agent_limits=_agent_limits(),
-        # The values in force, so an override such as --max-llm-calls is what gets frozen.
         environment_profile={key: os.environ.get(key, value) for key, value in CASE_STUDY_PROFILE.items()},
         llm_reasoning=reasoning,
         code_retrieval_limits=asdict(load_code_retrieval_limits()),

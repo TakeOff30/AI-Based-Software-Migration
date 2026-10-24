@@ -40,7 +40,6 @@ class UsageRow(BaseModel):
     line_start: int
     line_end: int
     member: str
-    #: The line names the outgoing library; False for a use CodeQL reached through data flow.
     direct: bool = True
 
     @property
@@ -59,7 +58,6 @@ _IMPORT_LINE: dict[str, re.Pattern[str]] = {
     "pypi": re.compile(r"^\s*(import\s+\S|from\s+\S+\s+import\s)"),
     "maven": re.compile(r"^\s*import\s+(static\s+)?[\w.]+(\.\*)?\s*;"),
 }
-#: Lines of an optional-import guard (`try:` / `except ImportError:` / `x = None`); they go with the import.
 _IMPORT_GUARD_LINE: dict[str, re.Pattern[str]] = {
     "pypi": re.compile(
         r"^\s*(try:|else:|pass|except\s*\(?\s*(ImportError|ModuleNotFoundError)\b[^:]*:|\w+\s*=\s*None)\s*(#.*)?$"
@@ -73,7 +71,6 @@ def is_manifest_file(path: str, ecosystem: str) -> bool:
     return name in _MANIFEST_FILES[ecosystem] or (ecosystem == "pypi" and name.startswith("requirements"))
 
 
-# --- building R, A and the manifest set --------------------------------------
 
 
 def rows_from_codeql(
@@ -139,7 +136,6 @@ def manifest_sites(occurrences: Iterable[Mapping[str, object]]) -> set[Site]:
     return sites
 
 
-# --- set metrics ---------------------------------------------------------------
 
 
 def recall(hit: set[Site], reference: set[Site]) -> float | None:
@@ -219,9 +215,7 @@ def off_target_edits(diff_text: str, required: set[Site], ecosystem: str) -> lis
     )
 
 
-# --- test counts and completeness -------------------------------------------------
 
-# pytest's summary, its last line with outcome counts, lists them in any order: "1 failed, 594 passed, ...".
 _PYTEST_OUTCOME = re.compile(r"(\d+)\s+(passed|failed|errors?)\b", re.IGNORECASE)
 _UNITTEST_RAN = re.compile(r"Ran\s+(\d+)\s+tests?", re.IGNORECASE)
 _SUREFIRE = re.compile(r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)(?:,\s*Skipped:\s*(\d+))?")
@@ -249,7 +243,6 @@ def parse_test_counts(raw_output: str, ecosystem: str) -> TestCounts:
         if not matches:
             return TestCounts()
         run, failures, errors, skipped = (int(x or 0) for x in matches[-1])
-        # Skipped tests did not run, as pytest counts them; errors may be build failures, which are no test.
         total, failed = run - skipped, failures + errors
         return TestCounts(total=total, passed=max(total - failed, 0), failed=failed)
 
@@ -323,21 +316,16 @@ class LibraryPatch(BaseModel):
 
     file: str
     line: int
-    #: The dotted name written (`any_llm.completion`), the `sys.modules` key, or the Java class put in
-    #: the library's package (`com.google.gson.internal.Foo`).
     target: str
     kind: Literal["attribute", "setattr", "sys_modules", "package"]
 
 
 class RunScores(BaseModel):
     r_size: int
-    #: Sites whose line names the outgoing library; call-site recall is over these.
     r_direct: int
-    #: Sites CodeQL reached through returned values (`.choices`, `.data`): a covariate.
     r_flow: int
     files_in_r: int
     api_breadth: int
-    #: Distinct sites (file, first line) the migrator was shown; None for a single agent.
     manifest_size: int | None
     manifest_recall: float | None
     call_site_recall: float | None
@@ -348,29 +336,23 @@ class RunScores(BaseModel):
     off_target_edits: list[Site]
     residual_refs: int
     residual_rows: list[UsageRow]
-    #: The oracle: passed / expected node ids, and whether every one passed with exactly those collected.
     oracle_passed: int | None
     oracle_total: int | None
     oracle_pass: bool | None
     oracle_collected_exactly: bool | None
     oracle_not_passed: list[str]
-    #: Tests that passed on the untouched environment outside the library-touching files and fail now.
     regressions: list[str] | None
     regression_set_size: int | None
     success: bool | None
     success_basis: Literal["oracle_and_regressions", "full_suite"]
-    #: Secondary: the whole suite on the migrated tree.
     full_suite_pass: bool
     baseline_tests: TestCounts
     final_tests: TestCounts
     test_count_non_decreasing: bool
-    #: No use of the outgoing library is left (substitution), or no upgraded package at its old version.
     outgoing_removed: bool
-    #: Success, the outgoing library gone, and the target library left unpatched.
     landed: bool
     attribution: Attribution
     test_edits: dict[str, Any]
-    #: Writes onto the target library's module that production code added; success does not read them, landed does.
     target_library_patches: list[LibraryPatch] = Field(default_factory=list)
     target_library_patched: bool = False
 
@@ -411,8 +393,6 @@ def score_run(
     final = parse_test_counts(final_output, ecosystem)
     non_decreasing = final.total >= max(baseline.total, reference_tests or 0)
     residual = len(required_sites(residual_rows))
-    # For a version bump the library stays in use, so hits on the migrated tree are
-    # exposure, not leftovers; only a substitution reads them as incompleteness.
     leftovers = residual if migration_type == "substitution" else 0
     if migration_type == "substitution":
         removed = not residual_rows
