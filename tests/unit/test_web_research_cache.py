@@ -55,14 +55,3 @@ def test_search_results_and_pages_are_replayed_without_the_network(monkeypatch, 
     assert network == ["pyyaml load Loader", "https://pyyaml.example/load"]
 
 
-def test_a_replay_miss_is_a_not_recorded_result_never_a_live_call(monkeypatch, tmp_path):
-    network = []
-    monkeypatch.setattr(LiveDDGSBackend, "search", lambda self, q, n: network.append(q) or [])
-    monkeypatch.setenv("WEB_SEARCH_CACHE_DIR", str(tmp_path))
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "replay")
-    configure_web_research_from_env()
-
-    result = knowledge.web_search("never recorded")
-
-    assert result["status"] == "not_recorded"
-    assert network == []

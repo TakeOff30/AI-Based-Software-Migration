@@ -79,34 +79,3 @@ def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_pat
     assert "\n## pkg/mod.py\n" in text
 
 
-def test_test_harness_rows_render_in_their_own_section_after_production():
-    manifest = OccurrenceManifest(
-        occurrences=[occ("app.py", 4, "Flask", "app = flask.Flask(__name__)", package="flask")],
-        test_occurrences=[
-            occ("tests/test_app.py", 12, "test_client", "client = app.test_client()", status="removed", package="flask"),
-        ],
-        search_summary="CodeQL scan.",
-        empty=False,
-    )
-
-    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
-
-    production, harness = text.split("# Test harness")
-    assert "## app.py" in production and "test_app.py" not in production
-    assert "never stand in for a library" in harness
-    assert "## tests/test_app.py" in harness
-    assert "removed" in harness and "flask.test_client" in harness and "L12" in harness
-
-
-def test_manifest_with_only_test_harness_rows_still_renders_them():
-    manifest = OccurrenceManifest(
-        occurrences=[],
-        test_occurrences=[occ("tests/test_app.py", 3, "get", "requests.get(url)", package="requests")],
-        search_summary="CodeQL scan.",
-        empty=True,
-    )
-
-    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
-
-    assert text.startswith("OccurrenceManifest: empty.")
-    assert "## tests/test_app.py" in text

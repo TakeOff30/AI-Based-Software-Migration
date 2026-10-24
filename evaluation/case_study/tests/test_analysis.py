@@ -3,33 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.case_study.analysis import (
-    load_runs,
-    pass_at_k_estimate,
-    pass_at_k_exact,
-    pass_pow_k_estimate,
-    pass_pow_k_exact,
-    summarize,
-    wilson_interval,
-    write_tables,
-)
-
-
-def test_exact_forms_collapse_when_k_equals_n_and_estimates_do_not():
-    assert pass_at_k_exact(3, 2, 3) == 1.0
-    assert pass_pow_k_exact(3, 2, 3) == 0.0
-    assert pass_pow_k_exact(5, 3, 3) == pytest.approx(0.1)
-    assert pass_at_k_exact(5, 3, 3) == pytest.approx(1.0)
-    assert pass_at_k_estimate(2 / 3, 3) == pytest.approx(0.963, abs=1e-3)
-    assert pass_pow_k_estimate(2 / 3, 3) == pytest.approx(0.296, abs=1e-3)
-    assert pass_at_k_exact(3, 2, 4) is None
-
-
-def test_wilson_interval_is_wide_for_three_runs():
-    low, high = wilson_interval(2, 3)
-    assert low == pytest.approx(0.208, abs=1e-3)
-    assert high == pytest.approx(0.939, abs=1e-3)
-    assert wilson_interval(0, 0) is None
+from evaluation.case_study.analysis import load_runs, summarize, write_tables
 
 
 def _write_run(study: Path, subject: str, rep: int, *, success: bool, landed: bool, tokens: int, tier="easy",

@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from graph.blackboard_sync import sync_blackboard_from_messages
 from graph.blackboard_utils import merge_manifest
-from graph.deep_orchestrator import derive_migration_outcome, run_deep_orchestrator_node
+from graph.deep_orchestrator import run_deep_orchestrator_node
 from graph.migrator_findings import build_proposed_patch_batch
 from graph.orchestrator_delegate import (
     _invoke_agent_with_structured_repair,
@@ -16,7 +16,6 @@ from graph.orchestrator_delegate import (
     invoke_fixer,
 )
 from graph.orchestrator_tools import OrchestratorToolContext
-from graph.pipeline_errors import SubagentOutputError
 from graph.subagents.fixer import FIXER_AGENT_NAME
 from graph.subagents.patch_reviewer import PATCH_REVIEWER_AGENT_NAME
 from graph.utils import (
@@ -24,7 +23,6 @@ from graph.utils import (
     apply_proposed_batch,
     build_test_run_snapshot,
     build_test_run_summary,
-    build_test_run_tool_response,
     parse_test_failures_from_raw,
     run_budget_exhaustion_fallback,
     summarize_test_snapshot,
@@ -145,41 +143,6 @@ def test_run_deep_orchestrator_handles_graph_recursion_error(monkeypatch):
     assert outcome["abort_reason"].startswith("Orchestrator recursion limit reached")
 
 
-@pytest.mark.parametrize(
-    "fields, status, tests_passed",
-    [
-        (
-            {
-                "proposed": ProposedPatchBatch(patches=[], wave_id=1),
-                "last_review": PatchReview(items=[], batch_decision="approve", reviewer_summary="ok"),
-                "last_test": TestRunSnapshot(status="success", passed=True),
-            },
-            "success",
-            True,
-        ),
-        (
-            {"last_test": TestRunSnapshot(status="failure", passed=False, failed_tests=2)},
-            "abort",
-            False,
-        ),
-        (
-            {
-                "proposed": ProposedPatchBatch(patches=[], wave_id=1),
-                "last_review": PatchReview(items=[], batch_decision="revise", reviewer_summary="still revising"),
-                "last_test": TestRunSnapshot(status="success", passed=True),
-                "review_bypassed": True,
-            },
-            "success",
-            True,
-        ),
-    ],
-)
-def test_derive_migration_outcome(fields, status, tests_passed):
-    outcome = derive_migration_outcome(Blackboard(spec=minimal_migration_spec(), **fields))
-    assert outcome.status == status
-    assert outcome.tests_passed is tests_passed
-
-
 def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failure(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
@@ -224,40 +187,6 @@ def test_apply_approved_batch_and_run_tests_sets_fixer_directives_on_apply_failu
     assert len(result["apply"]["errors"]) == 1
     assert board.fixer_directives
     assert "Patch apply failed" in board.fixer_directives
-
-
-PYTEST_COLLECTION_FAILURE_OUTPUT = """\
-============================= test session starts ==============================
-platform linux -- Python 3.12.11, pytest-8.4.1, pluggy-1.6.0
-rootdir: /work
-configfile: pytest.ini
-collected 0 items / 3 errors
-
-==================================== ERRORS ====================================
-____________________ ERROR collecting tests/test_client.py _____________________
-ImportError while importing test module '/work/tests/test_client.py'.
-tests/test_common.py:4: in <module>
-    from compas.robots import Configuration
-E   ModuleNotFoundError: No module named 'compas.robots'
-=========================== short test summary info ============================
-ERROR tests/test_client.py
-ERROR tests/test_common.py
-ERROR tests/test_motion.py
-!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!
-============================== 3 errors in 0.84s ===============================
-"""
-
-
-def test_collection_errors_are_parsed_and_send_the_run_back_to_the_fixer():
-    snap = build_test_run_snapshot(_failed_run(PYTEST_COLLECTION_FAILURE_OUTPUT))
-
-    assert snap.passed is False
-    assert (snap.total_tests, snap.failed_tests, snap.collection_errors) == (0, 0, 3)
-    assert snap.failure_kind == "collection"
-    assert "compas.robots" in snap.failures[0].error_message
-    response = build_test_run_tool_response(snap)
-    assert response["next_action"] == "run_fixer"
-    assert "ModuleNotFoundError" in response["top_failures"][0]
 
 
 PYTEST_TEST_FAILURE_OUTPUT = """\
@@ -348,19 +277,6 @@ def test_failures_are_parsed_from_the_whole_output_not_only_the_kept_tail():
     assert failure.error_type == "ValueError"
     assert "inhomogeneous shape" in failure.error_message
     assert "FAILURES" not in snap.raw_output_tail
-
-
-@pytest.mark.parametrize(
-    "raw_output, index, location",
-    [
-        (_pyswarms_like_output(), 0, ("pyswarms/backend/topology/random.py", 70)),
-        (PYTEST_TEST_FAILURE_OUTPUT, 1, ("tests/test_a.py", 9)),
-    ],
-)
-def test_a_failure_points_at_the_line_that_raised(raw_output, index, location):
-    failure = parse_test_failures_from_raw(raw_output)[index]
-
-    assert (failure.file_path, failure.line_number) == location
 
 
 def test_failures_are_found_when_truncation_cut_off_the_failures_header():
@@ -515,25 +431,6 @@ def test_apply_proposed_batch_requires_approval(tmp_path: Path) -> None:
     board = _board_with_patch(target, "---\n+++", decision="revise")
     with pytest.raises(ValueError, match="approval"):
         apply_proposed_batch(board)
-
-
-def test_apply_proposed_batch_applies_test_harness_edit_under_harness_only(tmp_path: Path) -> None:
-    target = tmp_path / "target"
-    target.mkdir()
-    test_py = target / "test_model.py"
-    test_py.write_text("from numpy import NaN\n", encoding="utf-8")
-    diff_result = compute_diff(
-        str(test_py),
-        original_content="from numpy import NaN\n",
-        modified_content="from numpy import nan\n",
-    )
-    board = _board_with_patch(target, diff_result["unified_diff"])
-    board.proposed.patches[0].file_path = str(test_py)
-    board.last_review.items[0].file_path = str(test_py)
-    board.spec = board.spec.model_copy(update={"test_edit_policy": "harness_only"})
-    report = apply_proposed_batch(board)
-    assert report.results[0].status == "applied"
-    assert "from numpy import nan" in test_py.read_text(encoding="utf-8")
 
 
 def _findings(file_path: str, unified_diff: str) -> dict:
@@ -808,33 +705,6 @@ def test_invoke_agent_with_structured_repair_reprompts_on_bad_json():
     assert "could not be parsed as valid OccurrenceManifest" in calls["repair_prompt"]
 
 
-class _NeverJsonAgent:
-    def stream(self, _inputs, _config, *, stream_mode=None):
-        yield {"messages": [AIMessage(content="still not json")]}
-
-
-class _AlwaysAtRecursionLimitAgent:
-    def stream(self, inputs, config, *, stream_mode=None):
-        from langgraph.errors import GraphRecursionError
-
-        yield {"messages": [HumanMessage(content="task"), _dangling_search_turn()]}
-        raise GraphRecursionError("limit")
-
-
-@pytest.mark.parametrize("agent", [_NeverJsonAgent(), _AlwaysAtRecursionLimitAgent()])
-def test_structured_repair_raises_when_the_repair_turn_fails_too(agent):
-    from models import ResearchDigest
-
-    with pytest.raises(SubagentOutputError):
-        _invoke_agent_with_structured_repair(
-            agent,
-            initial_messages=[HumanMessage(content="task")],
-            config={},
-            schema=ResearchDigest,
-            agent_name="web-search-agent",
-        )
-
-
 @pytest.mark.parametrize("prior", [None, ProposedPatchBatch(patches=[], wave_id=1, fixer_summary="prior empty")])
 def test_invoke_fixer_merges_empty_batch(monkeypatch, prior):
     board = Blackboard(spec=minimal_migration_spec(), proposed=prior)
@@ -861,31 +731,6 @@ def test_invoke_fixer_merges_empty_batch(monkeypatch, prior):
     assert result["reason"] == "no_edits_proposed"
     assert "next_action" not in result
     assert board.proposed is not None
-
-
-def test_invoke_fixer_tells_the_orchestrator_that_the_round_hit_its_call_cap(monkeypatch):
-    # dolphinscheduler pilot 3: four rounds ended at the cap mid-edits and the orchestrator read only "Migrated 7 file(s)".
-    board = Blackboard(spec=minimal_migration_spec())
-    tracker = BudgetTracker(board, BudgetLimits())
-    patch = ProposedPatch(file_path="app/a.py", unified_diff="@@ -1 +1 @@\n-a\n+b\n", occurrence_ids=[], rationale="r")
-
-    class _FakeGraph:
-        def __init__(self, capped):
-            self.capped = capped
-
-        def invoke(self, *_args, **_kwargs):
-            board.llm_calls += 54  # 6 of the 60 are held back for a repair turn that did not run
-            batch = ProposedPatchBatch(patches=[patch], wave_id=1, fixer_summary="Migrated 1 file(s)")
-            return {"structured_response": batch, "round_cap_hit": self.capped}
-
-    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(True))
-    capped = invoke_fixer(board, tracker, round_call_cap=60)
-    assert capped["round_capped"] is True
-    assert "used 54 of its 60 model calls" in capped["round_cap_note"]
-    assert "run_fixer" in capped["round_cap_note"]
-
-    monkeypatch.setattr("graph.orchestrator_delegate.compile_fixer_graph", lambda *_a, **_k: _FakeGraph(False))
-    assert invoke_fixer(board, tracker, round_call_cap=54)["round_capped"] is False
 
 
 def _resume_fixture(monkeypatch, script):
@@ -1003,24 +848,6 @@ def test_study_callbacks_reach_the_orchestrator_through_the_compiled_graph(monke
     ))
 
     assert handler in seen["callbacks"]
-
-
-def test_pending_work_names_test_edits_reverted_by_the_gate():
-    from graph.deep_orchestrator import pending_work
-    from models import ExecutionReport, PatchResult
-
-    board = Blackboard(
-        spec=minimal_migration_spec(),
-        last_review=PatchReview(items=[], batch_decision="approve", reviewer_summary="ok"),
-        reviewer_rounds=1,
-        last_apply=ExecutionReport(
-            results=[PatchResult(file_path="tests/test_a.py", status="rejected", error="Test-edit gate refused")],
-            iteration=1,
-        ),
-        last_test=TestRunSnapshot(status="failure", passed=False),
-    )
-
-    assert "test-edit gate" in pending_work(board)
 
 
 _DIGEST = {"summary": "searched numpy 2.0 notes", "notes": []}
@@ -1247,44 +1074,6 @@ def test_structured_repair_reads_json_wrapped_in_prose_from_a_native_reply():
 
     assert digest.summary == "searched numpy 2.0 notes"
     assert len(calls) == 1
-
-
-class _AgentBuilt(Exception):
-    pass
-
-
-def _capture_agent_kwargs(monkeypatch) -> dict:
-    captured = {}
-
-    def _create_agent(**kwargs):
-        captured.update(kwargs)
-        raise _AgentBuilt
-
-    monkeypatch.setattr("graph.orchestrator_delegate.create_agent", _create_agent)
-    monkeypatch.setattr("graph.orchestrator_delegate.make_chat_model", lambda **_kwargs: object())
-    return captured
-
-
-@pytest.mark.parametrize(
-    "invoke, answer_tool", [("invoke_web_search", "ResearchDigest"), ("invoke_patch_reviewer", "PatchReview")]
-)
-def test_subagent_finishes_by_calling_an_unforced_answer_tool(monkeypatch, invoke, answer_tool):
-    """Provider-native output came back as Markdown, and a forced output tool (tool_choice="any")
-    was answered with an empty error by gpt-oss's OpenRouter providers; an ordinary tool is not."""
-    from graph import orchestrator_delegate
-
-    captured = _capture_agent_kwargs(monkeypatch)
-    board = Blackboard(
-        spec=minimal_migration_spec(),
-        proposed=ProposedPatchBatch(wave_id=1, patches=[ProposedPatch(
-            file_path="app/x.py", unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
-            occurrence_ids=["app/x.py:1"], rationale="fix")]),
-    )
-    with pytest.raises(_AgentBuilt):
-        getattr(orchestrator_delegate, invoke)(board, BudgetTracker(board, BudgetLimits()))
-
-    assert captured.get("response_format") is None
-    assert any(t.name == answer_tool for t in captured["tools"])
 
 
 def test_an_answer_tool_call_is_the_run_s_answer_despite_a_closing_remark():

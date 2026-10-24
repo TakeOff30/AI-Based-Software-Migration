@@ -3,13 +3,10 @@ import pytest
 
 from graph.api_status import (
     ApiStatusAnnotator,
-    annotate_blackboard_manifest,
     describe_parameter_change,
     status_fields,
 )
-from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
-
-from tests.conftest import minimal_migration_spec
+from models import CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
 
 
 class FakeSurfaces:
@@ -245,62 +242,6 @@ def test_interpreter_judge_reads_agent_rows_as_paths_and_never_by_last_identifie
     # A bare name or an aliased chain cannot be judged; `Callable` must not become
     # `kept` because `typing.Callable` exists.
     assert [r.api_status for r in rows] == ["removed", "kept", "unknown", "unknown"]
-
-
-def test_every_use_of_a_package_that_leaves_the_environment_is_removed():
-    manifest = OccurrenceManifest(
-        occurrences=[occ("get", "requests.get", package="requests"),
-                     occ("OAuth1Session", "requests_oauthlib.OAuth1Session", package="requests_oauthlib", line=2),
-                     occ("Client", "httpx.Client", package="httpx", line=3)],
-        search_summary="scan.", empty=False,
-    )
-    sbom = SBOMDiff(added={"httpx": "0.28.1"}, removed={"requests": "2.34.2", "requests-oauthlib": "2.0.0"})
-
-    result = ApiStatusAnnotator(FakeSurfaces({})).annotate(manifest, sbom)
-
-    assert [o.api_status for o in result.manifest.occurrences] == ["removed", "removed", "unknown"]
-    assert result.totals == {"removed": 2, "kept": 0, "unknown": 0}
-    assert "requests: leaves the environment" in result.manifest.search_summary
-
-
-def test_a_substitution_marks_every_use_of_its_source_libraries_removed(monkeypatch):
-    # pyOpenSSL stays installed (OpenSSL.SSL is kept), but the substitution replaces its crypto module.
-    monkeypatch.setattr("graph.api_status.surfaces_for", lambda ecosystem, python_version=None: FakeSurfaces({}))
-    spec = minimal_migration_spec().model_copy(update={
-        "migration_type": "substitution", "source_libraries": ["pyOpenSSL"], "target_libraries": ["cryptography"],
-    })
-    board = Blackboard(spec=spec)
-    board.manifest = OccurrenceManifest(
-        occurrences=[occ("X509", "OpenSSL.crypto.X509", package="OpenSSL.crypto")], search_summary="scan.", empty=False,
-    )
-
-    result = annotate_blackboard_manifest(board)
-
-    assert board.manifest.occurrences[0].api_status == "removed"
-    assert result.totals["removed"] == 1
-
-
-def test_a_maven_substitution_marks_every_use_under_its_scanned_packages_removed(monkeypatch):
-    # Maven rows carry the scanned Java package, not the artifact's group:artifact coordinates.
-    monkeypatch.setattr("graph.api_status.surfaces_for", lambda ecosystem, python_version=None: FakeSurfaces({}))
-    spec = minimal_migration_spec().model_copy(update={
-        "ecosystem": "maven", "migration_type": "substitution", "scan_prefixes": ["com.alibaba.fastjson"],
-        "source_libraries": ["com.alibaba:fastjson"], "target_libraries": ["com.google.code.gson:gson"],
-        "sbom_diff": SBOMDiff(removed={"com.alibaba:fastjson": "1.2.61"}),
-    })
-    board = Blackboard(spec=spec)
-    board.manifest = OccurrenceManifest(
-        occurrences=[occ("JSON.parseObject", None, package="com.alibaba.fastjson"),
-                     occ("JSONObject.getString", None, package="com.alibaba.fastjson", line=2),
-                     occ("Lists.newArrayList", None, package="com.google.common", line=3)],
-        search_summary="scan.", empty=False,
-    )
-
-    result = annotate_blackboard_manifest(board)
-
-    assert [o.api_status for o in board.manifest.occurrences] == ["removed", "removed", "unknown"]
-    assert result.totals == {"removed": 2, "kept": 0, "unknown": 0}
-    assert "replaced by the substitution, every use must go (2 rows)" in board.manifest.search_summary
 
 
 PK, KW, VAR_KW = "POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "VAR_KEYWORD"

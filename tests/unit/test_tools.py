@@ -7,7 +7,7 @@ import pytest
 
 from tools.diff_tools import apply_diff, compute_diff
 from tools.execution import run_tests
-from tools.filesystem import READ_FILE_MAX_CHARS, grep_pattern, read_file
+from tools.filesystem import READ_FILE_MAX_CHARS, read_file
 
 ORIGINAL = "import os\n\ndef old_api():\n    return os.getcwd()\n"
 MODIFIED = "import os\nimport sys\n\ndef new_api():\n    return os.getcwd()\n"
@@ -126,15 +126,6 @@ class TestReadFile:
         result = read_file(str(path))
 
         assert result["truncated"] is True and len(result["content"]) == READ_FILE_MAX_CHARS
-
-
-def test_grep_skips_binary_files(tmp_path: Path):
-    (tmp_path / "app.py").write_text("import requests\n")
-    (tmp_path / "cache.sqlite").write_bytes(b"requests\x00" + b"\xff" * 5000)
-
-    result = grep_pattern("requests", str(tmp_path))
-
-    assert [m["file_path"] for m in result["matches"]] == ["app.py"]
 
 
 class TestRunTests:

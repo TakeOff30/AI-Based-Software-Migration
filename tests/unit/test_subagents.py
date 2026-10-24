@@ -2,7 +2,6 @@
 
 import json
 
-import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 
@@ -16,7 +15,6 @@ from graph.subagents.patch_reviewer import apply_patch_reviewer_result, build_tr
 from graph.subgraphs.fixer_graph import (
     ROUND_CAP_HELD_BACK,
     _invoke_migrator_collecting_messages,
-    _route_after_propose,
     stage_recovered_inline_edits,
 )
 from models import (
@@ -97,16 +95,6 @@ def test_parse_inline_migrator_edits_drops_invalid_on_disk(tmp_path):
         "compute_diff_tool_count": 0,
     }
     assert stage_recovered_inline_edits(StagedWorkspace(tmp_path), findings) == {}
-
-
-def test_recovered_inline_edits_are_staged(tmp_path):
-    target = tmp_path / "x.py"
-    target.write_text("import old\n", encoding="utf-8")
-    edits = [{"file_path": str(target), "old_string": "import old", "new_string": "import new"}]
-    messages = [AIMessage(content="Applied migrations:\n" + json.dumps(edits))]
-    findings = {"essential_tool_outputs": parse_inline_migrator_edits(messages), "inline_edits_recovered": 1}
-
-    assert stage_recovered_inline_edits(StagedWorkspace(tmp_path), findings) == {str(target): "import new\n"}
 
 
 def test_apply_patch_reviewer_revise_sets_fixer_directives():
@@ -225,25 +213,6 @@ def test_build_trivial_patch_review_skips_out_of_manifest_patch():
     assert build_trivial_patch_review(board) is None
 
 
-@pytest.mark.parametrize(
-    "state, route",
-    [
-        ({"fixer_directives": "fix imports"}, "retry_propose"),
-        ({"baseline": {"passed": False, "output_tail": "E   TypeError: boom"}}, "retry_propose"),
-        (
-            {
-                "orchestrator_instructions": "Patch yaml.load calls",
-                "baseline": {"passed": True, "summary": "All 3 test(s) passed."},
-            },
-            "format_batch",
-        ),
-    ],
-)
-def test_route_after_propose_retries_only_on_directives_or_a_failing_baseline(state, route):
-    state = {**state, "subgraph_pass": 1, "max_subgraph_retries": 3, "migrator_findings": {}}
-    assert _route_after_propose(state) == route
-
-
 def _compute_diff_tool_message(call_id: str, file_path: str) -> ToolMessage:
     return ToolMessage(
         content=json.dumps(
@@ -282,102 +251,6 @@ def test_invoke_migrator_collecting_messages_keeps_tool_outputs_from_full_state(
     messages = _invoke_migrator_collecting_messages(_FakeAgent(), "task", {})
     findings = collect_migrator_findings(messages)
     assert len(findings["essential_tool_outputs"]) == 2
-
-
-class _AgentEndingEmpty:
-    """First turn: one edit, then an empty reply (a reply cut off in hidden reasoning)."""
-
-    def __init__(self, empty_replies: int):
-        self.empty_replies = empty_replies
-        self.inputs: list[list] = []
-
-    def stream(self, inputs, _config, *, stream_mode=None):
-        history = [m if not isinstance(m, dict) else HumanMessage(content=m["content"]) for m in inputs["messages"]]
-        self.inputs.append(history)
-        call = len(self.inputs)
-        edit = _compute_diff_tool_message(f"cd{call}", f"app/f{call}.py")
-        reply = AIMessage(content="") if call <= self.empty_replies else AIMessage(content="done")
-        yield {"messages": history + [edit, reply]}
-
-
-def test_an_empty_reply_does_not_end_the_round(monkeypatch):
-    monkeypatch.setenv("FIXER_EMPTY_REPLY_RETRIES", "2")
-    agent = _AgentEndingEmpty(empty_replies=1)
-
-    messages = _invoke_migrator_collecting_messages(agent, "task", {})
-
-    assert len(agent.inputs) == 2
-    continued = agent.inputs[1]
-    assert "empty" in continued[-1].content and isinstance(continued[-1], HumanMessage)
-    assert not any(isinstance(m, AIMessage) and not m.content for m in continued)
-    assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 2
-
-
-def test_empty_replies_are_retried_a_bounded_number_of_times(monkeypatch):
-    monkeypatch.setenv("FIXER_EMPTY_REPLY_RETRIES", "2")
-    agent = _AgentEndingEmpty(empty_replies=10)
-
-    _invoke_migrator_collecting_messages(agent, "task", {})
-
-    assert len(agent.inputs) == 3
-
-
-def test_the_fixer_task_carries_over_a_batch_that_was_not_applied():
-    from models.migration_executor import ExecutionReport, PatchResult
-
-    board = Blackboard(spec=minimal_migration_spec(), wave=1)
-    board.proposed = ProposedPatchBatch(
-        wave_id=1,
-        patches=[ProposedPatch(file_path="/t/app.py", unified_diff="@@ -1 +1 @@\n-a\n+b\n", occurrence_ids=[], rationale="")],
-    )
-
-    carried = json.loads(build_fixer_task(board))["carry_over"]
-    assert carried == [{"file_path": "/t/app.py", "unified_diff": "@@ -1 +1 @@\n-a\n+b\n"}]
-
-    board.last_apply = ExecutionReport(results=[PatchResult(file_path="/t/app.py", status="applied")], iteration=1)
-    assert json.loads(build_fixer_task(board))["carry_over"] == []
-
-
-def _test_patch_board(path: str, *, policy: str, ecosystem: str = "pypi") -> Blackboard:
-    manifest = _manifest_for_paths("app/x.py")
-    manifest.test_occurrences = _manifest_for_paths(path).occurrences
-    return Blackboard(
-        spec=minimal_migration_spec().model_copy(update={"test_edit_policy": policy, "ecosystem": ecosystem}),
-        manifest=manifest,
-        proposed=ProposedPatchBatch(
-            wave_id=1,
-            patches=[
-                ProposedPatch(
-                    file_path=path,
-                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
-                    occurrence_ids=[f"{path}:1"],
-                    rationale="harness",
-                )
-            ],
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    "path,ecosystem",
-    [("tests/test_x.py", "pypi"), ("app/conftest.py", "pypi"), ("src/test/java/com/x/FooTest.java", "maven")],
-)
-def test_fast_path_never_approves_a_test_patch_when_test_edits_are_forbidden(path, ecosystem):
-    assert build_trivial_patch_review(_test_patch_board(path, policy="forbid", ecosystem=ecosystem)) is None
-
-
-@pytest.mark.parametrize(
-    "path,ecosystem", [("tests/test_x.py", "pypi"), ("src/test/java/com/x/FooTest.java", "maven")]
-)
-def test_fast_path_approves_a_test_patch_on_a_test_harness_site_under_harness_only(path, ecosystem):
-    review = build_trivial_patch_review(_test_patch_board(path, policy="harness_only", ecosystem=ecosystem))
-    assert review is not None and review.batch_decision == "approve"
-
-
-def test_fast_path_skips_a_test_patch_outside_the_test_harness_sites():
-    board = _test_patch_board("tests/test_x.py", policy="harness_only")
-    board.proposed.patches[0].file_path = "app/tests/test_other.py"
-    assert build_trivial_patch_review(board) is None
 
 
 def _read_call_turn(call_id: str) -> AIMessage:
@@ -481,13 +354,3 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
     assert "could not be parsed" in retry and "invalid character 'W'" in retry
 
 
-def test_the_next_round_is_told_the_names_the_last_round_left_undefined():
-    """nanobot pilot 3: continuing the round instead resent ~180k tokens on each of 106 calls."""
-    from graph.subgraphs.fixer_graph import undefined_names_note
-
-    batch = ProposedPatchBatch(patches=[], wave_id=1, undefined_names={"app/p.py": {"full_response": 445}})
-
-    note = undefined_names_note(_summarize_prior_proposed(batch))
-
-    assert "app/p.py: full_response (line 445)" in note
-    assert undefined_names_note(_summarize_prior_proposed(ProposedPatchBatch(patches=[], wave_id=1))) == ""

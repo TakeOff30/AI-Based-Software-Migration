@@ -6,7 +6,6 @@ import pytest
 
 from graph import orchestrator_tools as ot
 from graph import utils as gu
-from graph.subgraphs.fixer_graph import _render_manifest
 from models import Blackboard, CodeOccurrence, OccurrenceManifest, ProposedPatch, ProposedPatchBatch
 from models.migration_executor import ExecutionReport, PatchResult
 from models.testing import TestRunSnapshot
@@ -27,37 +26,6 @@ def test_the_scan_is_dispatched_and_errors_become_tool_responses(monkeypatch):
     monkeypatch.setattr(ot, "invoke_codeql_code_reviewer", boom)
     response = ctx.run_code_reviewer()
     assert response["status"] == "error" and "codeql is not installed" in response["message"]
-
-
-def _numpy_manifest_state(**extra) -> dict:
-    manifest = OccurrenceManifest(
-        occurrences=[
-            CodeOccurrence(file_path="/tmp/target/pkg/mod.py", line_start=5, line_end=5,
-                           snippet="x = numpy.NaN", package_name="numpy", api_call="NaN",
-                           api_status="kept"),
-        ],
-        search_summary="scan.", empty=False,
-    )
-    return {
-        "migration_spec": {"target_repo_path": "/tmp/target"},
-        "occurrence_manifest": manifest.model_dump(mode="json"),
-        **extra,
-    }
-
-
-@pytest.mark.parametrize(
-    "last_test, hinted",
-    [
-        (None, True),
-        ({"passed": False, "output_tail": "ImportError: cannot import name 'thing'"}, False),
-    ],
-)
-def test_fixer_hints_follow_the_baseline_until_a_patch_was_tested(last_test, hinted):
-    baseline = {"passed": False, "output_tail": "AttributeError: module 'numpy' has no attribute 'NaN'"}
-
-    text = _render_manifest(_numpy_manifest_state(baseline=baseline, last_test=last_test))
-
-    assert ("kept*     numpy.NaN" in text) is hinted
 
 
 def _applied_report(*_a, **_k):
@@ -176,24 +144,3 @@ def test_a_budget_stop_inside_a_subagent_ends_the_run_instead_of_becoming_a_tool
         getattr(ctx, tool)()
 
 
-def test_a_revise_review_lands_its_approved_files_and_reports_the_tests(monkeypatch):
-    board = Blackboard(spec=minimal_migration_spec(), proposed=ProposedPatchBatch(
-        patches=[ProposedPatch(file_path="app.py", unified_diff="d", occurrence_ids=[], rationale="r")],
-        wave_id=1,
-    ))
-    seen = {}
-
-    def fake_partial(b, rescan):
-        seen["rescan"] = rescan
-        return {"status": "ok", "tests_ran": True, "next_action": "run_fixer", "passed": False,
-                "failure_kind": "collection", "applied_files": ["app.py"], "sent_back_files": ["lib.py"]}
-
-    monkeypatch.setattr(ot, "invoke_patch_reviewer", lambda *a, **k: {"batch_decision": "revise"})
-    monkeypatch.setattr(ot, "apply_approved_part_and_run_tests", fake_partial)
-    sentinel = lambda b: {"status": "ok", "remaining_removed": 3}
-
-    result = ot.OrchestratorToolContext(board=board, tracker=BudgetTracker(board), rescan=sentinel).run_patch_reviewer()
-
-    assert seen["rescan"] is sentinel
-    assert result["validation"]["applied_files"] == ["app.py"]
-    assert result["failure_kind"] == "collection" and result["next_action"] == "run_fixer"

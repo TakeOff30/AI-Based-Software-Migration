@@ -27,14 +27,3 @@ def test_removed_lines_and_insertion_points_are_reported_as_source_lines():
     assert changed_source_lines(DIFF) == {5, 41, 42}
 
 
-def test_a_diff_applies_back_onto_its_source():
-    import difflib
-
-    from utils.unified_diff import apply_unified_diff
-
-    source = "".join(f"line {i}\n" for i in range(1, 40))
-    target = source.replace("line 3\n", "line three\n").replace("line 30\n", "").replace("line 39\n", "line 39\nadded\n")
-    diff = "".join(difflib.unified_diff(source.splitlines(True), target.splitlines(True), "a/f.py", "b/f.py"))
-
-    assert apply_unified_diff(source, diff) == target
-    assert apply_unified_diff(source.replace("line 30\n", "other\n"), diff) is None

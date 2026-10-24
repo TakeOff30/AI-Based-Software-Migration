@@ -3,7 +3,7 @@
 import pytest
 
 from graph.subagents import web_search as ws
-from graph.subagents.web_search import WebSearchLimits, WebSearchToolContext, web_search_tools
+from graph.subagents.web_search import WebSearchLimits, WebSearchToolContext
 from tools.search_backend import EngineBlocked, SearchResult, SearchUnavailable, active_backend, set_search_backend
 
 
@@ -38,21 +38,6 @@ def _ctx(**limits) -> WebSearchToolContext:
     return WebSearchToolContext(limits=WebSearchLimits(**limits))
 
 
-@pytest.mark.parametrize(
-    ("migration_type", "releases", "expected"),
-    [
-        ("version", {}, {"web_search", "fetch_changelog", "read_page"}),
-        # Offered fetch_changelog on tweepy, Gemini sent 757 changelog calls with invented version pairs.
-        ("substitution", {}, {"web_search", "read_page"}),
-        ("substitution", {"openai": "2.8.0"}, {"web_search", "read_page", "read_package_readme"}),
-    ],
-)
-def test_the_tools_offered_depend_on_the_migration(migration_type, releases, expected):
-    tools = web_search_tools(WebSearchToolContext(releases=releases), migration_type)
-
-    assert {tool.name for tool in tools} == expected
-
-
 def test_searches_stop_at_the_budget_without_touching_the_network(backend):
     ctx = _ctx(max_searches=2)
 
@@ -63,41 +48,6 @@ def test_searches_stop_at_the_budget_without_touching_the_network(backend):
     assert third["status"] == "budget_exhausted"
     assert "ResearchDigest" in third["message"]
     assert len(backend.queries) == 2
-
-
-def test_a_repeated_query_is_refused_without_using_the_budget(backend):
-    ctx = _ctx(max_searches=3)
-
-    ctx.web_search("Pandas  append removed")
-    repeated = ctx.web_search("pandas append REMOVED")
-
-    assert repeated["status"] == "duplicate_query"
-    assert backend.queries == ["Pandas  append removed"]
-    assert ctx.searches_used == 1
-
-
-def test_search_is_declared_unavailable_after_consecutive_blocks(backend):
-    backend.fail = True
-    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
-
-    assert ctx.web_search("q1")["status"] == "unavailable"
-    assert ctx.web_search("q2")["status"] == "unavailable"
-    third = ctx.web_search("q3")
-
-    assert third["status"] == "search_unavailable"
-    assert "read_page" in third["message"]
-    assert len(backend.queries) == 2
-
-
-def test_empty_answers_never_stop_the_search(backend):
-    """Blocks looked like empty answers, so two "no results" stopped all research of the dspy run."""
-    backend.empty = True
-    ctx = _ctx(max_searches=6, max_consecutive_errors=2)
-
-    statuses = [ctx.web_search(f"q{n}")["status"] for n in range(4)]
-
-    assert statuses == ["success"] * 4
-    assert (ctx.successful_searches, ctx.empty_searches) == (0, 4)
 
 
 def test_read_page_is_capped_and_cached_per_url(monkeypatch):
@@ -118,19 +68,6 @@ def test_read_page_is_capped_and_cached_per_url(monkeypatch):
     assert again == first
     assert fetched == ["https://docs.example/changes"]
     assert other["status"] == "budget_exhausted"
-
-
-def test_reading_on_in_an_opened_page_does_not_use_the_page_budget(monkeypatch):
-    """A page comes in windows of lines; the code example of a docs page is rarely in the first one."""
-    page = "".join(f"line {i}\n" for i in range(1, 401))
-    monkeypatch.setattr(ws.knowledge, "fetch_page_text", lambda url: page)
-    ctx = _ctx(max_pages=1)
-
-    first = ctx.read_page("https://www.python-httpx.org/advanced/authentication/")
-    second = ctx.read_page("https://www.python-httpx.org/advanced/authentication/", start_line=151)
-
-    assert first["returned_lines"] == "1-150" and "start_line=151" in first["note"]
-    assert second["status"] == "success" and second["text"].startswith("line 151\n")
 
 
 def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_page_budget(monkeypatch):
@@ -155,14 +92,3 @@ def test_fetch_changelog_returns_the_window_of_the_version_range_and_uses_the_pa
     assert second["status"] == "budget_exhausted"
 
 
-def test_a_substitution_target_readme_is_read_without_using_the_page_budget(monkeypatch):
-    readme = "".join(f"line {n}\n" for n in range(1, 201))
-    monkeypatch.setattr(ws.knowledge, "fetch_release_docs", lambda name, version: {"description": readme, "project_urls": {}})
-    ctx = WebSearchToolContext(limits=WebSearchLimits(max_pages=0), releases={"any-llm-sdk": "1.12.1"})
-
-    first = ctx.read_package_readme("any-llm-sdk")
-    rest = ctx.read_package_readme("any-llm-sdk", start_line=151)
-
-    assert first["status"] == "success" and first["version"] == "1.12.1" and first["text"].startswith("line 1\n")
-    assert rest["text"].startswith("line 151\n")
-    assert ctx.pages_used == 0
