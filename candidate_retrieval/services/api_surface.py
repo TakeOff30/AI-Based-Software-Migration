@@ -32,7 +32,9 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "api_surface"
 JAR_CLASSES_SOURCE = "jar_classes"
+WHEEL_IMPORT_ROOTS_SOURCE = "wheel_import_roots"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
+PYPI_JSON = "https://pypi.org/pypi"
 
 
 @dataclass(frozen=True)
@@ -429,6 +431,68 @@ class MavenJarClassLister:
                 return sorted(name for name in archive.namelist() if name.endswith(".class"))
 
         return self._store.fetch(JAR_CLASSES_SOURCE, f"maven/{ref.name}@{ref.version}", fetch)
+
+
+class PyPIWheelImportRoots:
+    """The import roots a release's wheel installs, from which `PyPIEcosystem` derives code prefixes."""
+
+    def __init__(self, store: SnapshotStore):
+        self._store = store
+
+    def import_roots(self, ref: PackageRef) -> list[str]:
+        def fetch() -> list[str]:
+            wheel_bytes = _download_wheel(ref.name, ref.version)
+            if wheel_bytes is None:
+                return []
+            with zipfile.ZipFile(io.BytesIO(wheel_bytes)) as archive:
+                return _wheel_import_roots(archive.namelist(), _top_level_txt(archive))
+
+        return self._store.fetch(WHEEL_IMPORT_ROOTS_SOURCE, f"pypi/{ref.name}@{ref.version}", fetch)
+
+
+def _wheel_import_roots(entries: list[str], top_level_txt: str | None) -> list[str]:
+    """Public top-level modules of a wheel.
+
+    setuptools writes them to `top_level.txt`; other build backends (hatchling, flit)
+    do not, so the wheel's file list stands in, which is the list RECORD holds.
+    """
+    if top_level_txt is not None:
+        names = {line.strip().split("/")[0] for line in top_level_txt.splitlines()}
+    else:
+        names = {
+            entry.split("/")[0] if "/" in entry else entry.removesuffix(".py")
+            for entry in entries
+            if ("/" in entry or entry.endswith(".py"))
+            and not entry.split("/")[0].endswith((".dist-info", ".data"))
+        }
+    return sorted(name for name in names if name.isidentifier() and not name.startswith("_"))
+
+
+def _top_level_txt(archive: zipfile.ZipFile) -> str | None:
+    for entry in archive.namelist():
+        directory, _, file_name = entry.partition("/")
+        if directory.endswith(".dist-info") and file_name == "top_level.txt":
+            return archive.read(entry).decode("utf-8")
+    return None
+
+
+def _download_wheel(name: str, version: str) -> bytes | None:
+    """A wheel of the release, preferring a pure-Python one; None when PyPI has no wheel.
+
+    Any other failure raises, so a network error is never recorded as "no wheel".
+    """
+    with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+        response = client.get(f"{PYPI_JSON}/{name}/{version}/json")
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        wheels = [file for file in response.json()["urls"] if file["packagetype"] == "bdist_wheel"]
+        if not wheels:
+            return None
+        chosen = min(wheels, key=lambda file: (not file["filename"].endswith("-none-any.whl"), file["size"]))
+        download = client.get(chosen["url"])
+        download.raise_for_status()
+        return download.content
 
 
 def _download_jar(coordinates: str, version: str | None) -> bytes | None:

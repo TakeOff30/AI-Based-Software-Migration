@@ -35,6 +35,12 @@ class JarClassLister(Protocol):
     def class_entries(self, ref: PackageRef) -> list[str]: ...
 
 
+class ImportRootReader(Protocol):
+    """Reads the top-level modules a PyPI release installs, from its wheel."""
+
+    def import_roots(self, ref: PackageRef) -> list[str]: ...
+
+
 _JAVA_SEGMENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 
 

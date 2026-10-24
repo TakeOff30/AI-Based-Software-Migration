@@ -47,7 +47,12 @@ from candidate_retrieval.models import CandidateFeatures, LibraryCandidate
 from candidate_retrieval.pipeline import PipelineTrace
 from candidate_retrieval.ranking import FeatureCollector
 from candidate_retrieval.ranking.config import load_ranking_config
-from candidate_retrieval.services import DepsDevService, RegistryService, ScorecardService
+from candidate_retrieval.services import (
+    DepsDevService,
+    PyPIWheelImportRoots,
+    RegistryService,
+    ScorecardService,
+)
 from candidate_retrieval.snapshot import SnapshotMode, SnapshotStore
 
 logger = logging.getLogger(__name__)
@@ -394,11 +399,13 @@ def main() -> int:
     args = _parse_args()
     require_mapping_model(args.mode)
     chooser = mapping_chooser()
-    ecosystem = for_name("pypi", import_map=load_import_map(args.data_dir))
     prior = FusedPairIndex.load(args.data_dir / PRIOR_FILENAME)
     base_config = load_ranking_config()
     store = CountingStore(
         root=args.snapshot_dir / "store", snapshot_id=args.snapshot_id, mode=SnapshotMode(args.mode)
+    )
+    ecosystem = for_name(
+        "pypi", import_map=load_import_map(args.data_dir), import_root_reader=PyPIWheelImportRoots(store)
     )
     registry = RegistryService(ecosystem, store)
     deps_dev = DepsDevService(ecosystem, store)

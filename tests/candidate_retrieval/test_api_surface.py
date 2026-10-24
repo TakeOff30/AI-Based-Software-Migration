@@ -7,6 +7,7 @@ from candidate_retrieval.services.api_surface import (
     MavenJarClassLister,
     ApiObject,
     PyPIApiSurface,
+    PyPIWheelImportRoots,
     coverage,
     matches,
     library_members,
@@ -474,6 +475,71 @@ class TestMavenJarClassLister:
             MavenJarClassLister(store).class_entries(self.HTTPCLIENT)
 
         assert store.content_hashes() == {}
+
+
+
+def _wheel(*entries: str, top_level: str = "") -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, top_level if entry.endswith("top_level.txt") else b"")
+    return buffer.getvalue()
+
+
+class TestPyPIWheelImportRoots:
+    ANY_LLM_SDK = PackageRef("pypi", "any-llm-sdk", "1.13.0")
+
+    def test_code_prefixes_come_from_the_wheel_and_replay_without_a_download(self, tmp_path, monkeypatch):
+        downloads = []
+
+        def download(name, version):
+            downloads.append((name, version))
+            return _wheel(
+                "any_llm/__init__.py",
+                "any_llm/api.py",
+                "any_llm_sdk-1.13.0.dist-info/METADATA",
+                "any_llm_sdk-1.13.0.dist-info/top_level.txt",
+                "any_llm_sdk-1.13.0.dist-info/RECORD",
+                top_level="any_llm\n",
+            )
+
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_wheel", download)
+        record = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+        replay = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.REPLAY)
+
+        recorded = PyPIEcosystem(import_root_reader=PyPIWheelImportRoots(record)).code_prefixes(self.ANY_LLM_SDK)
+        replayed = PyPIEcosystem(import_root_reader=PyPIWheelImportRoots(replay)).code_prefixes(self.ANY_LLM_SDK)
+
+        assert recorded == replayed == ["any_llm"]
+        assert downloads == [("any-llm-sdk", "1.13.0")]
+
+    def test_without_top_level_txt_the_roots_are_the_wheels_top_level_packages(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "candidate_retrieval.services.api_surface._download_wheel",
+            lambda *a: _wheel(
+                "any_llm/__init__.py",
+                "any_llm/providers/openai.py",
+                "_any_llm_speedups.py",
+                "any_llm_sdk-1.13.0.dist-info/RECORD",
+                "any_llm_sdk-1.13.0.data/scripts/any-llm",
+            ),
+        )
+        store = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+
+        assert PyPIWheelImportRoots(store).import_roots(self.ANY_LLM_SDK) == ["any_llm"]
+
+    def test_a_release_without_a_wheel_falls_back_to_the_name(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("candidate_retrieval.services.api_surface._download_wheel", lambda *a: None)
+        store = SnapshotStore(root=tmp_path, snapshot_id="s1", mode=SnapshotMode.RECORD)
+
+        no_override = PackageRef("pypi", "acme-sdk", "1.0.0")
+        prefixes = PyPIEcosystem(import_root_reader=PyPIWheelImportRoots(store)).code_prefixes(no_override)
+
+        assert prefixes == ["acme_sdk"]
+        assert "wheel_import_roots" in store.content_hashes()
 
 
 LITELLM_SURFACE = {

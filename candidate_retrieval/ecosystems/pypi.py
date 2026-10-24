@@ -5,7 +5,12 @@ from typing import ClassVar
 
 from packaging.version import InvalidVersion, Version
 
-from candidate_retrieval.ecosystems.base import Ecosystem, PackageRef, validated_prefixes
+from candidate_retrieval.ecosystems.base import (
+    Ecosystem,
+    ImportRootReader,
+    PackageRef,
+    validated_prefixes,
+)
 from utils.code_retrieval import dotted_api_path, import_name_for
 
 #: Every *use* of a member, not only calls. Restricting this to `getACall()` missed
@@ -62,7 +67,9 @@ class PyPIEcosystem(Ecosystem):
     """PyPI distributions.
 
     Import roots come from `import_map` when one is supplied — SALM's mined map
-    covers ~9k distributions — and fall back to the small shared override table.
+    covers ~9k distributions — then from the release's own wheel, and last from
+    the small shared override table or the distribution name. The name alone is
+    often wrong: `any-llm-sdk` installs `any_llm`.
     """
 
     name: ClassVar[str] = "pypi"
@@ -71,8 +78,14 @@ class PyPIEcosystem(Ecosystem):
     osv_ecosystem: ClassVar[str] = "PyPI"
     codeql_language: ClassVar[str] = "python"
 
-    def __init__(self, *, import_map: dict[str, str] | None = None):
+    def __init__(
+        self,
+        *,
+        import_map: dict[str, str] | None = None,
+        import_root_reader: ImportRootReader | None = None,
+    ):
         self._import_map = dict(import_map or {})
+        self._import_root_reader = import_root_reader
 
     def canonical(self, name: str) -> str:
         canonical = name.strip().lower().replace("_", "-").replace(".", "-")
@@ -82,7 +95,13 @@ class PyPIEcosystem(Ecosystem):
 
     def code_prefixes(self, ref: PackageRef) -> list[str]:
         mapped = self._import_map.get(self.canonical(ref.name))
-        return [mapped or import_name_for(ref.name)]
+        if mapped:
+            return [mapped]
+        if self._import_root_reader is not None and ref.version is not None:
+            roots = self._import_root_reader.import_roots(ref)
+            if roots:
+                return roots
+        return [import_name_for(ref.name)]
 
     def purl_path(self, ref: PackageRef) -> str:
         return self.canonical(ref.name)
