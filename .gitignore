@@ -66,3 +66,8 @@ evaluation/case_study/subjects/*.reference_tests.json
 # Subject SBOMs: the runner writes them with each subject's sbom_command when they are missing
 evaluation/case_study/subjects/*/sbom_source.json
 evaluation/case_study/subjects/*/sbom_target.json
+
+# Development-only files, kept locally and not published
+CHANGELOG.md
+AGENTS.md
+CLAUDE.md
