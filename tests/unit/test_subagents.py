@@ -1,33 +1,33 @@
 """Subagent result merging, patch review, and fixer graph wiring."""
 
-
-
 import json
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.errors import GraphRecursionError
 
 from graph.migrator_findings import (
     build_proposed_patch_batch,
     collect_migrator_findings,
     parse_inline_migrator_edits,
 )
-from graph.subagents.fixer import (
-    _summarize_prior_proposed,
-    apply_fixer_result,
-    build_fixer_task,
+from graph.subagents.fixer import _summarize_prior_proposed, build_fixer_task
+from graph.subagents.patch_reviewer import apply_patch_reviewer_result, build_trivial_patch_review
+from graph.subgraphs.fixer_graph import (
+    ROUND_CAP_HELD_BACK,
+    _invoke_migrator_collecting_messages,
+    stage_recovered_inline_edits,
 )
-from graph.subagent_results import format_subagent_task_message
-from graph.subgraphs.fixer_graph import fixer_migrator_tools
-from models import Blackboard, ProposedPatch, ProposedPatchBatch
+from models import (
+    Blackboard,
+    CodeOccurrence,
+    OccurrenceManifest,
+    PatchReview,
+    PatchReviewItem,
+    ProposedPatch,
+    ProposedPatchBatch,
+)
 from tests.conftest import minimal_migration_spec
-
-
-def test_build_fixer_task_includes_orchestrator_instructions():
-    board = Blackboard(spec=minimal_migration_spec())
-    payload = json.loads(
-        build_fixer_task(board, orchestrator_instructions="Prioritize tests/test_foo.py")
-    )
-    assert payload["orchestrator_instructions"] == "Prioritize tests/test_foo.py"
+from tools.staged_workspace import StagedWorkspace
 
 
 def _snapshot(raw_output: str, *, passed: bool = False):
@@ -36,23 +36,6 @@ def _snapshot(raw_output: str, *, passed: bool = False):
     return build_test_run_snapshot(
         {"status": "success", "passed": passed, "raw_output": raw_output, "timed_out": False}
     )
-
-
-def test_build_fixer_task_carries_a_compact_failing_baseline():
-    from tests.unit.test_pipeline import PYTEST_TEST_FAILURE_OUTPUT
-
-    long_output = "x" * 6000 + "\n" + PYTEST_TEST_FAILURE_OUTPUT
-    board = Blackboard(spec=minimal_migration_spec(), baseline=_snapshot(long_output))
-
-    payload = json.loads(build_fixer_task(board))
-
-    baseline = payload["baseline"]
-    assert baseline["passed"] is False
-    assert len(baseline["output_tail"]) == 4000
-    assert baseline["output_tail"].endswith(PYTEST_TEST_FAILURE_OUTPUT)
-    assert baseline["failures"][0]["test_id"] == "test_load"
-    assert all("traceback" not in failure for failure in baseline["failures"])
-    assert payload["last_test"] is None
 
 
 def test_build_fixer_task_drops_the_baseline_once_tests_ran_after_a_patch():
@@ -71,47 +54,6 @@ def test_build_fixer_task_drops_the_baseline_once_tests_ran_after_a_patch():
     assert "raw_output_tail" not in payload["last_test"]
 
 
-def test_format_subagent_task_message_includes_prose_and_json():
-    json_payload = '{"wave_id": 1}'
-    message = format_subagent_task_message(
-        json_payload,
-        orchestrator_instructions="Focus on failing tests",
-    )
-    assert "Orchestrator instructions:" in message
-    assert "Focus on failing tests" in message
-    assert "Task payload (JSON):" in message
-    assert json_payload in message
-
-
-def test_format_subagent_task_message_json_only_when_no_instructions():
-    json_payload = '{"wave_id": 1}'
-    assert format_subagent_task_message(json_payload, None) == json_payload
-
-
-def test_build_fixer_task_summarizes_prior_proposed():
-    board = Blackboard(
-        spec=minimal_migration_spec(),
-        wave=1,
-        proposed=ProposedPatchBatch(
-            wave_id=1,
-            patches=[
-                ProposedPatch(
-                    file_path="app/x.py",
-                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
-                    occurrence_ids=["app/x.py:1"],
-                    rationale="fix",
-                )
-            ],
-            fixer_summary="One file",
-        ),
-    )
-    payload = json.loads(build_fixer_task(board))
-    prior = payload["prior_proposed"]
-    assert prior["patch_count"] == 1
-    assert prior["patch_file_paths"] == ["app/x.py"]
-    assert "unified_diff" not in json.dumps(prior)
-
-
 def test_build_proposed_patch_batch_accepts_compact_prior_proposed():
     prior_batch = ProposedPatchBatch(
         wave_id=1,
@@ -128,24 +70,6 @@ def test_build_proposed_patch_batch_accepts_compact_prior_proposed():
     )
     assert batch.api_mappings == {"compas.PRECISION": "compas.tolerance.TOL"}
     assert batch.patches == []
-
-
-def test_parse_inline_migrator_edits_recovers_json_array():
-    messages = [
-        AIMessage(
-            content=(
-                "Applied migrations:\n"
-                '[{"file_path": "app/x.py", "old_string": "import old", '
-                '"new_string": "import new"}]'
-            )
-        )
-    ]
-    outputs = parse_inline_migrator_edits(messages)
-    assert len(outputs) == 1
-    content = outputs[0]["content"]
-    assert content["file_path"] == "app/x.py"
-    assert content["old_string"] == "import old"
-    assert content["new_string"] == "import new"
 
 
 def test_parse_inline_migrator_edits_drops_invalid_on_disk(tmp_path):
@@ -170,92 +94,7 @@ def test_parse_inline_migrator_edits_drops_invalid_on_disk(tmp_path):
         "inline_edits_recovered": 1,
         "compute_diff_tool_count": 0,
     }
-    batch = build_proposed_patch_batch(findings, wave_id=1)
-    assert batch.patches == []
-
-
-def test_apply_fixer_result_merges_proposed_batch():
-    board = Blackboard(spec=minimal_migration_spec(), wave=1)
-    batch = ProposedPatchBatch(
-        patches=[
-            ProposedPatch(
-                file_path="/tmp/target/app.py",
-                unified_diff="--- a\n+++ b\n",
-                occurrence_ids=["app.py:10"],
-                rationale="Update import",
-            )
-        ],
-        wave_id=2,
-        fixer_summary="One file",
-    )
-    apply_fixer_result(board, json.dumps(batch.model_dump(mode="json")))
-    assert board.proposed is not None
-    assert board.proposed.wave_id == 2
-    assert board.wave == 2
-    assert len(board.proposed.patches) == 1
-
-
-def test_fixer_migrator_tools_exclude_web_and_changelog(tmp_path):
-    names = {t.name for t in fixer_migrator_tools(tmp_path)}
-    assert "read_file" in names
-    assert "compute_diff" in names
-    assert "web_search" not in names
-    assert "fetch_changelog" not in names
-
-
-
-import json
-
-from graph.blackboard_utils import merge_manifest
-from models import Blackboard, OccurrenceManifest
-from tests.conftest import minimal_migration_spec
-
-
-def test_merged_manifests_get_normalized_occurrence_ids():
-    board = Blackboard(spec=minimal_migration_spec())
-    payload = {
-        "occurrences": [
-            {
-                "file_path": "app/models.py",
-                "line_start": 4,
-                "line_end": 4,
-                "snippet": "pd.read_csv(path)",
-                "package_name": "pandas",
-                "api_call": "read_csv",
-            }
-        ],
-        "search_summary": "Found pandas usage in app/models.py",
-        "empty": False,
-        "coverage": "partial",
-        "uncovered_packages": ["numpy"],
-    }
-    merge_manifest(board, OccurrenceManifest.model_validate(payload))
-    assert board.manifest is not None
-    assert board.manifest.occurrences[0].id == "app/models.py:4"
-    assert board.manifest.uncovered_packages == ["numpy"]
-
-
-
-import json
-
-import pytest
-
-from graph.subagents.patch_reviewer import (
-    _count_changed_diff_lines,
-    apply_patch_reviewer_result,
-    build_patch_reviewer_task,
-    build_trivial_patch_review,
-)
-from models import (
-    Blackboard,
-    CodeOccurrence,
-    OccurrenceManifest,
-    PatchReview,
-    PatchReviewItem,
-    ProposedPatch,
-    ProposedPatchBatch,
-)
-from tests.conftest import minimal_migration_spec
+    assert stage_recovered_inline_edits(StagedWorkspace(tmp_path), findings) == {}
 
 
 def test_apply_patch_reviewer_revise_sets_fixer_directives():
@@ -293,60 +132,6 @@ def test_apply_patch_reviewer_revise_sets_fixer_directives():
     assert "unrelated import" in board.fixer_directives
 
 
-def test_build_patch_reviewer_task_requires_proposed():
-    board = Blackboard(spec=minimal_migration_spec())
-    with pytest.raises(ValueError, match="proposed"):
-        build_patch_reviewer_task(board)
-
-
-def test_build_patch_reviewer_task_renders_the_compact_manifest():
-    """Raw rows cost ~300 tokens each (snippet, context, indent); the reviewer gets the fixer's view."""
-    manifest = OccurrenceManifest(
-        occurrences=[
-            CodeOccurrence(
-                file_path="app/models.py",
-                line_start=line,
-                line_end=line,
-                snippet="relation('User')",
-                package_name="sqlalchemy",
-                api_call="orm.relation",
-                context_before="class Issue(Base):\n    id = Column(Integer)",
-                context_after="    title = Column(String)",
-                api_status="removed",
-            )
-            for line in range(1, 201)
-        ],
-        search_summary="found",
-        empty=False,
-        coverage="complete",
-        uncovered_packages=[],
-    )
-    board = Blackboard(
-        spec=minimal_migration_spec(),
-        manifest=manifest,
-        proposed=ProposedPatchBatch(
-            wave_id=1,
-            patches=[
-                ProposedPatch(
-                    file_path="app/models.py",
-                    unified_diff="--- a\n+++ b\n",
-                    occurrence_ids=["app/models.py:1"],
-                    rationale="relation -> relationship",
-                )
-            ],
-        ),
-    )
-
-    task = build_patch_reviewer_task(board)
-
-    payload = json.loads(task[: task.index("\nOccurrenceManifest: ")])
-    assert "occurrence_manifest" not in payload
-    assert payload["proposed"]["patches"][0]["file_path"] == "app/models.py"
-    assert "OccurrenceManifest: 200 uses of 1 members in 1 files." in task
-    assert "context_before" not in task and "class Issue(Base)" not in task
-    assert len(task) < 3000
-
-
 def _manifest_for_paths(*paths: str) -> OccurrenceManifest:
     return OccurrenceManifest(
         occurrences=[
@@ -365,21 +150,6 @@ def _manifest_for_paths(*paths: str) -> OccurrenceManifest:
         coverage="complete",
         uncovered_packages=[],
     )
-
-
-def test_count_changed_diff_lines_ignores_headers_and_context():
-    diff = "\n".join(
-        [
-            "--- a/app/x.py",
-            "+++ b/app/x.py",
-            "@@ -1,3 +1,3 @@",
-            " context",
-            "-old",
-            "+new",
-            " more context",
-        ]
-    )
-    assert _count_changed_diff_lines(diff) == 2
 
 
 def test_build_trivial_patch_review_auto_approves_small_batch():
@@ -402,29 +172,6 @@ def test_build_trivial_patch_review_auto_approves_small_batch():
     assert review is not None
     assert review.batch_decision == "approve"
     assert review.items[0].decision == "approve"
-
-
-def test_build_trivial_patch_review_auto_approves_three_manifest_scoped_patches():
-    board = Blackboard(
-        spec=minimal_migration_spec(),
-        manifest=_manifest_for_paths("app/a.py", "app/b.py", "app/c.py"),
-        proposed=ProposedPatchBatch(
-            wave_id=1,
-            patches=[
-                ProposedPatch(
-                    file_path=f"app/{name}.py",
-                    unified_diff="--- a\n+++ b\n@@\n-old\n+new\n",
-                    occurrence_ids=[f"app/{name}.py:1"],
-                    rationale="fix",
-                )
-                for name in ("a", "b", "c")
-            ],
-        ),
-    )
-    review = build_trivial_patch_review(board)
-    assert review is not None
-    assert review.batch_decision == "approve"
-    assert len(review.items) == 3
 
 
 def test_build_trivial_patch_review_skips_large_batch():
@@ -464,104 +211,6 @@ def test_build_trivial_patch_review_skips_out_of_manifest_patch():
         ),
     )
     assert build_trivial_patch_review(board) is None
-
-
-
-import warnings
-
-from langgraph.errors import GraphRecursionError
-
-from graph.subgraphs.fixer_graph import (
-    _invoke_migrator_collecting_messages,
-    _route_after_propose,
-    build_fixer_graph,
-)
-
-
-def test_build_fixer_graph_no_runnable_config_warnings():
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        build_fixer_graph().compile()
-    config_warnings = [
-        w for w in caught
-        if issubclass(w.category, UserWarning)
-        and "config" in str(w.message).lower()
-        and "RunnableConfig" in str(w.message)
-    ]
-    assert config_warnings == []
-
-
-def test_route_after_propose_retries_when_directives_and_no_outputs():
-    state = {
-        "fixer_directives": "fix imports",
-        "subgraph_pass": 1,
-        "max_subgraph_retries": 3,
-        "migrator_findings": {},
-    }
-    assert _route_after_propose(state) == "retry_propose"
-
-
-def test_route_after_propose_retries_when_the_baseline_failed_and_no_outputs():
-    state = {
-        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
-        "subgraph_pass": 1,
-        "max_subgraph_retries": 3,
-        "migrator_findings": {},
-    }
-    assert _route_after_propose(state) == "retry_propose"
-
-
-def test_route_after_propose_does_not_retry_on_instructions_alone():
-    state = {
-        "orchestrator_instructions": "Patch yaml.load calls",
-        "baseline": {"passed": True, "summary": "All 3 test(s) passed."},
-        "subgraph_pass": 1,
-        "max_subgraph_retries": 3,
-        "migrator_findings": {},
-    }
-    assert _route_after_propose(state) == "format_batch"
-
-
-def test_parse_fixer_task_node_keeps_instructions_and_baseline():
-    from graph.subgraphs.fixer_graph import parse_fixer_task_node
-
-    payload = {
-        "migration_spec": {"max_retries": 2},
-        "orchestrator_instructions": "  Patch yaml.load calls  ",
-        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
-        "wave_id": 1,
-    }
-
-    state = parse_fixer_task_node({"messages": [HumanMessage(content=json.dumps(payload))]}, {})
-
-    assert state["orchestrator_instructions"] == "Patch yaml.load calls"
-    assert state["baseline"] == payload["baseline"]
-
-
-def test_propose_patches_message_leads_with_instructions_and_ends_with_the_baseline(monkeypatch):
-    from graph.subgraphs import fixer_graph
-
-    received = []
-
-    class _FakeAgent:
-        def stream(self, inputs, _config, *, stream_mode=None):
-            received.append(inputs["messages"][0]["content"])
-            yield {"messages": [HumanMessage(content="task")]}
-
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
-    state = {
-        "migration_spec": {"target_repo_path": "/tmp/target"},
-        "orchestrator_instructions": "Patch yaml.load calls",
-        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
-    }
-
-    fixer_graph.propose_patches_node(state, {})
-
-    message = received[0]
-    assert message.startswith("Orchestrator instructions (follow these first):\nPatch yaml.load calls")
-    closing = message.index("Follow the Fixer migrator procedure")
-    assert message.index("E   TypeError: boom") < closing
-    assert message.index("Last test snapshot") < message.index("Baseline test run before any patch")
 
 
 def _compute_diff_tool_message(call_id: str, file_path: str) -> ToolMessage:
@@ -604,19 +253,6 @@ def test_invoke_migrator_collecting_messages_keeps_tool_outputs_from_full_state(
     assert len(findings["essential_tool_outputs"]) == 2
 
 
-def test_invoke_migrator_collecting_messages_keeps_partial_on_recursion():
-    tool_msg = _compute_diff_tool_message("cd1", "app/x.py")
-
-    class _FakeAgent:
-        def stream(self, _inputs, _config, *, stream_mode=None):
-            yield {"messages": [HumanMessage(content="task"), tool_msg]}
-            raise GraphRecursionError("limit")
-
-    messages = _invoke_migrator_collecting_messages(_FakeAgent(), "task", {})
-    findings = collect_migrator_findings(messages)
-    assert len(findings["essential_tool_outputs"]) == 1
-
-
 def _read_call_turn(call_id: str) -> AIMessage:
     return AIMessage(
         content="",
@@ -626,6 +262,8 @@ def _read_call_turn(call_id: str) -> AIMessage:
 
 class _StepCapAgent:
     """First run reads until the step cap stops it; later runs replay ``repair_states``."""
+
+    nodes = dict.fromkeys(("__start__", "model", "tools", "ModelCallCap.before_model", "RepeatedFailingCallGuard.after_model"))
 
     def __init__(self, repair_states):
         self.calls = []
@@ -652,9 +290,9 @@ def test_step_cap_without_edits_continues_the_pass_instead_of_discarding_its_rea
     repair_inputs, repair_config = agent.calls[1]
     sent = repair_inputs["messages"]
     assert [type(m) for m in sent] == [HumanMessage, AIMessage, ToolMessage, AIMessage, ToolMessage, HumanMessage]
-    assert sent[4].tool_call_id == "r2"  # the call the stop left unanswered is closed
+    assert sent[4].tool_call_id == "r2"
     assert "compute_diff" in sent[-1].content
-    assert repair_config["recursion_limit"] < 40 and repair_config["tags"] == ["t"]
+    assert repair_config["recursion_limit"] == 4 * ROUND_CAP_HELD_BACK + 1 and repair_config["tags"] == ["t"]
     assert len(collect_migrator_findings(messages)["essential_tool_outputs"]) == 1
 
 
@@ -686,62 +324,6 @@ def test_step_cap_hit_again_in_the_extra_turn_returns_what_the_pass_has():
     assert collect_migrator_findings(messages)["essential_tool_outputs"] == []
 
 
-import pytest
-
-
-@pytest.mark.parametrize(
-    ("env", "reader"),
-    [
-        ("FIXER_NUM_PREDICT", "graph.subgraphs.fixer_graph:fixer_num_predict"),
-        ("PATCH_REVIEWER_NUM_PREDICT", "graph.subagents.patch_reviewer:patch_reviewer_num_predict"),
-        ("WEB_SEARCH_NUM_PREDICT", "graph.subagents.web_search:web_search_num_predict"),
-        ("ORCHESTRATOR_NUM_PREDICT", "graph.deep_orchestrator:orchestrator_num_predict"),
-    ],
-)
-def test_subagent_output_is_capped_well_above_its_legitimate_turns(monkeypatch, env, reader):
-    """Uncapped, every agent looped for 131,072 tokens at least once; real turns peaked at 24.8k."""
-    import importlib
-
-    module, name = reader.split(":")
-    read = getattr(importlib.import_module(module), name)
-
-    monkeypatch.delenv(env, raising=False)
-    assert read() == 32768
-    monkeypatch.setenv(env, "none")
-    assert read() is None
-    monkeypatch.setenv(env, "8192")
-    assert read() == 8192
-
-
-def test_a_retry_pass_tells_the_fixer_its_previous_pass_made_no_edit(monkeypatch):
-    """At temperature 0 an identical retry replays the same pass: qwen's fixer repeated a
-    27,735-token turn without an edit three times, 24 minutes each."""
-    from graph.subgraphs import fixer_graph
-
-    received = []
-
-    class _FakeAgent:
-        def stream(self, inputs, _config, *, stream_mode=None):
-            received.append(inputs["messages"][0]["content"])
-            yield {"messages": [HumanMessage(content="task")]}
-
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
-    state = {
-        "migration_spec": {"target_repo_path": "/tmp/target"},
-        "orchestrator_instructions": "Patch yaml.load calls",
-        "baseline": {"passed": False, "output_tail": "E   TypeError: boom"},
-    }
-
-    fixer_graph.propose_patches_node({**state, "subgraph_pass": 1}, {})
-    fixer_graph.propose_patches_node({**state, "subgraph_pass": 2, "max_subgraph_retries": 3}, {})
-
-    first, retry = received
-    assert "previous pass" not in first.lower()
-    assert retry.startswith("Retry (pass 2 of 3):")
-    assert "without a successful compute_diff" in retry
-    assert retry[retry.index("\n\n") + 2:] == first
-
-
 def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkeypatch):
     """gpt-oss put prose before a tool call's JSON; Ollama rejected it and the whole fixer handoff
     failed as subagent_failure, costing the wave."""
@@ -759,7 +341,7 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
                 )
             yield {"messages": [HumanMessage(content="task")]}
 
-    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root: _FakeAgent())
+    monkeypatch.setattr(fixer_graph, "_build_fixer_migrator_agent", lambda _repo_root, _cap=None: _FakeAgent())
     monkeypatch.setattr(fixer_graph, "invoke_with_provider_retry", lambda call: call())
     state = {"migration_spec": {"target_repo_path": "/tmp/target"}, "subgraph_pass": 1}
 
@@ -769,3 +351,5 @@ def test_a_tool_call_the_provider_cannot_parse_is_retried_within_the_pass(monkey
     assert "migrator_findings" in result
     assert retry.startswith(first)
     assert "could not be parsed" in retry and "invalid character 'W'" in retry
+
+

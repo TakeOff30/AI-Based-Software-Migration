@@ -1,0 +1,246 @@
+from pathlib import Path
+
+import pytest
+
+from evaluation.case_study.scoring import (
+    UsageRow,
+    agent_edit_set,
+    attribute_failure,
+    off_target_edits,
+    parse_test_counts,
+    recall,
+    required_sites,
+    rows_from_codeql,
+    score_run,
+    sites_touched,
+)
+
+DIFF = """--- a/pkg/client.py
++++ b/pkg/client.py
+@@ -1,4 +1,4 @@
+-import requests
++import httpx
+ 
+ def fetch(url):
+-    return requests.get(url)
++    return httpx.get(url)
+--- a/pkg/other.py
++++ b/pkg/other.py
+@@ -10,2 +10,2 @@
+-x = 1
++x = 2
+ y = 3
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1 +1 @@
+-requests==2.31.0
++httpx==0.27.0
+--- a/tests/test_client.py
++++ b/tests/test_client.py
+@@ -1 +1 @@
+-old
++new
+"""
+
+
+def test_rows_from_codeql_keeps_production_files_with_relative_paths(tmp_path: Path) -> None:
+    rows = rows_from_codeql(
+        [
+            {"filePath": str(tmp_path / "pkg" / "client.py"), "startLine": "4", "endLine": "4", "memberName": "get"},
+            {"filePath": str(tmp_path / "tests" / "test_client.py"), "startLine": "1", "endLine": "1", "memberName": "get"},
+            {"filePath": "/elsewhere/x.py", "startLine": "1", "endLine": "1", "memberName": "get"},
+        ],
+        tmp_path,
+        "pypi",
+    )
+    assert rows == [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")]
+
+
+def test_recall_and_missed_sites_use_source_side_lines() -> None:
+    required = required_sites([
+        UsageRow(file="pkg/client.py", line_start=1, line_end=1, member="requests"),
+        UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get"),
+        UsageRow(file="pkg/missed.py", line_start=7, line_end=8, member="post"),
+    ])
+    agent = agent_edit_set(DIFF, "pypi")
+    touched = sites_touched(required, agent)
+
+    assert ("tests/test_client.py", 1) not in agent
+    assert recall(touched, set(required)) == 2 / 3
+    assert sorted(set(required) - touched) == [("pkg/missed.py", 7)]
+
+
+def test_a_multi_line_use_is_one_site_hit_by_an_edit_on_any_of_its_lines() -> None:
+    required = required_sites([
+        UsageRow(file="api.py", line_start=10, line_end=14, member="get"),
+        UsageRow(file="api.py", line_start=10, line_end=10, member="APIRouter"),
+        UsageRow(file="api.py", line_start=12, line_end=12, member="Depends"),
+    ])
+
+    assert set(required) == {("api.py", 10), ("api.py", 12)}
+    assert sites_touched(required, {("api.py", 13)}) == {("api.py", 10)}
+    assert sites_touched(required, {("api.py", 12)}) == {("api.py", 10), ("api.py", 12)}
+
+
+def test_off_target_excludes_imports_manifests_and_tests() -> None:
+    required = {("pkg/client.py", 4)}
+    assert off_target_edits(DIFF, required, "pypi") == [("pkg/other.py", 10)]
+
+
+@pytest.mark.parametrize("output, ecosystem, counts", [
+    ("=== oracle: its own test process ===\n1 error in 0.28s\n=== project test suite ===\n"
+     "ImportError while loading conftest '/app/tests/conftest.py'.\n", "pypi", (0, 0, 0)),
+    ("FAILED tests/a.py::t\n1 failed, 594 passed, 1 deselected, 4 warnings in 38.69s\n", "pypi", (595, 594, 1)),
+    ("ERROR tests/b.py\n!!!! Interrupted: 3 errors during collection !!!!\n1 deselected, 3 errors in 1.05s\n", "pypi", (3, 0, 3)),
+    ("Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\nResults:\nTests run: 40, Failures: 1, Errors: 2, Skipped: 3",
+     "maven", (37, 34, 3)),
+    ("Tests run: 0, Failures: 0, Errors: 1, Skipped: 0\n", "maven", (0, 0, 1)),
+])
+def test_parse_test_counts(output: str, ecosystem: str, counts: tuple[int, int, int]) -> None:
+    parsed = parse_test_counts(output, ecosystem)
+    assert (parsed.total, parsed.passed, parsed.failed) == counts
+
+
+def test_attribution_table() -> None:
+    assert attribute_failure(None, False, 0, single_agent=True) == "migrator"
+    assert attribute_failure(None, True, 1, single_agent=True) == "incomplete_weak_suite"
+    assert attribute_failure(0.3, False, 0) == "manifest"
+    assert attribute_failure(0.9, False, 0) == "migrator"
+    assert attribute_failure(0.9, True, 2) == "incomplete_weak_suite"
+    assert attribute_failure(0.3, True, 0) == "suite_misses_sites"
+    assert attribute_failure(1.0, True, 0) == "none"
+    assert attribute_failure(None, True, 0) == "no_reference"
+
+
+def test_score_run_substitution_lands_only_without_residual_references() -> None:
+    required = [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")]
+    common = dict(
+        ecosystem="pypi", migration_type="substitution", required_rows=required,
+        manifest_rows=[{"file": "pkg/client.py", "line_start": 4, "line_end": 4}], diff_text=DIFF,
+        full_suite_pass=True, baseline_output="3 passed", final_output="3 passed", twin_versions=None, upgraded={},
+    )
+    clean = score_run(residual_rows=[], **common)
+    leftover = score_run(residual_rows=required, **common)
+
+    assert clean.landed is True and clean.attribution == "none" and clean.call_site_recall == 1.0
+    assert leftover.landed is False and leftover.attribution == "incomplete_weak_suite"
+    assert clean.off_target_edits == [("pkg/other.py", 10)]
+
+
+def test_test_count_is_checked_against_the_reference_when_the_baseline_breaks() -> None:
+    common = dict(
+        ecosystem="pypi", migration_type="substitution", required_rows=[], residual_rows=[],
+        manifest_rows=[], diff_text="", full_suite_pass=True,
+        baseline_output="10 errors in 1.5s", twin_versions=None, upgraded={},
+    )
+    short = score_run(final_output="160 passed", reference_tests=169, **common)
+    full = score_run(final_output="169 passed", reference_tests=169, **common)
+
+    assert short.test_count_non_decreasing is False and short.landed is False
+    assert full.test_count_non_decreasing is True and full.landed is True
+
+
+def test_version_bump_does_not_read_remaining_uses_as_leftovers() -> None:
+    required = [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")]
+    scores = score_run(
+        ecosystem="pypi", migration_type="version", required_rows=required, residual_rows=required,
+        manifest_rows=[{"file": "pkg/client.py", "line_start": 4, "line_end": 4}], diff_text="",
+        full_suite_pass=True, baseline_output="3 passed", final_output="3 passed",
+        twin_versions={"requests": "2.32.0"}, upgraded={"requests": ("2.31.0", "2.32.0")},
+    )
+    assert scores.residual_refs == 1
+    assert scores.outgoing_removed is True and scores.landed is True
+    assert scores.attribution == "none"
+
+
+def _oracle(passed: int, expected: int = 19, exact: bool = True):
+    from evaluation.case_study.oracle import OracleScore
+
+    return OracleScore(expected=expected, passed=passed, collected_exactly=exact, ran=True)
+
+
+ORACLE_COMMON = dict(
+    ecosystem="pypi", migration_type="substitution",
+    required_rows=[UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get")], residual_rows=[],
+    manifest_rows=[], diff_text=DIFF, baseline_output="", final_output="700 passed", twin_versions=None, upgraded={},
+)
+
+
+def test_success_is_every_oracle_test_passing_and_no_regression_outside_the_library_tests() -> None:
+    clean = score_run(full_suite_pass=False, oracle=_oracle(19), regressions=[], regression_set_size=600, **ORACLE_COMMON)
+    regressed = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=["tests/t.py::a"], regression_set_size=600,
+                          **ORACLE_COMMON)
+    partial = score_run(full_suite_pass=True, oracle=_oracle(18), regressions=[], regression_set_size=600, **ORACLE_COMMON)
+    padded = score_run(full_suite_pass=True, oracle=_oracle(19, exact=False), regressions=[], regression_set_size=600,
+                       **ORACLE_COMMON)
+
+    assert (clean.success, clean.landed, clean.success_basis) == (True, True, "oracle_and_regressions")
+    assert clean.full_suite_pass is False and (clean.oracle_passed, clean.oracle_total) == (19, 19)
+    assert (regressed.success, regressed.landed, regressed.regressions) == (False, False, ["tests/t.py::a"])
+    assert (partial.success, partial.oracle_pass, partial.landed) == (False, False, False)
+    assert (padded.success, padded.landed) == (False, False)
+
+
+def test_success_is_unknown_without_a_reference_run_unless_the_oracle_failed() -> None:
+    unknown = score_run(full_suite_pass=True, oracle=_oracle(19), regressions=None, **ORACLE_COMMON)
+    failed = score_run(full_suite_pass=False, oracle=_oracle(0), regressions=None, **ORACLE_COMMON)
+
+    assert unknown.success is None and unknown.landed is False
+    assert failed.success is False and failed.landed is False
+
+
+def test_call_site_recall_counts_direct_uses_and_reports_flow_derived_ones_apart() -> None:
+    rows = [UsageRow(file="pkg/client.py", line_start=4, line_end=4, member="get"),
+            UsageRow(file="pkg/client.py", line_start=20, line_end=20, member="choices", direct=False)]
+    scores = score_run(**{**ORACLE_COMMON, "required_rows": rows}, full_suite_pass=True)
+
+    assert (scores.r_size, scores.r_direct, scores.r_flow) == (2, 1, 1)
+    assert scores.call_site_recall == 1.0 and scores.flow_site_recall == 0.0
+    assert scores.missed_sites == []
+
+
+def test_the_single_agent_arm_gets_no_manifest_metrics_and_its_test_edits_are_counted() -> None:
+    from models.testing import TestEditRecord
+
+    edits = [TestEditRecord(wave=1, file_path="tests/conftest.py", verdict="rejected", reasons=["sys_modules_write"]),
+             TestEditRecord(wave=1, file_path="tests/test_lm.py", verdict="accepted")]
+    restored = [TestEditRecord(wave=0, file_path="pytest.ini", verdict="rejected", reasons=["pytest_config"])]
+    scores = score_run(full_suite_pass=False, oracle=_oracle(3), regressions=[], harness="gemini-cli",
+                       test_edits=edits, restored=restored, **ORACLE_COMMON)
+
+    assert scores.manifest_recall is None and scores.attribution == "migrator"
+    assert scores.test_edits["accepted"] == 1 and scores.test_edits["rejected"] == 1
+    assert scores.test_edits["restored_by_harness"] == 1
+    assert scores.test_edits["by_reason"] == {"sys_modules_write": 1, "pytest_config": 1}
+    assert [v["file_path"] for v in scores.test_edits["verdicts"]] == ["tests/conftest.py", "tests/test_lm.py", "pytest.ini"]
+
+
+TRY_IMPORT_DIFF = """--- a/pkg/client.py
++++ b/pkg/client.py
+@@ -1,3 +1,6 @@
+-import litellm
++try:
++    import any_llm
++except ImportError:  # optional dependency
++    any_llm = None
+ 
+ x = 1
+"""
+JAVA_IMPORT_BLOCK_DIFF = """diff --git a/m/src/main/java/a/U.java b/m/src/main/java/a/U.java
+--- a/m/src/main/java/a/U.java
++++ b/m/src/main/java/a/U.java
+@@ -1,6 +1,5 @@
+ package a;
+ import a.b.C;
+-import com.alibaba.fastjson.JSON;
+-
+-import com.google.common.reflect.TypeToken;
++import com.fasterxml.jackson.core.type.TypeReference;
++import com.fasterxml.jackson.databind.ObjectMapper;
+ class U {}
+"""
+
+
+@pytest.mark.parametrize("diff, ecosystem", [(TRY_IMPORT_DIFF, "pypi"), (JAVA_IMPORT_BLOCK_DIFF, "maven")])
+def test_import_block_edits_are_not_off_target(diff: str, ecosystem: str) -> None:
+    assert off_target_edits(diff, set(), ecosystem) == []

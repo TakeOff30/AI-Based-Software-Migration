@@ -56,6 +56,101 @@ def _build_unified_diff(
     }
 
 
+def _first_difference(content: str, old_string: str) -> dict[str, Any] | None:
+    """Where a multi-line ``old_string`` that starts like the file stops matching it."""
+    wanted = old_string.splitlines()
+    lines = content.splitlines()
+    if len(wanted) < 2:
+        return None
+    best: tuple[int, int] | None = None
+    for start, line in enumerate(lines):
+        if line != wanted[0]:
+            continue
+        matched = 0
+        while matched < len(wanted) and start + matched < len(lines) and lines[start + matched] == wanted[matched]:
+            matched += 1
+        if best is None or matched > best[0]:
+            best = (matched, start)
+    if best is None or best[0] >= len(wanted):
+        return None
+    matched, start = best
+    index = start + matched
+    return {
+        "line": index + 1,
+        "file_has": lines[index] if index < len(lines) else "<end of file>",
+        "old_string_has": wanted[matched],
+    }
+
+
+def _closest_line(content: str, old_string: str, min_ratio: float = 0.6) -> dict[str, Any] | None:
+    """The line of ``content`` most similar to the first non-blank line of ``old_string``."""
+    target = next((line for line in old_string.splitlines() if line.strip()), "")
+    if not target:
+        return None
+    best: tuple[float, int, str] | None = None
+    for number, line in enumerate(content.splitlines(), start=1):
+        matcher = difflib.SequenceMatcher(None, target.strip(), line.strip())
+        if matcher.real_quick_ratio() < min_ratio or matcher.quick_ratio() < min_ratio:
+            continue
+        ratio = matcher.ratio()
+        if ratio >= min_ratio and (best is None or ratio > best[0]):
+            best = (ratio, number, line)
+    return None if best is None else {"line": best[1], "text": best[2]}
+
+
+def replace_once(
+    content: str,
+    old_string: str,
+    new_string: str,
+    file_path: str,
+    *,
+    not_found_hint: str = "Re-read the file and match exactly.",
+) -> tuple[dict[str, Any], str | None]:
+    """Replace the single occurrence of ``old_string`` in ``content``.
+
+    Returns the ``compute_diff`` result and the new content, or ``None`` when the
+    edit is rejected (``reason`` says why).
+    """
+
+    def error(reason: str, message: str) -> tuple[dict[str, Any], None]:
+        return {"status": "error", "reason": reason, "message": message, "file_path": file_path}, None
+
+    if not old_string:
+        return error(
+            "invalid_args",
+            "old_string is required; an empty new_string deletes it. To add code, put the existing line"
+            " it goes after in old_string and start new_string with that same line.",
+        )
+    if old_string == new_string:
+        return error("no_change", "old_string and new_string are identical.")
+    occurrences = content.count(old_string)
+    if occurrences == 0:
+        if new_string and new_string in content:
+            return error("already_applied", "old_string is absent and new_string is already present.")
+        result, _ = error("old_string_not_found", f"old_string was not found. {not_found_hint}")
+        difference = _first_difference(content, old_string)
+        closest = None if difference else _closest_line(content, old_string)
+        if difference is not None:
+            result["first_difference"] = difference
+            result["message"] += " first_difference is the first line where old_string stops matching the file."
+        elif closest is not None:
+            result["closest_line"] = closest
+            result["message"] += " closest_line is the file line most like its first line; compare them character by character."
+        return result, None
+    if occurrences > 1:
+        return error("ambiguous_old_string", f"old_string appears {occurrences} times; include more context.")
+
+    merged = content.replace(old_string, new_string, 1)
+    result = {
+        "status": "success",
+        "file_path": file_path,
+        "old_string": old_string,
+        "new_string": new_string,
+        **_build_unified_diff(content, merged, file_path),
+    }
+    return result, merged
+
+
 @tool_guard
 def compute_diff(
     file_path: str,
@@ -77,7 +172,6 @@ def compute_diff(
     Returns ``reason`` on error: ``file_not_found``, ``old_string_not_found``,
     ``already_applied``, ``ambiguous_old_string``, ``no_change``, ``invalid_args``.
     """
-    # An empty new_string is a deletion; the text to replace is always needed.
     partial = bool(old_string or new_string)
     full = bool(original_content or modified_content)
 
@@ -90,21 +184,6 @@ def compute_diff(
         }
 
     if partial:
-        if not old_string:
-            return {
-                "status": "error",
-                "reason": "invalid_args",
-                "message": "old_string is required for a partial edit (an empty new_string deletes it).",
-                "file_path": file_path,
-            }
-        if old_string == new_string:
-            return {
-                "status": "error",
-                "reason": "no_change",
-                "message": "old_string and new_string are identical.",
-                "file_path": file_path,
-            }
-
         path = Path(file_path)
         if not path.is_file():
             return {
@@ -112,7 +191,6 @@ def compute_diff(
                 "reason": "file_not_found",
                 "message": f"File not found: {file_path}",
             }
-
         result, _ = replace_once(path.read_text(encoding="utf-8"), old_string, new_string, file_path)
         return result
 
@@ -130,50 +208,6 @@ def compute_diff(
         "file_path": file_path,
         **diff,
     }
-
-
-def replace_once(
-    baseline: str,
-    old_string: str,
-    new_string: str,
-    file_path: str,
-    *,
-    not_found_hint: str = "Re-read the file and match exactly.",
-) -> tuple[dict, str | None]:
-    """The ``compute_diff`` answer for one replacement in ``baseline``, and the edited text."""
-    occurrences = baseline.count(old_string)
-    if occurrences == 0:
-        # An empty new_string is in every text, so it cannot show the edit was made.
-        if new_string and new_string in baseline:
-            return {
-                "status": "error",
-                "reason": "already_applied",
-                "message": "old_string is absent and new_string is already present.",
-                "file_path": file_path,
-            }, None
-        return {
-            "status": "error",
-            "reason": "old_string_not_found",
-            "message": f"old_string was not found. {not_found_hint}",
-            "file_path": file_path,
-        }, None
-    if occurrences > 1:
-        return {
-            "status": "error",
-            "reason": "ambiguous_old_string",
-            "message": f"old_string appears {occurrences} times; include more context.",
-            "file_path": file_path,
-        }, None
-
-    merged = baseline.replace(old_string, new_string, 1)
-    diff = _build_unified_diff(baseline, merged, file_path)
-    return {
-        "status": "success",
-        "file_path": file_path,
-        "old_string": old_string,
-        "new_string": new_string,
-        **diff,
-    }, merged
 
 
 def _with_crlf_body(unified_diff: str) -> str:
@@ -247,7 +281,6 @@ def apply_diff(
     if not path.exists():
         return {"status": "error", "message": f"File not found: {file_path}"}
 
-    # Bytes, not text: a text round trip turns CRLF into LF and rewrites every line.
     backup = path.read_bytes()
     normalized_diff = _normalize_diff_headers(unified_diff, path.name)
     if b"\r\n" in backup:
@@ -259,7 +292,6 @@ def apply_diff(
 
     try:
         result = subprocess.run(
-            # No .rej or .orig files: a failed hunk must not leave debris in the target repo.
             ["patch", "--forward", "--no-backup-if-mismatch", "--reject-file=-", "-p0", str(path), tmp_path],
             capture_output=True,
             text=True,

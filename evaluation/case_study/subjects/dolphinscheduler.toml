@@ -1,0 +1,55 @@
+# The workflow scheduler moves off fastjson 1.2.61 (CVE-2022-25845, untrusted data deserialized past the
+# AutoType block) to Gson, the substitute candidate retrieval proposes. Its developers chose Jackson
+# (#2850 and #2960, 2020-05-31 to 2020-06-13).
+id = "dolphinscheduler"
+repo_url = "https://github.com/apache/dolphinscheduler"
+base_commit = "c8ab27acb0cd6d0b4e251a2d4cf7e4a7aa33ae89"
+ecosystem = "maven"
+
+[migration]
+migration_type = "substitution"
+migration_kind = "substitution"
+outgoing = ["com.alibaba.fastjson"]
+# dolphinscheduler-common and -api hold the HTTP-reachable parses; alert, dao, remote and service are the
+# modules -api is built on, which stop compiling once fastjson is gone. The server modules are not built.
+scope = ["dolphinscheduler-common", "dolphinscheduler-api", "dolphinscheduler-alert", "dolphinscheduler-dao", "dolphinscheduler-remote", "dolphinscheduler-service"]
+sbom_source = "dolphinscheduler/sbom_source.json"
+sbom_target = "dolphinscheduler/sbom_target.json"
+source_libraries = ["com.alibaba:fastjson"]
+# Candidate retrieval's pick (notes/repo_search_tpl_v3.md §5): gson 2.14.0, API coverage 0.76, the lowest
+# security score of the ten that passed, 4 recorded fastjson -> gson migrations. jsoniter ranks first on
+# coverage (0.94) but has had no release since 2018; the developers' jackson-databind ranks seventh (0.53).
+target_libraries = ["com.google.code.gson:gson"]
+target_cve = "CVE-2022-25845"
+# 16 of the project's test files in scope import fastjson; they must be migrated for their module's tests to
+# compile, but they do not count toward success.
+test_edit_policy = "harness_only"
+
+[context]
+stars = 14527
+archived = false
+license = "Apache-2.0"
+# #2850 (8f8ddae03) moved JSONUtils to Jackson; the merge of #2960 finished the move and dropped the dependency.
+real_migration_commit = "11c4c5832"
+real_migration_date = "2020-06-13"
+notes = "Reachable: DataSourceController.java:100 passes the `other` request parameter to JSON.parseObject at DataSourceService.java:529."
+
+[build]
+dockerfile = "dolphinscheduler/Dockerfile"
+workdir = "/app"
+test_command = "sh /opt/case_study/run_tests.sh"
+# A full run builds six modules and runs about 400 tests with PostgreSQL and ZooKeeper started in the container.
+test_timeout_s = 1800
+# Bridge, not none: a migration may add a library the image did not pre-fetch, and Maven must fetch it.
+network = "bridge"
+# Tests passed on the untouched environment before the dependency change (reference run, 2026-10-17): 331 run,
+# 1 skipped. The harness's reference run, by node id, is what success is judged on.
+reference_tests = 330
+# The dependency change: fastjson replaced by gson 2.14.0 in the root (version, managed dependency) and in the
+# common, api, alert, dao and remote poms, where fastjson was declared.
+setup_patches = ["dolphinscheduler/setup.patch"]
+# A Maven project of 44 tests that judge every fastjson call site in scope without importing fastjson, and
+# check that fastjson is gone from the classpath and Gson is on it; outside the agent's tree.
+oracle_dir = "dolphinscheduler/oracle"
+# Compile and runtime dependencies of the scope modules (security.write_maven_sbom reads the tree).
+sbom_command = 'mvn -q dependency:tree -DoutputType=text -DoutputFile=/tmp/sbom_tree.txt -DappendOutput=true -pl dolphinscheduler-common,dolphinscheduler-api,dolphinscheduler-alert,dolphinscheduler-dao,dolphinscheduler-remote,dolphinscheduler-service -am >/dev/null 2>&1; cat /tmp/sbom_tree.txt'

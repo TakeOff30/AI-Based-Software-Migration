@@ -61,3 +61,5 @@ def test_cache_serves_the_second_lookup_without_network(monkeypatch):
     assert first == second
     assert calls["n"] == 1
     assert cache.fetches == 1
+
+

@@ -20,11 +20,16 @@ max_retries = 5
 # Command run from the target repo root to validate the migration.
 # {python} is replaced at runtime with the absolute path to the venv interpreter.
 test_command = "{python} -m unittest tests.test_mortality"
+# Test files: "forbid" (never edited) or "harness_only" (the migrator may migrate test
+# harness code; edits that change test names, asserts, expected values or skips are reverted).
+test_edit_policy = "forbid"
 
 [llm]
 # Active backend: ollama | vllm | openrouter (override with LLM_PROVIDER in .env)
 provider = "ollama"
-model = "qwen3.5:cloud"
+# Free on Ollama cloud and on OpenRouter (nvidia/nemotron-3-super-120b-a12b:free), with tool
+# calling; used to test the case-study setup. qwen3.5:cloud was retired upstream on 2026-09-25.
+model = "nemotron-3-super:cloud"
 # base_url = "http://localhost:11435"   # optional; provider default if omitted
 
 [budget]

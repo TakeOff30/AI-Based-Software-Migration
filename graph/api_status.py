@@ -15,7 +15,7 @@ import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Iterable, Protocol
 
 from packaging.version import InvalidVersion, Version
 
@@ -31,6 +31,7 @@ from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, Ver
 from models.code_retriever.code_occurence import ApiStatus
 from models.input_layer import MigrationSpec
 from models.input_layer.sbom_diff import INTERPRETER_PACKAGE
+from utils.code_retrieval import import_name_for
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,7 @@ class EcosystemSurfacePaths:
                 return self._pypi.paths(package, version)
             surface = self._maven.surface(self._ecosystem.ref(package, version))
             return set(surface) or None
-        except Exception as exc:  # network, install or parser failure: judge nothing
+        except Exception as exc:
             logger.warning("API surface of %s %s unavailable: %s", package, version, exc)
             return None
 
@@ -357,14 +358,36 @@ class ApiStatusAnnotator:
         self._surfaces = surfaces
         self._interpreter_judge = interpreter_judge
 
-    def annotate(self, manifest: OccurrenceManifest, sbom_diff: SBOMDiff) -> AnnotationResult:
-        """A copy of `manifest` with `api_status` set and a per-package note appended."""
+    def annotate(
+        self, manifest: OccurrenceManifest, sbom_diff: SBOMDiff, replaced: Iterable[str] = ()
+    ) -> AnnotationResult:
+        """A copy of `manifest` with `api_status` set and a per-package note appended.
+
+        Every use of a package that leaves the environment (removed in the SBOM diff) or
+        that a substitution replaces (`replaced`) is `removed`: all of it must go, whatever
+        its API surface says. Upgraded packages are judged against their two surfaces.
+        """
         rows = [occurrence.model_copy() for occurrence in manifest.occurrences]
         upgraded = {_canonical(name): (name, change) for name, change in sbom_diff.upgraded.items()}
         result = AnnotationResult(manifest=manifest)
         notes: list[str] = []
+        leaving = _leaving_packages(sbom_diff.removed, replaced)
+        handled: set[str] = set()
+        for occurrence in rows:
+            key = next(
+                (k for k in (_canonical(occurrence.package_name), _root_key(occurrence.package_name)) if k in leaving),
+                None,
+            )
+            if key is not None:
+                name, _ = leaving[key]
+                occurrence.api_status = "removed"
+                result.counts.setdefault(name, Counter())["removed"] += 1
+                handled.add(_canonical(occurrence.package_name))
+        for name, reason in dict(leaving.values()).items():
+            if name in result.counts:
+                notes.append(f"{name}: {reason}, every use must go ({result.counts[name]['removed']} rows).")
         for canonical in sorted({_canonical(o.package_name) for o in rows}):
-            if canonical not in upgraded:
+            if canonical not in upgraded or canonical in handled:
                 continue
             package, change = upgraded[canonical]
             label = f"{package} {change.from_version} -> {change.to_version}"
@@ -431,6 +454,21 @@ class ApiStatusAnnotator:
         return "unknown"
 
 
+def _root_key(package: str) -> str:
+    """`OpenSSL.crypto` and `requests_oauthlib` meet `pyOpenSSL` and `requests-oauthlib`."""
+    return _canonical(package.split(".")[0])
+
+
+def _leaving_packages(removed: Iterable[str], replaced: Iterable[str]) -> dict[str, tuple[str, str]]:
+    """Root key -> (package, reason) for every package whose uses must all go."""
+    leaving: dict[str, tuple[str, str]] = {}
+    for names, reason in ((replaced, "replaced by the substitution"), (removed, "leaves the environment")):
+        for name in names:
+            for key in {_canonical(name), _canonical(import_name_for(name))}:
+                leaving.setdefault(key, (name, reason))
+    return leaving
+
+
 def _counts_note(label: str, counts: Counter) -> str:
     return f"{label}: removed {counts['removed']}, kept {counts['kept']}, unknown {counts['unknown']}."
 
@@ -444,18 +482,46 @@ def annotate_blackboard_manifest(
     scan; otherwise one is made when the interpreter changed.
     """
     manifest = board.manifest
-    if manifest is None or not manifest.occurrences:
+    if manifest is None or not (manifest.occurrences or manifest.test_occurrences):
         return None
     spec = board.spec
     try:
         surfaces = surfaces_for(spec.ecosystem, spec.python_version)
         judge = interpreter_judge or interpreter_judge_for(spec)
-        result = ApiStatusAnnotator(surfaces, judge).annotate(manifest, spec.sbom_diff)
-    except Exception as exc:  # the manifest is still usable without status
+        replaced = _replaced_packages(spec)
+        annotator = ApiStatusAnnotator(surfaces, judge)
+        result = annotator.annotate(manifest, spec.sbom_diff, replaced) if manifest.occurrences else None
+        test_rows = _annotated_test_rows(annotator, manifest, spec.sbom_diff, replaced)
+    except Exception as exc:
         logger.warning("Manifest annotation failed; rows stay unknown: %s", exc)
         return None
-    board.manifest = result.manifest
+    annotated = result.manifest if result is not None else manifest
+    board.manifest = annotated.model_copy(update={"test_occurrences": test_rows})
     return result
+
+
+def _replaced_packages(spec: MigrationSpec) -> list[str]:
+    """What a substitution replaces, in the names manifest rows carry.
+
+    A Maven row is labelled with the Java package it was scanned under (`com.alibaba.fastjson`),
+    which cannot be derived from the artifact's `group:artifact`; for a substitution every
+    scanned package belongs to the outgoing libraries.
+    """
+    if spec.migration_type != "substitution":
+        return []
+    if spec.ecosystem == "maven":
+        return [*spec.source_libraries, *(spec.scan_prefixes or [])]
+    return list(spec.source_libraries)
+
+
+def _annotated_test_rows(
+    annotator: ApiStatusAnnotator, manifest: OccurrenceManifest, sbom_diff: SBOMDiff, replaced: Iterable[str]
+) -> list[CodeOccurrence]:
+    """Test-harness rows are judged like production rows but kept out of the production figures."""
+    if not manifest.test_occurrences:
+        return []
+    shadow = OccurrenceManifest(occurrences=manifest.test_occurrences, search_summary="", empty=False)
+    return annotator.annotate(shadow, sbom_diff, replaced).manifest.occurrences
 
 
 def status_fields(result: AnnotationResult | None, target_root: str | None = None) -> dict:

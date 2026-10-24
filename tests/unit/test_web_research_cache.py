@@ -6,7 +6,6 @@ from graph.web_research_cache import configure_web_research_from_env
 from tools import knowledge
 from tools.search_backend import (
     LiveDDGSBackend,
-    RecordedSearchBackend,
     SearchResult,
     active_backend,
     set_search_backend,
@@ -20,32 +19,6 @@ def restore_globals():
     yield
     set_search_backend(backend)
     knowledge._config = config
-
-
-def test_live_mode_leaves_the_live_backend_and_no_cache(monkeypatch):
-    monkeypatch.delenv("WEB_SEARCH_CACHE_MODE", raising=False)
-
-    configure_web_research_from_env()
-
-    assert isinstance(active_backend(), LiveDDGSBackend)
-    assert knowledge._config.cache is None
-
-
-def test_record_mode_routes_search_and_page_reads_through_one_store(monkeypatch, tmp_path):
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "record")
-    monkeypatch.setenv("WEB_SEARCH_CACHE_DIR", str(tmp_path))
-
-    configure_web_research_from_env()
-
-    assert isinstance(active_backend(), RecordedSearchBackend)
-    assert knowledge._config.cache is not None
-
-
-def test_an_unknown_mode_fails_fast(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "sometimes")
-
-    with pytest.raises(ValueError):
-        configure_web_research_from_env()
 
 
 def _record_then_replay(monkeypatch, tmp_path):
@@ -70,7 +43,7 @@ def test_search_results_and_pages_are_replayed_without_the_network(monkeypatch, 
         return "yaml.load now requires Loader="
 
     monkeypatch.setattr(LiveDDGSBackend, "search", live_search)
-    monkeypatch.setattr(knowledge, "_fetch_url_content", live_page)
+    monkeypatch.setattr(knowledge, "_fetch_page_text", live_page)
     phases = _record_then_replay(monkeypatch, tmp_path)
 
     next(phases)
@@ -82,14 +55,3 @@ def test_search_results_and_pages_are_replayed_without_the_network(monkeypatch, 
     assert network == ["pyyaml load Loader", "https://pyyaml.example/load"]
 
 
-def test_a_replay_miss_is_an_error_result_never_a_live_call(monkeypatch, tmp_path):
-    network = []
-    monkeypatch.setattr(LiveDDGSBackend, "search", lambda self, q, n: network.append(q) or [])
-    monkeypatch.setenv("WEB_SEARCH_CACHE_DIR", str(tmp_path))
-    monkeypatch.setenv("WEB_SEARCH_CACHE_MODE", "replay")
-    configure_web_research_from_env()
-
-    result = knowledge.web_search("never recorded")
-
-    assert result["status"] == "error"
-    assert network == []

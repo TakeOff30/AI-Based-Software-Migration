@@ -38,3 +38,36 @@ workspace/
 logs/
 snapshots/
 evaluation/results/*
+workspace/case_study/
+
+# Case-study run logs: they stay in the local run folders (evaluation/results/), never in git
+*.log
+test_round*.txt
+final_tests*.txt
+baseline_tests.txt
+oracle_tests.txt
+trace.jsonl
+state_updates.jsonl
+journal.jsonl
+llm_calls.csv
+**/rep[0-9]*/junit/
+**/rep[0-9]*/messages/
+**/rep[0-9]*/gemini_cli/
+
+# Case-study research data, run results and helper scripts stay local; only the Markdown reports are tracked
+evaluation/case_study/notes/**
+!evaluation/case_study/notes/**/
+!evaluation/case_study/notes/**/*.md
+
+# Harness caches written next to each subject file; recomputed when missing or stale
+evaluation/case_study/subjects/*.measured.json
+evaluation/case_study/subjects/*.R_pre.csv
+evaluation/case_study/subjects/*.reference_tests.json
+# Subject SBOMs: the runner writes them with each subject's sbom_command when they are missing
+evaluation/case_study/subjects/*/sbom_source.json
+evaluation/case_study/subjects/*/sbom_target.json
+
+# Development-only files, kept locally and not published
+CHANGELOG.md
+AGENTS.md
+CLAUDE.md

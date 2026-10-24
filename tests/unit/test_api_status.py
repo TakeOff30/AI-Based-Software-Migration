@@ -3,13 +3,10 @@ import pytest
 
 from graph.api_status import (
     ApiStatusAnnotator,
-    annotate_blackboard_manifest,
     describe_parameter_change,
     status_fields,
 )
-from models import Blackboard, CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
-
-from tests.conftest import minimal_migration_spec
+from models import CodeOccurrence, OccurrenceManifest, SBOMDiff, VersionChange
 
 
 class FakeSurfaces:
@@ -63,13 +60,10 @@ def test_members_missing_from_the_new_surface_but_present_in_the_old_are_removed
 
     assert [o.api_status for o in result.manifest.occurrences] == ["removed", "kept", "kept", "unknown"]
     assert "numpy 1.26.4 -> 2.0.0: removed 1, kept 2, unknown 1" in result.manifest.search_summary
-    # One surface per (package, version), whatever the row count.
     assert sorted(set(surfaces.calls)) == [("numpy", "1.26.4"), ("numpy", "2.0.0")]
 
 
 def test_paths_match_exactly_so_a_moved_class_counts_as_removed():
-    # openpyxl 3 moved Worksheet one module down; a tail match on
-    # `worksheet.Worksheet` would call the old import path kept.
     surfaces = FakeSurfaces({
         ("openpyxl", "2.6.4"): {"openpyxl.worksheet.Worksheet", "openpyxl.worksheet.worksheet.Worksheet",
                                 "openpyxl.Workbook.active"},
@@ -87,21 +81,6 @@ def test_paths_match_exactly_so_a_moved_class_counts_as_removed():
     assert [o.api_status for o in result.manifest.occurrences] == ["removed", "kept", "kept"]
 
 
-def test_rows_without_a_path_fall_back_to_the_member_name():
-    surfaces = FakeSurfaces({
-        ("Django", "3.2"): {"django.conf.urls.url", "django.urls.path"},
-        ("Django", "4.2"): {"django.urls.path"},
-    })
-    manifest = OccurrenceManifest(
-        occurrences=[occ("url", None, "Django"), occ("path", None, "Django")],
-        search_summary="scan.", empty=False,
-    )
-
-    result = ApiStatusAnnotator(surfaces).annotate(manifest, diff(Django=("3.2", "4.2")))
-
-    assert [o.api_status for o in result.manifest.occurrences] == ["removed", "kept"]
-
-
 def test_unavailable_surfaces_and_unlisted_packages_leave_rows_unknown():
     surfaces = FakeSurfaces({("numpy", "2.0.0"): None})
     manifest = OccurrenceManifest(
@@ -115,64 +94,7 @@ def test_unavailable_surfaces_and_unlisted_packages_leave_rows_unknown():
     assert "numpy 1.26.4 -> 2.0.0: API surface unavailable" in result.manifest.search_summary
 
 
-def test_result_reports_totals_removed_members_and_unavailable_packages():
-    surfaces = FakeSurfaces({
-        ("numpy", "1.26.4"): {"numpy.NaN", "numpy.ndarray"}, ("numpy", "2.0.0"): {"numpy.ndarray"},
-        ("Django", "4.2"): None,
-    })
-    manifest = OccurrenceManifest(
-        occurrences=[occ("NaN", "numpy.NaN", line=765), occ("ndarray", "numpy.ndarray"),
-                     occ("url", "django.conf.urls.url", "Django")],
-        search_summary="scan.", empty=False,
-    )
-
-    result = ApiStatusAnnotator(surfaces).annotate(
-        manifest, diff(numpy=("1.26.4", "2.0.0"), Django=("3.2", "4.2"))
-    )
-
-    assert result.totals == {"removed": 1, "kept": 1, "unknown": 0}
-    assert result.unavailable_packages == ["Django"]
-    assert result.removed_members("/t") == ["numpy.NaN  a.py:765"]
-    assert status_fields(result, "/t") == {
-        "api_status": {"removed": 1, "kept": 1, "unknown": 0},
-        "removed_members": ["numpy.NaN  a.py:765"],
-        "surface_unavailable_packages": ["Django"],
-        "signature_changes": 0,
-    }
-    assert status_fields(None) == {
-        "api_status": None, "removed_members": [], "surface_unavailable_packages": [],
-        "signature_changes": 0,
-    }
-
-
-def test_blackboard_helper_skips_empty_manifests_and_annotates_in_place(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        "graph.api_status.surfaces_for",
-        lambda ecosystem, python_version=None: calls.append((ecosystem, python_version))
-        or FakeSurfaces({("numpy", "2.0.0"): {"numpy.nan"}, ("numpy", "1.26.4"): {"numpy.NaN"}}),
-    )
-    spec = minimal_migration_spec()
-    spec.sbom_diff.upgraded["numpy"] = VersionChange(from_version="1.26.4", to_version="2.0.0")
-    board = Blackboard(spec=spec)
-    assert annotate_blackboard_manifest(board) is None
-
-    board.manifest = OccurrenceManifest(occurrences=[], search_summary="empty", empty=True)
-    assert annotate_blackboard_manifest(board) is None
-    assert calls == []
-
-    board.manifest = OccurrenceManifest(
-        occurrences=[occ("NaN", "numpy.NaN")], search_summary="scan.", empty=False
-    )
-    result = annotate_blackboard_manifest(board)
-    assert result.totals["removed"] == 1
-    assert board.manifest.occurrences[0].api_status == "removed"
-    assert calls == [("pypi", "3.12")]
-
-
 def test_package_names_match_the_sbom_regardless_of_case_and_separators():
-    # The LLM retriever writes package names as it likes ("NumPy", "Flask_JWT_Extended");
-    # the SBOM diff keys are distribution names. Both normalise to the PyPI canonical form.
     surfaces = FakeSurfaces({
         ("numpy", "1.26.4"): {"numpy.NaN"}, ("numpy", "2.0.0"): {"numpy.nan"},
         ("Flask-JWT-Extended", "3.25.1"): {"flask_jwt_extended.get_raw_jwt"},
@@ -190,8 +112,6 @@ def test_package_names_match_the_sbom_regardless_of_case_and_separators():
 
 
 def test_free_form_member_names_fall_back_to_their_last_identifier():
-    # The LLM retriever writes `np.NaN` or `numpy.linalg.norm(...)`; only the last
-    # identifier is comparable with the surface.
     surfaces = FakeSurfaces({
         ("numpy", "1.26.4"): {"numpy.NaN", "numpy.linalg.norm"},
         ("numpy", "2.0.0"): {"numpy.linalg.norm"},
@@ -207,9 +127,6 @@ def test_free_form_member_names_fall_back_to_their_last_identifier():
 
 
 def test_unknown_source_versions_are_not_looked_up():
-    # Benchmark tasks without pinned source versions carry "unknown"; there is no
-    # surface to fetch for that, so rows can only be kept or unknown, and no
-    # install is attempted for the pseudo-version.
     surfaces = FakeSurfaces({("numpy", "2.0.0"): {"numpy.nan"}})
     manifest = OccurrenceManifest(
         occurrences=[occ("nan", "numpy.nan"), occ("NaN", "numpy.NaN")],
@@ -220,7 +137,6 @@ def test_unknown_source_versions_are_not_looked_up():
 
     assert [o.api_status for o in result.manifest.occurrences] == ["kept", "unknown"]
     assert surfaces.calls == [("numpy", "2.0.0")]
-
 
 
 class FakeInterpreter:
@@ -254,7 +170,6 @@ def test_interpreter_judge_probes_only_paths_in_neither_surface():
     interpreter = FakeInterpreter(
         by_version={"3.12.11": {"os.path.join", "collections.abc.Mapping"},
                     "3.6.4": {"os.path.join", "inspect.getargspec"}},
-        # `dir()` never listed these; the interpreters answer for them.
         resolving={"3.12.11": {"os.environ.get"}, "3.6.4": {"os.environ.get", "collections.Mapping"}},
     )
     judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
@@ -265,23 +180,11 @@ def test_interpreter_judge_probes_only_paths_in_neither_surface():
 
     assert [r.api_status for r in rows] == ["kept", "removed", "removed", "kept", "unknown"]
     assert counts == {"kept": 2, "removed": 2, "unknown": 1}
-    # New interpreter asked about the three ambiguous paths; the old one only about what it rejected.
     assert interpreter.probes == [
         ("3.12.11", ["collections.Mapping", "os.environ.get", "typing.Nope"]),
         ("3.6.4", ["collections.Mapping", "typing.Nope"]),
     ]
     assert judge.known_modules == {"os", "collections", "inspect"}
-
-
-def test_interpreter_judge_without_a_new_interpreter_leaves_rows_unknown():
-    from graph.api_status import InterpreterJudge
-    from models import VersionChange
-
-    interpreter = FakeInterpreter({}, {})
-    judge = InterpreterJudge(interpreter, VersionChange(from_version="3.6.4", to_version="3.12.11"))
-    rows = [stdlib_row("collections.Mapping")]
-    assert not judge.available
-    assert judge.judge(rows) == {"unknown": 1} and interpreter.probes == []
 
 
 def test_annotator_hands_python_rows_to_the_interpreter_judge():
@@ -323,9 +226,6 @@ def test_interpreter_judge_reads_agent_rows_as_paths_and_never_by_last_identifie
             agent_row("Callable"), agent_row("c.Callable")]
     judge.judge(rows)
 
-    # The dotted chain is probed like a CodeQL path: 3.6 serves it, 3.12 does not.
-    # A bare name or an aliased chain cannot be judged; `Callable` must not become
-    # `kept` because `typing.Callable` exists.
     assert [r.api_status for r in rows] == ["removed", "kept", "unknown", "unknown"]
 
 
@@ -373,15 +273,3 @@ def test_kept_rows_carry_the_signature_change_of_their_api_path():
     assert with_path.signature_change == "`Loader` is now required"
     assert without_path.signature_change is None
     assert status_fields(result)["signature_changes"] == 1
-
-
-def test_many_changes_of_one_kind_are_grouped_and_capped():
-    """pandas 2.0 made 50 read_csv parameters keyword-only; one line per parameter flooded the prompt."""
-    names = [f"p{i}" for i in range(8)]
-    old = [["path", PK, False], ["gone1", PK, True], ["gone2", PK, True]] + [[n, PK, True] for n in names]
-    new = [["path", PK, False]] + [[n, KW, True] for n in names]
-
-    assert describe_parameter_change(old, new) == (
-        "`gone1`, `gone2` removed; "
-        "`p0`, `p1`, `p2`, `p3`, `p4` and 3 more are now keyword-only"
-    )

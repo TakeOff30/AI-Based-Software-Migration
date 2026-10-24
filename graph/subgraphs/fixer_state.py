@@ -21,6 +21,8 @@ class FixerGraphState(TypedDict, total=False):
     occurrence_manifest: dict[str, Any] | None
     knowledge: list[dict[str, Any]]
     prior_proposed: dict[str, Any] | None
+    carry_over: list[dict[str, Any]]
+    edited_windows: list[dict[str, Any]]
     fixer_directives: str | None
     last_test: dict[str, Any] | None
     baseline: dict[str, Any] | None
@@ -28,3 +30,6 @@ class FixerGraphState(TypedDict, total=False):
     wave_id: int
     subgraph_pass: int
     max_subgraph_retries: int
+    round_call_cap: int | None
+    round_calls_used: int
+    round_cap_hit: bool

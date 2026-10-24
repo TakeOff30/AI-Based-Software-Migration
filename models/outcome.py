@@ -17,3 +17,5 @@ class MigrationOutcome(BaseModel):
     llm_calls_limit: int = 100
     fixer_iterations_limit: int = 5
     test_summary: str | None = None
+    stop_reason: Literal["no_progress", "cli_timeout"] | None = None
+    running_subagent: str | None = None

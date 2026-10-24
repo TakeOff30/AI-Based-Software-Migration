@@ -28,12 +28,8 @@ from langgraph.errors import GraphRecursionError
 from utils.budget_tracker import load_llm_timeout_seconds
 from utils.llm_config import LlmSettings, load_llm_settings
 
-#: Sampling temperature for every pipeline agent; 0 keeps benchmark runs reproducible.
 AGENT_TEMPERATURE = 0.0
 
-#: Generated-token cap per agent turn (orchestrator, fixer, patch reviewer, web search).
-#: Reasoning counts against it. Uncapped, every agent looped for 131,072 tokens in one turn
-#: at least once (7-9 minutes); legitimate turns peaked at 24.8k, so the cap only stops loops.
 DEFAULT_SUBAGENT_NUM_PREDICT = 32768
 
 logger = logging.getLogger(__name__)
@@ -45,9 +41,7 @@ class AgentRun:
 
     state: dict[str, Any] = field(default_factory=dict)
     recursion_limit_hit: bool = False
-    #: Raised by provider-native structured output when the final reply does not parse.
     structured_output_error: StructuredOutputError | None = None
-    #: The provider could not parse a tool call of the model's last reply (kept only on request).
     tool_call_error: Exception | None = None
 
 
@@ -165,6 +159,8 @@ def make_chat_model(
     settings = load_llm_settings()
     if settings.provider == "ollama":
         return _build_chat_ollama(settings, temperature=temperature, num_predict=num_predict)
+    if settings.provider == "openrouter":
+        return _build_chat_openrouter(settings, temperature=temperature, num_predict=num_predict)
     if settings.provider == "gemini":
         return _build_chat_gemini(settings, temperature=temperature, num_predict=num_predict)
     return _build_chat_openai(settings, temperature=temperature, num_predict=num_predict)
@@ -196,7 +192,6 @@ class ToolNamingChatOllama(ChatOllama):
             if isinstance(message, AIMessage)
             for call in message.tool_calls
         }
-        # The conversion is one Ollama message per input message, in order.
         for message, ollama_message in zip(messages, converted, strict=True):
             if isinstance(message, ToolMessage):
                 ollama_message["tool_name"] = message.name or called.get(message.tool_call_id, "")
@@ -220,7 +215,39 @@ def _build_chat_ollama(
     kwargs["client_kwargs"] = {"timeout": settings.timeout_seconds}
     if ollama_disable_streaming_for_agents():
         kwargs["disable_streaming"] = True
+    reasoning = llm_reasoning()
+    if reasoning is not None:
+        kwargs["reasoning"] = reasoning
     return ToolNamingChatOllama(**kwargs)
+
+
+def _build_chat_openrouter(
+    settings: LlmSettings,
+    *,
+    temperature: float,
+    num_predict: int | None,
+) -> BaseChatModel:
+    """OpenRouter through its own LangChain client.
+
+    `ChatOpenAI` drops OpenRouter's `reasoning` / `reasoning_details` response fields, so a
+    reasoning model lost its reasoning between calls; `ChatOpenRouter` keeps them in
+    `additional_kwargs` and sends them back.
+    """
+    from langchain_openrouter import ChatOpenRouter
+
+    kwargs: dict[str, Any] = {
+        "model": settings.model,
+        "temperature": temperature,
+        "base_url": settings.base_url,
+        "api_key": settings.api_key,
+        "timeout": int(settings.timeout_seconds * 1000),
+        "reasoning": openrouter_reasoning(llm_reasoning()),
+    }
+    if num_predict is not None:
+        kwargs["max_tokens"] = num_predict
+    if settings.provider_routing is not None:
+        kwargs["openrouter_provider"] = settings.provider_routing
+    return ChatOpenRouter(**kwargs)
 
 
 def _build_chat_openai(
@@ -249,8 +276,6 @@ def _build_chat_gemini(
     temperature: float,
     num_predict: int | None,
 ) -> ChatGoogleGenerativeAI:
-    # Gemini 3 rejects a turn whose earlier tool calls come back without their thought
-    # signatures; its OpenAI-compatible endpoint drops them, the native client keeps them.
     return ChatGoogleGenerativeAI(
         model=settings.model,
         temperature=temperature,
@@ -284,6 +309,33 @@ def is_timeout_like_elapsed(
     if timeout_seconds <= 0:
         return False
     return elapsed_seconds >= timeout_seconds * ratio
+
+
+def llm_reasoning() -> bool | str | None:
+    """``LLM_REASONING``: whether a reasoning model's reasoning is kept, for every provider.
+
+    Unset keeps the provider's default. ``true`` (or a level: ``low``, ``medium``, ``high``)
+    keeps the reasoning as ``reasoning_content`` and sends it back with the message on the
+    next call. Left unset, a thinking model still reasons but the client drops it, so every
+    call of an agent loop starts without its earlier reasoning.
+    """
+    raw = os.getenv("LLM_REASONING", "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return raw
+
+
+def openrouter_reasoning(setting: bool | str | None) -> dict[str, Any] | None:
+    """The ``reasoning`` request parameter of OpenRouter for an ``LLM_REASONING`` setting."""
+    if setting is None:
+        return None
+    if isinstance(setting, bool):
+        return {"enabled": setting}
+    return {"effort": setting}
 
 
 def ollama_disable_streaming_for_agents() -> bool:
@@ -454,12 +506,12 @@ def extract_last_valid_json(text: str) -> dict[str, Any] | None:
 
 _T = TypeVar("_T")
 
-#: Provider-side noise worth one more try; anything else is a real fault.
 _TRANSIENT_PROVIDER_MARKERS = (
-    "Provider returned error",       # upstream 400 relayed by OpenRouter
-    "A Timeout Occurred",            # OpenRouter 504 gateway timeout
+    "Provider returned error",
+    "A Timeout Occurred",
     "'code': 504",
     "'code': 502",
+    "Internal Server Error",
 )
 _RETRY_BACKOFF_SECONDS = (5, 20)
 

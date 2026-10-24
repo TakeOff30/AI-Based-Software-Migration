@@ -8,5 +8,6 @@ class ApiMigrationNote(BaseModel):
     old_api: str | None = None
     new_api: str | None = None
     breaking_change: str
+    example: str | None = None
     source: str
     confidence: Literal["high", "medium", "low"] = "medium"

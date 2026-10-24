@@ -13,9 +13,10 @@ from langchain_core.tools import StructuredTool
 from graph.blackboard_utils import merge_patch_review
 from graph.manifest_prompt import ManifestPromptRenderer
 from graph.subagent_results import parse_subagent_structured_output
-from models import Blackboard, OccurrenceManifest, PatchReview
+from models import Blackboard, PatchReview
 from models.patching import PatchReviewItem
 from system_prompts import patch_reviewer_system_prompt
+from utils.source_paths import is_protected, is_test_path
 from tools.repo_scope import RepoScopedFileTools
 from utils.agent_utils import DEFAULT_SUBAGENT_NUM_PREDICT
 
@@ -61,13 +62,25 @@ def build_patch_reviewer_task(
         "migration_spec": board.spec.model_dump(mode="json"),
         "knowledge": [n.model_dump(mode="json") for n in board.knowledge],
         "proposed": board.proposed.model_dump(mode="json"),
+        "last_test": _last_test(board),
         "orchestrator_instructions": orchestrator_instructions,
     }
-    # The fixer's one-line-per-member view: raw rows grew the first prompt to 157k tokens.
     manifest_text = ManifestPromptRenderer(Path(board.spec.target_repo_path)).render(
         board.manifest, error_text=None
     )
     return f"{json.dumps(payload, indent=2, default=str)}\n{manifest_text}"
+
+
+def _last_test(board: Blackboard) -> dict[str, Any] | None:
+    """The tests the last round left failing: a patch that makes them pass by faking the library is no fix."""
+    run = board.last_test or board.baseline
+    if run is None or run.passed:
+        return None
+    return {
+        "oracle_failing_ids": run.oracle.failing_ids if run.oracle else None,
+        "failing_ids": [failure.test_id for failure in run.failures if failure.test_id],
+        "summary": run.feedback_tail[-1500:] or None,
+    }
 
 
 def _normalize_path_key(path: str) -> str:
@@ -87,11 +100,6 @@ def _count_changed_diff_lines(diff: str) -> int:
     return count
 
 
-def _is_test_file(path: str) -> bool:
-    name = _normalize_path_key(path).rsplit("/", 1)[-1]
-    return name.startswith("test_") or name.endswith("_test.py")
-
-
 def _path_suffix_match(candidate: str, reference: str) -> bool:
     candidate_key = _normalize_path_key(candidate)
     reference_key = _normalize_path_key(reference)
@@ -102,27 +110,33 @@ def _path_suffix_match(candidate: str, reference: str) -> bool:
     )
 
 
-def _patch_in_manifest_scope(
-    patch_file_path: str,
-    manifest: OccurrenceManifest | None,
-) -> bool:
-    if manifest is None or not manifest.occurrences:
+def _patch_in_manifest_scope(patch_file_path: str, board: Blackboard) -> bool:
+    """A production patch on a manifest file, or a test patch on a test-harness site.
+
+    Test patches never take the fast path when test edits are forbidden: the
+    test-edit gate refuses them at apply, and the reviewer should say so first.
+    """
+    manifest = board.manifest
+    if manifest is None:
         return False
+    if is_test_path(_normalize_path_key(patch_file_path), board.spec.ecosystem):
+        if board.spec.test_edit_policy == "forbid" or _never_fast(patch_file_path, board):
+            return False
+        rows = manifest.test_occurrences
+    else:
+        rows = manifest.occurrences
+    return any(_path_suffix_match(patch_file_path, occ.file_path) for occ in rows)
 
-    for occ in manifest.occurrences:
-        if _path_suffix_match(patch_file_path, occ.file_path):
-            return True
 
-    if not _is_test_file(patch_file_path):
-        return False
-
-    patch_parts = _normalize_path_key(patch_file_path).split("/")
-    for occ in manifest.occurrences:
-        occ_parts = _normalize_path_key(occ.file_path).split("/")
-        overlap = min(len(patch_parts), len(occ_parts)) - 1
-        if overlap >= 1 and patch_parts[:overlap] == occ_parts[:overlap]:
-            return True
-    return False
+def _never_fast(patch_file_path: str, board: Blackboard) -> bool:
+    """A conftest (it serves every test under it, the oracle's once included) or a protected path."""
+    path = Path(patch_file_path)
+    if path.name == "conftest.py":
+        return True
+    root = Path(board.spec.target_repo_path).resolve()
+    resolved = (root / path).resolve()
+    relative = resolved.relative_to(root).as_posix() if resolved.is_relative_to(root) else _normalize_path_key(patch_file_path)
+    return is_protected(relative, board.spec.protected_test_paths)
 
 
 def build_trivial_patch_review(board: Blackboard) -> PatchReview | None:
@@ -155,7 +169,7 @@ def build_trivial_patch_review(board: Blackboard) -> PatchReview | None:
             return None
         if _count_changed_diff_lines(diff) > max_changed_lines:
             return None
-        if not _patch_in_manifest_scope(patch.file_path, board.manifest):
+        if not _patch_in_manifest_scope(patch.file_path, board):
             return None
         items.append(
             PatchReviewItem(
@@ -163,6 +177,11 @@ def build_trivial_patch_review(board: Blackboard) -> PatchReview | None:
                 decision="approve",
                 scope_ok=True,
                 minimal_ok=True,
+                rationale=(
+                    f"fast path: at most {max_changed_lines} changed lines at a test-harness site of the manifest"
+                    if is_test_path(_normalize_path_key(patch.file_path), board.spec.ecosystem)
+                    else None
+                ),
             )
         )
 

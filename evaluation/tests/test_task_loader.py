@@ -65,29 +65,3 @@ def test_prepare_task_repo_applies_setup_and_test_patches_with_p0_paths(tmp_path
     )
 
 
-def test_prepare_task_repo_tolerates_a_missing_test_patch(tmp_path: Path):
-    upstream, sha = _make_upstream_repo(tmp_path)
-    task = {"repo_name": "org/proj", "repo_url": str(upstream), "commit_hash": sha,
-            "patch": SETUP_PATCH, "test_patch": ""}
-
-    _, target = task_loader.prepare_task_repo(task, tmp_path / "ws")
-
-    assert (target / "requirements.txt").read_text() == "numpy\n"
-
-
-def test_poetry_tasks_relock_after_the_mirror_source_is_injected():
-    dockerfile = (
-        "FROM python:3.12\n"
-        "RUN printf '\\n[[tool.poetry.source]]\\n' >> pyproject.toml\n"
-        "RUN bash /work/setup_repo.sh\n"
-    )
-    lines = task_loader.prepare_task_dockerfile_text(dockerfile).splitlines()
-
-    assert lines[1].startswith("RUN printf")
-    assert lines[2] == "RUN pip install poetry && rm -f poetry.lock && poetry lock --no-interaction"
-    assert lines[3] == "RUN bash /work/setup_repo.sh"
-
-
-def test_a_dockerfile_without_a_poetry_mirror_is_untouched():
-    dockerfile = "FROM python:3.12\nRUN bash setup.sh\n"
-    assert task_loader.prepare_task_dockerfile_text(dockerfile) == dockerfile

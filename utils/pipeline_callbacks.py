@@ -4,16 +4,23 @@ from __future__ import annotations
 
 import json
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.callbacks.manager import dispatch_custom_event
 from langchain_core.outputs import LLMResult
+from langchain_core.runnables.config import var_child_runnable_config
 
 from models import Blackboard
 from utils.budget_tracker import BudgetTracker, LlmCallBudgetHandler
 from utils.event_logger import _preview, write
 from utils.token_usage import TokenUsageHandler
+
+if TYPE_CHECKING:
+    from models.testing import TestRunSnapshot
+
+TEST_RUN_EVENT = "migration_test_run"
 
 
 _GENERIC_RUN_NAMES = frozenset(
@@ -26,8 +33,6 @@ _GENERIC_RUN_NAMES = frozenset(
     }
 )
 
-#: Tools that hand off to a subagent. `run_code_reviewer` is absent on purpose:
-#: the CodeQL scan is not an agent and logs its own invocation.
 _DELEGATE_TOOL_HANDOFFS = {
     "run_web_search": "web-search-agent",
     "run_fixer": "fixer-agent",
@@ -190,7 +195,6 @@ class PipelineEventCallbackHandler(BaseCallbackHandler):
         if response.llm_output and isinstance(response.llm_output, dict):
             tokens = response.llm_output.get("token_usage") or response.llm_output.get("usage")
         if not tokens:
-            # Clients that leave `llm_output` empty (the Gemini client) report usage on the message.
             generations = [g for batch in response.generations for g in batch]
             message = getattr(generations[0], "message", None) if generations else None
             tokens = getattr(message, "usage_metadata", None)
@@ -288,3 +292,10 @@ def build_pipeline_callbacks(
     if board is not None:
         handlers.append(TokenUsageHandler(board))
     return handlers
+
+
+def emit_test_run(snapshot: TestRunSnapshot, raw_output: str) -> None:
+    """Report a test run, with its whole output, to the callbacks of the current run; outside a run nobody listens."""
+    if var_child_runnable_config.get() is None:
+        return
+    dispatch_custom_event(TEST_RUN_EVENT, {"raw_output": raw_output, "passed": snapshot.passed})

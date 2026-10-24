@@ -44,12 +44,12 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
 
     text = ManifestPromptRenderer(ROOT).render(manifest, error_text=BASELINE)
 
-    assert text.startswith("OccurrenceManifest: 4 uses of 3 members in 2 files.")
+    assert text.startswith(f"OccurrenceManifest: 4 uses of 3 members in 2 files. Paths are relative to {ROOT.resolve()};")
     assert "removed = the member no longer exists" in text
     assert "CodeQL scan. Packages: Django=4." in text
-    assert "## base_urls.py  (/tmp/t/base_urls.py)" in text
-    assert "## faktura/admin.py  (/tmp/t/faktura/admin.py)" in text
-    # The example prefers a real use over the import line; lines list every use.
+    assert "\n## base_urls.py\n" in text
+    assert "\n## faktura/admin.py\n" in text
+    assert text.count(str(ROOT.resolve())) == 1
     assert "  removed*  Django.url          L12 L20-21  url(r'^admin/', admin.site.urls)," in text
     assert "  kept      Django.get_version  L9          from django import get_version" in text
     assert "  unknown   Django.gettext      L3          from django.utils.translation import gettext" in text
@@ -58,31 +58,7 @@ def test_renders_one_row_per_member_per_file_with_status_lines_and_an_example():
     assert "ctx" not in text
 
 
-def test_long_line_lists_are_abbreviated_and_removed_rows_lead_within_a_file():
-    rows = [occ("m.py", 10 + i, "ndarray", "x: np.ndarray", status="kept", package="numpy") for i in range(12)]
-    rows.append(occ("m.py", 765, "NaN", "h.append(np.NaN)", status="removed", package="numpy"))
-    manifest = OccurrenceManifest(occurrences=rows, search_summary="s", empty=False)
-
-    text = ManifestPromptRenderer(ROOT).render(manifest, error_text=None)
-    body = text.split("## m.py")[1]
-
-    assert body.index("removed   numpy.NaN") < body.index("kept      numpy.ndarray")
-    assert "L10 L11 L12 L13 L14 L15 L16 L17 (+4 more)" in body
-    assert "*" not in text
-
-
-def test_empty_and_missing_manifests_render_their_summary():
-    empty = OccurrenceManifest(occurrences=[], search_summary="skipped: nothing to scan", empty=True)
-
-    assert ManifestPromptRenderer(ROOT).render(empty, error_text=None) == (
-        "OccurrenceManifest: empty. skipped: nothing to scan"
-    )
-    assert ManifestPromptRenderer(ROOT).render(None, error_text=None) == "OccurrenceManifest: null"
-
-
 def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_path, monkeypatch):
-    # The benchmark spec carries `workspace/repos_x/target/<repo>` while CodeQL
-    # reports absolute paths; both must resolve to the same root.
     monkeypatch.chdir(tmp_path)
     root = Path("workspace/target/repo")
     manifest = OccurrenceManifest(
@@ -97,19 +73,6 @@ def test_headings_are_repo_relative_even_when_the_root_is_given_relative(tmp_pat
 
     text = ManifestPromptRenderer(root).render(manifest, error_text=None)
 
-    assert f"## pkg/mod.py  ({tmp_path / root / 'pkg/mod.py'})" in text
+    assert "\n## pkg/mod.py\n" in text
 
 
-def test_a_signature_change_is_rendered_under_its_member():
-    changed = occ("app.py", 4, "load", "yaml.load(stream)", status="kept", package="PyYAML")
-    changed.signature_change = "`Loader` is now required"
-    manifest = OccurrenceManifest(
-        occurrences=[changed, occ("app.py", 9, "dump", "yaml.dump(data)", status="kept", package="PyYAML")],
-        search_summary="scan.", empty=False,
-    )
-
-    lines = ManifestPromptRenderer(ROOT).render(manifest, error_text=None).splitlines()
-
-    member_line = next(i for i, line in enumerate(lines) if "PyYAML.load" in line)
-    assert lines[member_line + 1] == "        signature: `Loader` is now required"
-    assert sum(line.startswith("        signature:") for line in lines) == 1

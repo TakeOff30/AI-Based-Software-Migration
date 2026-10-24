@@ -5,3 +5,4 @@ class SBOMComponent(BaseModel):
     version: str
     purl: str | None = None
     licenses: list[str] = []
+    direct: bool | None = None

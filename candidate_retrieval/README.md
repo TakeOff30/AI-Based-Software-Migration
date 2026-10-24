@@ -457,6 +457,13 @@ recorded under `api_surface_runtime_v2/` in the snapshot store as `{"names": [..
 {path: [...]}}`, one entry per `pypi/<name>@<version>`; recordings made before parameters were
 extracted (`api_surface_runtime/`) are not read for PyPI and are rebuilt on first use.
 
+The script is built from parts: `DISTRIBUTION_WALK_SCRIPT` is the walk over a distribution's
+import roots with no output step, and `INTROSPECT_SCRIPT` adds the step that writes `names` and
+`params`. The walk also fills `kinds` (module, class, exception, function, attribute), signature
+strings and `origins` (where each class or function is defined); the migration pipeline appends its
+own output step to read the target library of a substitution inside the test image
+(`tools/target_inspection.py`). What this module records is unchanged.
+
 `PythonStdlibSurface` does the same for the interpreter: `uv python install <version>` and the
 same walk over every stdlib module (today's `sys.stdlib_module_names` plus the modules removed in
 3.x such as `imp` and `distutils`, minus GUI and side-effect modules), recorded as a name list

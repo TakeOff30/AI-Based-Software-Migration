@@ -1,0 +1,76 @@
+from pathlib import Path
+
+import pytest
+
+from evaluation.case_study.subject import (
+    Subject,
+    SubjectMeasurement,
+    TierThresholds,
+    assign_tier,
+)
+
+SUBJECT_TOML = """
+id = "cs1"
+repo_url = "https://example.invalid/acme/app"
+base_commit = "abc123"
+ecosystem = "maven"
+
+[migration]
+migration_type = "version"
+migration_kind = "version_minimal"
+outgoing = ["javax.servlet"]
+sbom_source = "sboms/source.json"
+sbom_target = "sboms/target.json"
+
+[context]
+stars = 2
+archived = true
+
+[build]
+dockerfile = "docker/Dockerfile"
+test_command = "mvn -q -o verify"
+"""
+
+
+def _measurement(files: int, r: int) -> SubjectMeasurement:
+    return SubjectMeasurement(subject_id="s", files_total=files, r_size=r, files_in_r=1, api_breadth=1)
+
+
+@pytest.mark.parametrize(
+    "files, r, tier",
+    [
+        (70, 40, "easy"),
+        (30, 41, "medium"),
+        (700, 200, "medium"),
+        (701, 5, "hard"),
+    ],
+)
+def test_tier_is_the_higher_of_files_and_call_sites(files: int, r: int, tier: str) -> None:
+    assert assign_tier(_measurement(files, r), TierThresholds()) == tier
+
+
+def _with_scope(tmp_path: Path, scope: str) -> Subject:
+    path = tmp_path / "cs.toml"
+    path.write_text(SUBJECT_TOML.replace('outgoing = ["javax.servlet"]', f'outgoing = ["javax.servlet"]\nscope = {scope}'), encoding="utf-8")
+    return Subject.load(path)
+
+
+def test_scope_limits_r_to_the_named_directories_and_an_empty_scope_is_the_whole_repository(tmp_path: Path) -> None:
+    assert _with_scope(tmp_path, "[]").migration.in_scope("anything/at/all.java")
+    migration = _with_scope(tmp_path, '["acme", "src/app/server/"]').migration
+
+    assert migration.in_scope("acme/acme/client.py")
+    assert migration.in_scope("src/app/server/routers/a.py")
+    assert not migration.in_scope("acme-plugins/x.py")
+    assert not migration.in_scope("src/app/deployers/server/app.py")
+
+
+def test_a_changed_usage_query_changes_the_measurement_key(tmp_path: Path, monkeypatch) -> None:
+    """R_pre is cached by this key; the Java query gained annotations without a re-measure."""
+    from candidate_retrieval.ecosystems import MavenEcosystem
+
+    subject = _with_scope(tmp_path, "[]")
+    before = subject.measurement_key()
+    monkeypatch.setattr(MavenEcosystem, "codeql_query", lambda self, prefixes: "select 1")
+
+    assert subject.measurement_key() != before

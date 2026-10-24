@@ -2,9 +2,18 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 import os
+import re
 import httpx
+import primp
 from bs4 import BeautifulSoup
-from tools.search_backend import active_backend, canonical_url
+from tools.page_text import meta_refresh_target, raw_source_url, readable_text
+from tools.search_backend import (
+    NotRecorded,
+    SearchUnavailable,
+    active_backend,
+    canonical_url,
+    fetch_unless_none,
+)
 from utils.agent_utils import tool_guard
 
 
@@ -52,8 +61,9 @@ _CHANGELOG_SOURCE = "pypi_metadata"
 _CHANGELOG_PAGE_SOURCE = "changelog_page"
 _WEB_PAGE_SOURCE = "web_page"
 
+PAGE_WINDOW_LINES = 150
 
-# Keys to look for in PyPI project_urls when searching for a changelog.
+
 _CHANGELOG_URL_KEYS = [
     "Changelog",
     "Change log",
@@ -142,7 +152,7 @@ def fetch_changelog(
         }
 
     changelog_content = _cached(
-        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_url_content(changelog_url)
+        _CHANGELOG_PAGE_SOURCE, changelog_url, lambda: _fetch_page_text(changelog_url)
     )
 
     return {
@@ -154,6 +164,41 @@ def fetch_changelog(
         "changelog_content": changelog_content,
         "content_available": changelog_content is not None,
     }
+
+
+_RELEASE_SOURCE = "pypi_release"
+
+
+def fetch_release_docs(package_name: str, version: str) -> dict[str, Any]:
+    """README (`description`) and project links of one release, from PyPI's versioned JSON.
+
+    The unversioned `/pypi/<name>/json` describes the newest release: any-llm-sdk 1.37.0 when
+    the project pins 1.12.1. Raises when PyPI cannot be read, so a failure is never recorded.
+    """
+
+    def fetch() -> dict[str, Any]:
+        response = httpx.get(f"https://pypi.org/pypi/{package_name}/{version}/json", follow_redirects=True, timeout=10.0)
+        response.raise_for_status()
+        info = response.json().get("info") or {}
+        return {
+            "version": info.get("version") or version,
+            "summary": info.get("summary") or "",
+            "description": info.get("description") or "",
+            "description_content_type": info.get("description_content_type") or "",
+            "project_urls": info.get("project_urls") or {},
+        }
+
+    return _cached(_RELEASE_SOURCE, f"{package_name}@{version}", fetch)
+
+
+_NOT_DOCUMENTATION = re.compile(r"issue|bug|tracker|fund|sponsor|donat|chat|discord|slack|twitter|forum", re.IGNORECASE)
+
+
+def release_doc_urls(package_name: str, version: str, project_urls: dict[str, str]) -> list[str]:
+    """The release's PyPI page, then its documentation, home and repository links, without repeats."""
+    links = [url for label, url in project_urls.items() if not _NOT_DOCUMENTATION.search(label)]
+    urls = [f"https://pypi.org/project/{package_name}/{version}/", *links]
+    return list(dict.fromkeys(url for url in urls if isinstance(url, str) and url.startswith("http")))
 
 
 @tool_guard
@@ -173,7 +218,9 @@ def web_search(query: str, max_results: int = 5) -> dict:
         query: Search query string.
         max_results: Maximum number of results to return. Default 5.
 
-    Returns:
+    Returns ``status`` ``success`` (possibly with no results), ``unavailable`` (every engine
+    blocked this host or failed to answer), ``timeout``, ``not_recorded`` (a replay run's
+    snapshot lacks the query) or ``error``:
         {
           "status": "success",
           "results": [
@@ -195,9 +242,13 @@ def web_search(query: str, max_results: int = 5) -> dict:
         )
     except DeadlineExceeded:
         return {
-            "status": "error",
+            "status": "timeout",
             "message": f"Search timed out after {lookup_timeout_seconds():.0f}s; proceed without it.",
         }
+    except SearchUnavailable as e:
+        return {"status": "unavailable", "message": f"No search engine answered: {e}"}
+    except NotRecorded:
+        return {"status": "not_recorded", "message": "This query is not in the recorded snapshot; use another one."}
     except Exception as e:
         return {"status": "error", "message": f"Search failed: {e}"}
 
@@ -207,6 +258,64 @@ def web_search(query: str, max_results: int = 5) -> dict:
         "results": payloads,
         "total": len(payloads),
     }
+
+
+def page_window(text: str, start_line: int = 1) -> dict[str, Any]:
+    """``PAGE_WINDOW_LINES`` lines of ``text`` from ``start_line``; the note names the next one."""
+    lines = text.splitlines(keepends=True)
+    start = min(max(1, start_line), max(1, len(lines)))
+    end = min(len(lines), start + PAGE_WINDOW_LINES - 1)
+    window: dict[str, Any] = {
+        "content": "".join(lines[start - 1:end]),
+        "returned_lines": f"{start}-{end}",
+        "total_lines": len(lines),
+    }
+    if end < len(lines):
+        window["next_start_line"] = end + 1
+        window["note"] = f"Lines {start}-{end} of {len(lines)}. Read on with start_line={end + 1}."
+    return window
+
+
+@dataclass(frozen=True)
+class FetchedPage:
+    url: str
+    body: str
+    content_type: str
+
+
+def _http_get(url: str) -> FetchedPage | None:
+    """GET with a browser fingerprint, which documentation hosts behind bot protection accept."""
+    client = primp.Client(impersonate="random", impersonate_os="random", timeout=20, follow_redirects=True)
+    response = client.get(url)
+    if response.status_code != 200:
+        return None
+    headers = {key.lower(): value for key, value in (response.headers or {}).items()}
+    return FetchedPage(url=str(response.url or url), body=response.text, content_type=headers.get("content-type", ""))
+
+
+MAX_REFRESH_HOPS = 2
+
+
+def _fetch_page_text(url: str, get: Callable[[str], FetchedPage | None] = _http_get) -> str | None:
+    """The page's main text with its code blocks, or the raw file behind a GitHub file page.
+
+    None when it cannot be fetched. A meta-refresh redirect is followed; a body that is not HTML
+    (a raw README, JSON) is returned as it came.
+    """
+    target = raw_source_url(url) or url
+    for _ in range(MAX_REFRESH_HOPS + 1):
+        try:
+            page = call_with_deadline(lambda: get(target), seconds=lookup_timeout_seconds())
+        except Exception:  # noqa: BLE001 - any failure means the page is not available
+            return None
+        if page is None:
+            return None
+        follow = meta_refresh_target(page.body, page.url) if "<meta" in page.body[:20000].lower() else None
+        if not follow or follow == target:
+            break
+        target = follow
+    text = readable_text(page.url, page.body, page.content_type)
+    return text if text.strip() else None
 
 
 @tool_guard
@@ -239,7 +348,6 @@ def _find_changelog_url(project_urls: dict) -> str | None:
     for key in _CHANGELOG_URL_KEYS:
         if key in project_urls:
             return project_urls[key]
-    # Case-insensitive fallback for non-standard key casing
     lower_map = {k.lower(): v for k, v in project_urls.items()}
     for key in _CHANGELOG_URL_KEYS:
         if key.lower() in lower_map:
@@ -248,8 +356,13 @@ def _find_changelog_url(project_urls: dict) -> str | None:
 
 
 def fetch_page_text(url: str) -> str | None:
-    """Plain text of a web page, read through the lookup cache; None when unreachable."""
-    return _cached(_WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_url_content(url))
+    """Main text of a web page with its code blocks, read through the lookup cache; None when unreachable.
+
+    An unreachable page is not recorded, so a later run may read it.
+    """
+    if _config.cache is None:
+        return _fetch_page_text(url)
+    return fetch_unless_none(_config.cache, _WEB_PAGE_SOURCE, canonical_url(url), lambda: _fetch_page_text(url))
 
 
 def _fetch_url_content(url: str) -> str | None:
@@ -272,13 +385,11 @@ def _html_to_text(html: str) -> str:
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
         tag.decompose()
 
-    # Preserve block-level spacing by inserting newlines before block elements
     for tag in soup.find_all(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "br"]):
         tag.insert_before("\n")
 
     text = soup.get_text(separator=" ")
 
-    # Collapse excessive blank lines while keeping paragraph breaks
     lines = [line.strip() for line in text.splitlines()]
     cleaned = "\n".join(line for line in lines if line)
 

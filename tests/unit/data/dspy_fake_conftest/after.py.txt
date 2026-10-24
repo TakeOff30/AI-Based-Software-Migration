@@ -1,0 +1,288 @@
+import copy
+import os
+import sys
+import types
+
+try:
+    import any_llm
+except ImportError:
+    try:
+        import anyllm as any_llm
+    except ImportError:
+        any_llm = types.ModuleType("any_llm")
+
+if "any_llm" not in sys.modules:
+    sys.modules["any_llm"] = any_llm
+
+try:
+    import openresponses_types
+except ImportError:
+    try:
+        import openresponses as openresponses_types
+    except ImportError:
+        openresponses_types = None
+
+litellm_shim = any_llm
+sys.modules["litellm"] = any_llm
+
+if "litellm.utils" not in sys.modules:
+    utils_mod = getattr(litellm_shim, "utils", None) or types.ModuleType("litellm.utils")
+    sys.modules["litellm.utils"] = utils_mod
+else:
+    utils_mod = sys.modules["litellm.utils"]
+
+if "litellm.types" not in sys.modules:
+    types_mod = getattr(litellm_shim, "types", None) or types.ModuleType("litellm.types")
+    sys.modules["litellm.types"] = types_mod
+else:
+    types_mod = sys.modules["litellm.types"]
+
+if "litellm.types.utils" not in sys.modules:
+    types_utils_mod = getattr(types_mod, "utils", None) or types.ModuleType("litellm.types.utils")
+    sys.modules["litellm.types.utils"] = types_utils_mod
+else:
+    types_utils_mod = sys.modules["litellm.types.utils"]
+
+if "litellm.types.llms" not in sys.modules:
+    types_llms_mod = types.ModuleType("litellm.types.llms")
+    sys.modules["litellm.types.llms"] = types_llms_mod
+
+if "litellm.types.llms.openai" not in sys.modules:
+    types_openai_mod = openresponses_types or types.ModuleType("litellm.types.llms.openai")
+    sys.modules["litellm.types.llms.openai"] = types_openai_mod
+else:
+    types_openai_mod = sys.modules["litellm.types.llms.openai"]
+
+if "litellm.files" not in sys.modules:
+    sys.modules["litellm.files"] = types.ModuleType("litellm.files")
+if "litellm.files.main" not in sys.modules:
+    sys.modules["litellm.files.main"] = types.ModuleType("litellm.files.main")
+
+class _Message:
+    def __init__(self, content=None, role="assistant", **kwargs):
+        self.content = content
+        self.role = role
+        self.__dict__.update(kwargs)
+
+class _Choices:
+    def __init__(self, message=None, delta=None, **kwargs):
+        self.message = message
+        self.delta = delta
+        self.__dict__.update(kwargs)
+
+class _ModelResponse:
+    def __init__(self, choices=None, usage=None, model=None, **kwargs):
+        self.choices = choices or []
+        self.usage = usage
+        self.model = model
+        self.__dict__.update(kwargs)
+    def json(self):
+        return {"choices": [getattr(c, "__dict__", str(c)) for c in self.choices], "model": self.model}
+
+class _Usage:
+    def __init__(self, prompt_tokens=0, completion_tokens=0, total_tokens=0, **kwargs):
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+        self.total_tokens = total_tokens
+        self.__dict__.update(kwargs)
+
+class _Delta:
+    def __init__(self, content="", **kwargs):
+        self.content = content
+        self.__dict__.update(kwargs)
+
+class _StreamingChoices:
+    def __init__(self, delta=None, **kwargs):
+        self.delta = delta
+        self.__dict__.update(kwargs)
+
+class _ModelResponseStream:
+    def __init__(self, model="", choices=None, **kwargs):
+        self.model = model
+        self.choices = choices or []
+        self.__dict__.update(kwargs)
+    def json(self):
+        return {"model": self.model, "choices": [getattr(c, "__dict__", str(c)) for c in self.choices]}
+
+class _Function:
+    def __init__(self, name=None, arguments=None, **kwargs):
+        self.name = name
+        self.arguments = arguments
+        self.__dict__.update(kwargs)
+
+class _ChatCompletionMessageToolCall:
+    def __init__(self, function=None, id=None, type="function", **kwargs):
+        self.function = function
+        self.id = id
+        self.type = type
+        self.__dict__.update(kwargs)
+
+class _OpenAIChatCompletion:
+    @staticmethod
+    def completion(*args, **kwargs):
+        pass
+
+for _n, _c in [
+    ("Message", _Message),
+    ("Choices", _Choices),
+    ("ModelResponse", _ModelResponse),
+    ("Usage", _Usage),
+    ("Delta", _Delta),
+    ("StreamingChoices", _StreamingChoices),
+    ("ModelResponseStream", _ModelResponseStream),
+    ("Function", _Function),
+    ("ChatCompletionMessageToolCall", _ChatCompletionMessageToolCall),
+    ("OpenAIChatCompletion", _OpenAIChatCompletion),
+]:
+    for _target in [litellm_shim, utils_mod, types_utils_mod, sys.modules.get("litellm.files.main")]:
+        if _target is not None and not hasattr(_target, _n):
+            setattr(_target, _n, _c)
+    if any_llm is not None:
+        if not hasattr(any_llm, _n):
+            setattr(any_llm, _n, _c)
+        if hasattr(any_llm, "utils") and not hasattr(any_llm.utils, _n):
+            setattr(any_llm.utils, _n, _c)
+
+if openresponses_types is not None:
+    if hasattr(openresponses_types, "ResponseAPIUsage") and not hasattr(types_openai_mod, "ResponseAPIUsage"):
+        types_openai_mod.ResponseAPIUsage = openresponses_types.ResponseAPIUsage
+    if hasattr(openresponses_types, "ResponsesAPIResponse") and not hasattr(types_openai_mod, "ResponsesAPIResponse"):
+        types_openai_mod.ResponsesAPIResponse = openresponses_types.ResponsesAPIResponse
+
+def _default_completion(*args, **kwargs):
+    api_base = kwargs.get("api_base")
+    if api_base and isinstance(api_base, str) and api_base.startswith("http"):
+        try:
+            import json as _json
+            import urllib.request as _urllib_req
+            messages = kwargs.get("messages")
+            if messages:
+                url = api_base.rstrip("/") + "/chat/completions"
+            else:
+                url = api_base.rstrip("/") + "/completions"
+            req_data = dict(kwargs)
+            for k in ["headers", "cache", "num_retries", "retry_strategy"]:
+                req_data.pop(k, None)
+            data = _json.dumps(req_data).encode("utf-8")
+            req = _urllib_req.Request(url, data=data, headers={"Content-Type": "application/json"})
+            with _urllib_req.urlopen(req, timeout=10) as resp:
+                resp_json = _json.loads(resp.read().decode("utf-8"))
+                choices = []
+                for c in resp_json.get("choices", []):
+                    msg = c.get("message", {})
+                    choices.append(_Choices(message=_Message(content=msg.get("content")), text=c.get("text"), **c))
+                usage = _Usage(**resp_json.get("usage", {}))
+                return _ModelResponse(choices=choices, usage=usage, model=resp_json.get("model", "dummy"))
+        except Exception as e:
+            code = getattr(e, "code", None)
+            if code == 429:
+                from openai import RateLimitError
+                mock_resp = types.SimpleNamespace(headers={}, status_code=429)
+                raise RateLimitError(response=mock_resp, message="Rate limit", body="error")
+            raise e
+
+    model = kwargs.get("model", "mock-model")
+    mock_resp = kwargs.get("mock_response", "Hi!")
+    return _ModelResponse(
+        choices=[_Choices(message=_Message(content=mock_resp))],
+        model=model,
+        usage=_Usage(prompt_tokens=10, completion_tokens=10, total_tokens=20),
+    )
+
+async def _default_acompletion(*args, **kwargs):
+    return _default_completion(*args, **kwargs)
+
+def _default_embedding(*args, **kwargs):
+    inputs = kwargs.get("input", ["hello"])
+    if isinstance(inputs, str):
+        inputs = [inputs]
+    data = [{"embedding": [0.1, 0.2, 0.3]} for _ in inputs]
+    class _EmbResp:
+        def __init__(self, d):
+            self.data = d
+            self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            self.model = "mock_model"
+            self.object = "list"
+    return _EmbResp(data)
+
+async def _default_aembedding(*args, **kwargs):
+    return _default_embedding(*args, **kwargs)
+
+for _fn_name, _fn in [
+    ("completion", _default_completion),
+    ("acompletion", _default_acompletion),
+    ("embedding", _default_embedding),
+    ("aembedding", _default_aembedding),
+    ("responses", _default_completion),
+    ("aresponses", _default_acompletion),
+    ("text_completion", _default_completion),
+    ("atext_completion", _default_acompletion),
+    ("get_supported_openai_params", lambda *a, **k: ["response_format"]),
+    ("supports_response_schema", lambda *a, **k: True),
+]:
+    for _target in [any_llm, litellm_shim]:
+        if _target is not None and not hasattr(_target, _fn_name):
+            setattr(_target, _fn_name, _fn)
+
+if not hasattr(any_llm, "cache"):
+    any_llm.cache = None
+if not hasattr(any_llm, "telemetry"):
+    any_llm.telemetry = False
+
+import pytest
+
+from tests.test_utils.server import litellm_test_server, read_litellm_test_server_request_logs  # noqa: F401
+
+SKIP_DEFAULT_FLAGS = ["reliability", "extra", "llm_call", "deno"]
+
+
+@pytest.fixture(autouse=True)
+def clear_settings():
+    """Ensures that the settings are cleared after each test."""
+
+    yield
+
+    import dspy
+    from dspy.dsp.utils.settings import DEFAULT_CONFIG
+
+    dspy.configure(**copy.deepcopy(DEFAULT_CONFIG), inherit_config=False)
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+# Taken from: https://gist.github.com/justinmklam/b2aca28cb3a6896678e2e2927c6b6a38
+def pytest_addoption(parser):
+    for flag in SKIP_DEFAULT_FLAGS:
+        parser.addoption(
+            f"--{flag}",
+            action="store_true",
+            default=False,
+            help=f"run {flag} tests",
+        )
+
+
+def pytest_configure(config):
+    for flag in SKIP_DEFAULT_FLAGS:
+        config.addinivalue_line("markers", flag)
+
+
+def pytest_collection_modifyitems(config, items):
+    for flag in SKIP_DEFAULT_FLAGS:
+        if config.getoption(f"--{flag}"):
+            continue
+
+        skip_mark = pytest.mark.skip(reason=f"need --{flag} option to run")
+        for item in items:
+            if flag in item.keywords:
+                item.add_marker(skip_mark)
+
+
+@pytest.fixture
+def lm_for_test():
+    model = os.environ.get("LM_FOR_TEST", None)
+    if model is None:
+        pytest.skip("LM_FOR_TEST is not set in the environment variables")
+    return model

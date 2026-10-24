@@ -1,6 +1,7 @@
 from pathlib import Path
 import shutil
 from utils.agent_utils import tool_guard
+from utils.source_paths import is_git_path, is_test_path
 
 
 @tool_guard
@@ -15,8 +16,7 @@ def write_file(
 
     This tool enforces two safety guards:
     1. It will refuse to write to any path inside the source repository.
-    2. It will refuse to write to any file whose name matches test_*.py
-       or *_test.py patterns.
+    2. It will refuse to write to any test file (``utils.source_paths.is_test_path``) or inside ``.git``.
 
     Always pass the full absolute path to file_path. Use read_file first
     to verify the current content before overwriting.
@@ -51,8 +51,10 @@ def write_file(
     except ValueError:
         pass
         
-    name = path.name
-    if name.startswith("test_") or name.endswith("_test.py"):
+    if is_git_path(path):
+        return {"status": "error", "message": f"Refused to write {file_path}: .git is never written."}
+
+    if is_test_path(path):
         return {
             "status": "error",
             "message": (
@@ -119,7 +121,10 @@ def copy_file(
     if not src.exists():
         return {"status": "error", "message": f"Source file not found: {source_path}"}
     
-    if dst.name.startswith("test_") or dst.name.endswith("_test.py"):
+    if is_git_path(dst):
+        return {"status": "error", "message": f"Refused to copy to {destination_path}: .git is never written."}
+
+    if is_test_path(dst):
         return {
             "status": "error",
             "message": f"Refused to copy to test file destination: {destination_path}",

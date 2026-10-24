@@ -13,17 +13,15 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from models import CodeOccurrence
-from utils.source_paths import is_production_source_file
+from utils.source_paths import is_production_source_file, is_test_source_file
 
 logger = logging.getLogger(__name__)
 
 _PIPELINE_TOML = Path(__file__).resolve().parent.parent / "pipeline.toml"
 
 
-#: PyPI distribution name -> importable module root, for the cases where they differ.
-#: Keys are canonical (see `_canonical_distribution`); without them CodeQL matches
-#: nothing and the retriever silently reports zero occurrences.
 IMPORT_NAME_OVERRIDES: dict[str, str] = {
+    "any-llm-sdk": "any_llm",
     "attrs": "attr",
     "ax-platform": "ax",
     "beautifulsoup4": "bs4",
@@ -36,6 +34,7 @@ IMPORT_NAME_OVERRIDES: dict[str, str] = {
     "protobuf": "google.protobuf",
     "pycryptodome": "Crypto",
     "pyjwt": "jwt",
+    "pyopenssl": "OpenSSL",
     "pyspellchecker": "spellchecker",
     "python-dateutil": "dateutil",
     "python-docx": "docx",
@@ -53,8 +52,6 @@ class CodeRetrievalLimits:
 
     context_lines: int = 3
 
-    # Safety bounds for pathological repos. The migrator prompt aggregates rows per
-    # (file, member), so prompt size no longer depends on the row count directly.
     max_occurrences_per_file: int = 100
     max_occurrences: int = 1500
 
@@ -95,13 +92,22 @@ def _canonical_distribution(distribution: str) -> str:
     return distribution.strip().lower().replace("_", "-").replace(".", "-")
 
 
+def naive_import_name(distribution: str) -> str:
+    """The import name a reader guesses from the distribution name: `any-llm-sdk` -> `any_llm_sdk`."""
+    return _canonical_distribution(distribution).replace("-", "_")
+
+
 def import_name_for(distribution: str) -> str:
     """Module root to feed `API::moduleImport` for a PyPI distribution name."""
-    canonical = _canonical_distribution(distribution)
-    override = IMPORT_NAME_OVERRIDES.get(canonical)
-    if override:
-        return override
-    return canonical.replace("-", "_")
+    return IMPORT_NAME_OVERRIDES.get(_canonical_distribution(distribution)) or naive_import_name(distribution)
+
+
+_DISTRIBUTION_FOR_IMPORT = {module: distribution for distribution, module in IMPORT_NAME_OVERRIDES.items()}
+
+
+def distribution_for(import_root: str) -> str:
+    """PyPI distribution (canonical form) that provides a top-level module; inverse of `import_name_for`."""
+    return _DISTRIBUTION_FOR_IMPORT.get(import_root) or _canonical_distribution(import_root)
 
 
 _RE_API_PATH_STEP = re.compile(r'(?:moduleImport|getMember)\("([^"]*)"\)')
@@ -117,6 +123,34 @@ def dotted_api_path(codeql_path: str | None) -> str | None:
         return None
     parts = _RE_API_PATH_STEP.findall(codeql_path)
     return ".".join(parts) if parts else None
+
+
+class PrefixSelector:
+    """Turns `scan_prefixes` into CodeQL query roots and matches each row to its entry.
+
+    Python queries start at an import root, so a dotted entry such as `OpenSSL.crypto`
+    queries `OpenSSL` and keeps only rows whose API path lies under `OpenSSL.crypto`;
+    `OpenSSL.SSL` is left out. Java prefixes are package prefixes the query matches
+    directly, so every row belongs to the entry it was queried for.
+    """
+
+    def __init__(self, prefixes: Iterable[str], ecosystem: str) -> None:
+        self._entries = list(prefixes)
+        self._by_api_path = ecosystem == "pypi"
+        roots = [entry.split(".")[0] for entry in self._entries] if self._by_api_path else self._entries
+        self.query_roots = list(dict.fromkeys(roots))
+
+    def match(self, row: Mapping[str, str], root: str) -> str | None:
+        """The entry `row` (queried under `root`) belongs to, or None to drop it."""
+        if not self._by_api_path:
+            return root
+        path = dotted_api_path(row.get("apiPath")) or root
+        for entry in self._entries:
+            if entry == root and "." not in entry:
+                return entry
+            if path == entry or path.startswith(entry + "."):
+                return entry
+        return None
 
 
 def is_production_python_file(path: Path) -> bool:
@@ -141,8 +175,13 @@ def occurrence_from_row(
     limits: CodeRetrievalLimits,
     file_cache: dict[Path, list[str] | None],
     ecosystem: str = "pypi",
+    include_tests: bool = False,
 ) -> CodeOccurrence | None:
-    """Map one CodeQL row to a `CodeOccurrence`, or `None` if it is not migratable."""
+    """Map one CodeQL row to a `CodeOccurrence`, or `None` if it is not migratable.
+
+    Rows in test source files are kept only with `include_tests`; the caller
+    separates them from production rows.
+    """
     raw_path = row.get("filePath")
     if not raw_path:
         return None
@@ -153,7 +192,10 @@ def occurrence_from_row(
     except ValueError:
         return None
 
-    if not is_production_source_file(relative, ecosystem):
+    if not (
+        is_production_source_file(relative, ecosystem)
+        or (include_tests and is_test_source_file(relative, ecosystem))
+    ):
         return None
 
     try:
@@ -220,8 +262,6 @@ def dedupe_and_cap(
         key=lambda o: (o.file_path, o.line_start, o.api_call),
     )
 
-    # Both caps pick round-robin so that a rare member deep in a file, or a file
-    # late in path order, survives ahead of the thirteenth use of a common one.
     per_file_kept = [
         _round_robin(_group_by(rows, key=lambda o: o.api_call), limits.max_occurrences_per_file)
         for rows in _group_by(ordered, key=lambda o: o.file_path)

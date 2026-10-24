@@ -1,8 +1,8 @@
 """Record/replay of the web-search agent's lookups, for reproducible benchmark runs.
 
 `WEB_SEARCH_CACHE_MODE=record` keeps every search result, page and changelog the agent
-read under `WEB_SEARCH_CACHE_DIR`; `replay` serves only those and turns anything else into
-a tool error, so a replayed run sees the same web and never reaches the network.
+read under `WEB_SEARCH_CACHE_DIR`; `replay` serves only those and answers anything else with
+status `not_recorded`, so a replayed run sees the same web and never reaches the network.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ def configure_web_research_from_env() -> SnapshotMode:
         snapshot_id=SNAPSHOT_ID,
         mode=mode,
     )
-    # In replay the store answers from disk or raises, so the live backend is never called.
     set_search_backend(RecordedSearchBackend(LiveDDGSBackend(), store))
     knowledge.configure(cache=store)
     return mode

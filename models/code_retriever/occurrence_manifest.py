@@ -3,10 +3,13 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .code_occurence import CodeOccurrence
+from .test_companion import TestCompanion
 
 
 class OccurrenceManifest(BaseModel):
     occurrences: list[CodeOccurrence]
+    test_occurrences: list[CodeOccurrence] = Field(default_factory=list)
+    test_companions: list[TestCompanion] = Field(default_factory=list)
     search_summary: str
     empty: bool
     coverage: Literal["complete", "partial"] = "partial"

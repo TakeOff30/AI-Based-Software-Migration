@@ -1,0 +1,73 @@
+"""The trace handler attributes calls to the agent that made them and captures token usage."""
+
+from pathlib import Path
+from uuid import uuid4
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
+
+from evaluation.case_study.trace import TraceCallbackHandler, TraceRecorder
+
+
+def _llm_result(tokens_in=100, tokens_out=20, cached=40, reasoning=5, model="m-2026-01") -> LLMResult:
+    message = AIMessage(
+        content="patched",
+        usage_metadata={
+            "input_tokens": tokens_in,
+            "output_tokens": tokens_out,
+            "total_tokens": tokens_in + tokens_out,
+            "input_token_details": {"cache_read": cached},
+            "output_token_details": {"reasoning": reasoning},
+        },
+        response_metadata={"model_name": model},
+    )
+    return LLMResult(generations=[[ChatGeneration(message=message)]])
+
+
+def _handler(tmp_path: Path) -> tuple[TraceCallbackHandler, TraceRecorder]:
+    recorder = TraceRecorder(tmp_path / "run", run_id="r1")
+    return TraceCallbackHandler(recorder), recorder
+
+
+def test_llm_call_is_attributed_to_its_agent_and_fixer_round(tmp_path: Path) -> None:
+    handler, recorder = _handler(tmp_path)
+    graph, node, fixer_tool, llm = (uuid4() for _ in range(4))
+
+    handler.on_chain_start({}, {}, run_id=graph, parent_run_id=None, name="LangGraph")
+    handler.on_chain_start({}, {}, run_id=node, parent_run_id=graph, name="deep_orchestrator",
+                           metadata={"langgraph_node": "deep_orchestrator", "langgraph_step": 2})
+    handler.on_tool_start({"name": "run_fixer"}, "{}", run_id=fixer_tool, parent_run_id=None, name="run_fixer",
+                          metadata={"lc_agent_name": "migration_orchestrator"})
+    handler.on_chat_model_start({}, [[HumanMessage(content="key=secret123 migrate this")]],
+                                run_id=llm, parent_run_id=None, metadata={"lc_agent_name": "fixer-agent"})
+    handler.on_llm_end(_llm_result(), run_id=llm)
+    handler.on_tool_end("{}", run_id=fixer_tool)
+    handler.on_chain_end({}, run_id=node)
+
+    records = recorder.records()
+    call = next(r for r in records if r["kind"] == "llm_call")
+    tool = next(r for r in records if r["kind"] == "tool_call")
+    spans = [r for r in records if r["kind"] == "node_span"]
+
+    assert (call["node"], call["iteration"]) == ("fixer-agent", 1)
+    assert (tool["node"], tool["tool_name"], tool["iteration"]) == ("migration_orchestrator", "run_fixer", 1)
+    assert call["served_model"] == "m-2026-01"
+    assert (call["tokens_in"], call["tokens_out"], call["tokens_cached"], call["tokens_reasoning"]) == (100, 20, 40, 5)
+    assert call["run_id"] == "r1" and call["ok"] is True and call["latency_ms"] >= 0
+    assert len(spans) == 1 and spans[0]["node"] == "deep_orchestrator" and spans[0]["step"] == 2
+
+    text = (tmp_path / "run" / "messages" / f"{llm}.json").read_text()
+    assert "secret123" not in text and "<redacted>" in text and "patched" in text
+
+
+def test_iteration_counts_each_run_fixer_call(tmp_path: Path) -> None:
+    handler, recorder = _handler(tmp_path)
+
+    for name in ("run_code_reviewer", "run_fixer", "run_patch_reviewer", "run_fixer"):
+        tool = uuid4()
+        handler.on_tool_start({"name": name}, "{}", run_id=tool, parent_run_id=None, name=name)
+        handler.on_tool_end("content", run_id=tool)
+
+    tools = [r for r in recorder.records() if r["kind"] == "tool_call"]
+    assert [t["iteration"] for t in tools] == [0, 1, 1, 2]
+    assert tools[0]["output_chars"] == 7

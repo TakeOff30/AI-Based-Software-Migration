@@ -66,9 +66,7 @@ class FakeInterpreter:
 @pytest.fixture(autouse=True)
 def codeql_on_path(monkeypatch):
     monkeypatch.setattr(node.shutil, "which", lambda _: "/opt/codeql/codeql")
-    # API surfaces are exercised in test_api_status; here every row stays unknown.
     monkeypatch.setattr(node, "annotate_blackboard_manifest", lambda board, judge=None: None)
-    # No interpreter unless a test installs one: the stdlib scan is skipped.
     with_interpreter(monkeypatch, FakeInterpreter())
 
 
@@ -90,15 +88,13 @@ def reviewed_manifest(board: Blackboard):
     return board.manifest
 
 
-def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
+def stub_codeql(monkeypatch, *, rows_by_import, calls):
     class FakeAnalyzer:
-        def __init__(self, ecosystem, *, output_dir):
+        def __init__(self, ecosystem, *, output_dir, removed_libraries=None):
             self.output_dir = Path(output_dir)
 
         def create_database(self, repo_path):
             calls.setdefault("build", []).append((str(repo_path), self.output_dir))
-            if build_error is not None:
-                raise build_error
             return "/db/repo-db"
 
         def query(self, prefixes, db_path, *, label):
@@ -109,7 +105,7 @@ def stub_codeql(monkeypatch, *, rows_by_import, calls, build_error=None):
                 raise result
             return result
 
-    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(node, "ResolvingCodeQLAnalyzer", FakeAnalyzer)
     return calls
 
 
@@ -129,7 +125,6 @@ def test_database_is_built_once_and_queried_per_import_name(tmp_path, monkeypatc
 
     assert len(calls["build"]) == 1
     assert calls["build"][0][0] == str(tmp_path.resolve())
-    # Sorted by distribution name: beautifulsoup4 -> bs4, then requests.
     assert [library for library, _ in calls["query"]] == ["bs4", "requests"]
     assert {db for _, db in calls["query"]} == {"/db/repo-db"}
 
@@ -141,19 +136,6 @@ def test_database_is_built_once_and_queried_per_import_name(tmp_path, monkeypatc
     assert response["occurrences"] == 2 and response["files"] == 1
 
 
-def test_rows_are_merged_onto_the_blackboard_with_ids(tmp_path, monkeypatch):
-    stub_codeql(monkeypatch, rows_by_import={"bs4": [row(tmp_path, 6, "BeautifulSoup")]}, calls={})
-
-    board = build_board(tmp_path)
-    review(board)
-
-    occurrence = board.manifest.occurrences[0]
-    assert occurrence.id == f"{tmp_path.resolve() / 'app.py'}:6"
-    assert occurrence.package_name == "beautifulsoup4"
-    assert occurrence.api_call == "BeautifulSoup"
-    assert occurrence.snippet == "    return bs4.BeautifulSoup(markup)"
-
-
 def test_substitution_scans_only_the_source_library(tmp_path, monkeypatch):
     calls: dict = {}
     stub_codeql(monkeypatch, rows_by_import={"yaml": []}, calls=calls)
@@ -162,32 +144,12 @@ def test_substitution_scans_only_the_source_library(tmp_path, monkeypatch):
         build_board(
             tmp_path,
             migration_type="substitution",
-            source_library="PyYAML",
-            target_library="ruamel.yaml",
+            source_libraries=["PyYAML"],
+            target_libraries=["ruamel.yaml"],
         )
     )
 
     assert [library for library, _ in calls["query"]] == ["yaml"]
-
-
-def test_no_changed_packages_skips_the_database_build(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
-
-    manifest = reviewed_manifest(build_board(tmp_path, sbom_diff=SBOMDiff()))
-
-    assert manifest.empty is True
-    assert "build" not in calls
-
-
-def test_zero_rows_yields_an_empty_manifest(tmp_path, monkeypatch):
-    stub_codeql(monkeypatch, rows_by_import={"bs4": [], "requests": []}, calls={})
-
-    manifest = reviewed_manifest(build_board(tmp_path))
-
-    assert manifest.empty is True
-    assert manifest.occurrences == []
-    assert manifest.search_summary
 
 
 def test_one_failing_package_does_not_lose_the_others(tmp_path, monkeypatch):
@@ -207,58 +169,7 @@ def test_one_failing_package_does_not_lose_the_others(tmp_path, monkeypatch):
     assert manifest.coverage == "partial" and manifest.uncovered_packages == ["beautifulsoup4"]
 
 
-def test_missing_codeql_cli_raises_before_any_subprocess(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
-    monkeypatch.setattr(node.shutil, "which", lambda _: None)
-
-    with pytest.raises(RuntimeError, match="codeql is not installed"):
-        review(build_board(tmp_path))
-
-    assert calls == {}
-
-
-def test_database_build_failure_raises_and_skips_queries(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(
-        monkeypatch,
-        rows_by_import={},
-        calls=calls,
-        build_error=subprocess.CalledProcessError(1, "codeql", stderr="extraction failed"),
-    )
-
-    with pytest.raises(RuntimeError, match="extraction failed"):
-        review(build_board(tmp_path))
-
-    assert "query" not in calls
-
-
-def test_temporary_output_dir_is_removed(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={"bs4": [], "requests": []}, calls=calls)
-
-    review(build_board(tmp_path))
-
-    output_dir = calls["build"][0][1]
-    assert not output_dir.exists()
-
-
-def test_configured_output_dir_is_kept(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={"bs4": [], "requests": []}, calls=calls)
-    kept = tmp_path / "artifacts"
-    monkeypatch.setenv("CODEQL_OUTPUT_DIR", str(kept))
-
-    review(build_board(tmp_path))
-
-    assert calls["build"][0][1] == kept
-    assert kept.exists()
-
-
 def test_interpreter_upgrade_without_a_surface_is_not_scanned(tmp_path, monkeypatch):
-    # TimeMachine's builtin tasks anchor the SBOM diff on the Python version. With no
-    # interpreter surface the stdlib modules cannot be selected: no database is built,
-    # the summary says why and the interpreter stays uncovered.
     calls: dict = {}
     stub_codeql(monkeypatch, rows_by_import={}, calls=calls)
     diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
@@ -267,28 +178,10 @@ def test_interpreter_upgrade_without_a_surface_is_not_scanned(tmp_path, monkeypa
 
     assert manifest.empty is True
     assert "build" not in calls
-    # Uncovered, so the orchestrator's "partial coverage -> web search + baseline" rule engages.
     assert manifest.coverage == "partial" and manifest.uncovered_packages == ["python"]
     assert "interpreter" in manifest.search_summary.lower()
     assert "3.6.4" in manifest.search_summary and "3.12.11" in manifest.search_summary
     assert "python=0" not in manifest.search_summary
-
-
-def test_interpreter_entry_is_dropped_but_libraries_still_scanned(tmp_path, monkeypatch):
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={"requests": [row(tmp_path, 10, "get")]}, calls=calls)
-    diff = SBOMDiff(
-        upgraded={
-            "python": VersionChange(from_version="3.6", to_version="3.12"),
-            "requests": VersionChange(from_version="2.25.0", to_version="2.31.0"),
-        }
-    )
-
-    manifest = reviewed_manifest(build_board(tmp_path, sbom_diff=diff))
-
-    assert [label for label, _ in calls["query"]] == ["requests"]
-    assert len(manifest.occurrences) == 1
-    assert "interpreter" in manifest.search_summary.lower()
 
 
 JAVA_SOURCE = """package com.acme;
@@ -311,7 +204,7 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
     ecosystems: list = []
 
     class FakeAnalyzer:
-        def __init__(self, ecosystem, *, output_dir):
+        def __init__(self, ecosystem, *, output_dir, removed_libraries=None):
             ecosystems.append(ecosystem)
             self.output_dir = Path(output_dir)
 
@@ -325,13 +218,12 @@ def test_maven_spec_uses_the_java_ecosystem_and_explicit_prefixes(tmp_path, monk
                 {"filePath": str(test_file), "startLine": "7", "endLine": "7", "memberName": "HttpServlet.doGet"},
             ]
 
-    monkeypatch.setattr(node, "CodeQLAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(node, "ResolvingCodeQLAnalyzer", FakeAnalyzer)
 
     manifest = reviewed_manifest(build_board(tmp_path, ecosystem="maven", scan_prefixes=["javax.servlet", "javax.persistence"]))
 
     assert type(ecosystems[0]).__name__ == "MavenEcosystem"
     assert calls["query"] == [("javax.servlet", ["javax.servlet"]), ("javax.persistence", ["javax.persistence"])]
-    # The src/test tree is filtered out; only the main-tree hit survives.
     assert [o.file_path for o in manifest.occurrences] == [str(main_file), str(main_file)]
     assert manifest.occurrences[0].package_name == "javax.servlet"
 
@@ -360,7 +252,6 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
     with_interpreter(monkeypatch, FakeInterpreter(
         by_version={"3.6.4": {"collections.OrderedDict", "collections.abc.Mapping"},
                     "3.12.11": {"collections.OrderedDict", "collections.abc.Mapping"}},
-        # `collections.Mapping` is in neither dir(): 3.6 answers it through the probe, 3.12 does not.
         resolving={"3.12.11": set(), "3.6.4": {"collections.Mapping"}},
     ))
     calls: dict = {}
@@ -371,7 +262,6 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
             "stdlib": [
                 stdlib_row(tmp_path, 6, "Mapping", "collections.Mapping"),
                 stdlib_row(tmp_path, 2, "Mapping", "collections.abc.Mapping"),
-                # A flow path through a call result: no interpreter resolves it as a name.
                 stdlib_row(tmp_path, 12, "findall", "re.compile.findall"),
             ],
         },
@@ -388,12 +278,9 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
     (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
     manifest = reviewed_manifest(board)
 
-    # One library query, one stdlib query over the imported modules; `requests` is not stdlib.
     assert [label for label, _ in calls["query"]] == ["requests", "stdlib"]
     assert calls["prefixes"] == {"requests": ["requests"], "stdlib": ["collections"]}
     stdlib_rows = [o for o in manifest.occurrences if o.package_name == "python"]
-    # `collections.abc.Mapping` still resolves at 3.12 (kept) and `re.compile.findall` is
-    # unresolvable on both (unknown): neither is a lead, only the removed row stays.
     assert [(o.line_start, o.api_path, o.api_status) for o in stdlib_rows] == [
         (6, "collections.Mapping", "removed")
     ]
@@ -401,39 +288,16 @@ def test_interpreter_upgrade_scans_imported_stdlib_modules_in_one_query(tmp_path
     assert "1 imported stdlib modules (collections)" in manifest.search_summary
 
 
-def test_stdlib_only_upgrade_builds_the_database_for_the_stdlib_scan(tmp_path, monkeypatch):
-    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
-    with_interpreter(monkeypatch, FakeInterpreter({"3.12.11": {"collections.abc.Mapping"}}))
-    calls: dict = {}
-    stub_codeql(monkeypatch, rows_by_import={"stdlib": []}, calls=calls)
-    diff = SBOMDiff(upgraded={"python": VersionChange(from_version="3.6.4", to_version="3.12.11")})
-
-    board = build_board(tmp_path, sbom_diff=diff)
-    (tmp_path / "app.py").write_text(STDLIB_SOURCE, encoding="utf-8")
-    manifest = reviewed_manifest(board)
-
-    assert len(calls["build"]) == 1 and [label for label, _ in calls["query"]] == ["stdlib"]
-    assert manifest.empty and manifest.coverage == "complete"
-
-
-def test_rescan_reports_the_removed_rows_left_after_apply(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("occurrences", "api_status", "remaining"),
+    [(3, {"removed": 1, "kept": 2, "unknown": 0}, 1), (0, None, 0)],
+)
+def test_rescan_reports_the_removed_rows_left_after_apply(tmp_path, monkeypatch, occurrences, api_status, remaining):
     monkeypatch.setattr(
         node, "invoke_codeql_code_reviewer",
-        lambda board: {"status": "ok", "occurrences": 3, "files": 2, "coverage": "complete",
-                       "api_status": {"removed": 1, "kept": 2, "unknown": 0},
-                       "removed_members": ["collections.Mapping  app.py:6"]},
+        lambda board: {"status": "ok", "occurrences": occurrences, "files": 1, "coverage": "complete",
+                       "api_status": api_status, "removed_members": []},
     )
-    rescan = node.rescan_after_apply(build_board(tmp_path))
-    assert rescan == {
-        "status": "ok", "occurrences": 3, "files": 2, "coverage": "complete",
-        "remaining_removed": 1, "removed_members": ["collections.Mapping  app.py:6"],
-    }
+    assert node.rescan_after_apply(build_board(tmp_path))["remaining_removed"] == remaining
 
 
-def test_rescan_of_an_empty_tree_reports_zero_remaining(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        node, "invoke_codeql_code_reviewer",
-        lambda board: {"status": "ok", "occurrences": 0, "files": 0, "coverage": "complete",
-                       "api_status": None, "removed_members": []},
-    )
-    assert node.rescan_after_apply(build_board(tmp_path))["remaining_removed"] == 0

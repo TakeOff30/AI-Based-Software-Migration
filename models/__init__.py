@@ -8,6 +8,7 @@ from .input_layer import (
 from .code_retriever import (
     CodeOccurrence,
     OccurrenceManifest,
+    TestCompanion,
 )
 from .migration_executor import (
     PatchResult,
@@ -21,7 +22,7 @@ from .patching import (
     ProposedPatchBatch,
 )
 from .testing import TestFailure, TestRunSnapshot
-from .blackboard import Blackboard
+from .blackboard import Blackboard, RoundProgress
 from .outcome import MigrationOutcome
 from .pipeline_outcome import PipelineOutcome
 
@@ -33,6 +34,7 @@ __all__ = [
     "MigrationSpec",
     "CodeOccurrence",
     "OccurrenceManifest",
+    "TestCompanion",
     "PatchResult",
     "ExecutionReport",
     "TestFailure",
@@ -44,6 +46,7 @@ __all__ = [
     "PatchReviewItem",
     "TestRunSnapshot",
     "Blackboard",
+    "RoundProgress",
     "MigrationOutcome",
     "PipelineOutcome",
 ]

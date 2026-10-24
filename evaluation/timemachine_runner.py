@@ -30,10 +30,7 @@ from utils.llm_config import load_llm_settings
 
 TASKS_JSONL = Path(__file__).parent / "data" / "timemachine-bench-verified.jsonl"
 WORKSPACE_DIR = Path("workspace/repos")
-#: Override so two benchmark variants can run side by side without sharing clones.
 WORKSPACE_DIR_ENV = "BENCH_WORKSPACE_DIR"
-#: Label for this run: names the Docker tags and the results file, so two
-#: configurations (say a prompt ablation) can run at once without colliding.
 VARIANT_ENV = "BENCH_VARIANT"
 DEFAULT_VARIANT = "orchestrator"
 RESULTS_DIR = Path("evaluation/results")
@@ -126,7 +123,6 @@ def _build_docker_image(task: dict, target_path: Path, variant: str) -> tuple[st
     return image_tag, workdir
 
 
-#: Same per-run limit as the single-agent baseline's test container.
 VERIFICATION_TIMEOUT_SECONDS = 600
 
 
@@ -187,7 +183,7 @@ def _capture_agent_diff(target_path: Path) -> str:
 
 
 def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
-                          image_tag: str, workdir: str) -> MigrationSpec:
+                          image_tag: str, workdir: str, *, agent_migrates_tests: bool = False) -> MigrationSpec:
     mount_source = _host_bind_mount_path(target_path)
     test_command = (
         f"docker run --rm "
@@ -203,6 +199,7 @@ def _build_migration_spec(task: dict, source_path: Path, target_path: Path,
         target_repo_path=target_path.resolve(),
         test_command=test_command,
         python_version=DEFAULT_PYTHON_VERSION,
+        test_edit_policy="harness_only" if agent_migrates_tests else "forbid",
     )
 
 
@@ -233,7 +230,6 @@ def _relative_occurrences(manifest, target_path: Path) -> list[dict]:
     return rows
 
 
-#: Margin after the advertised reset before the first request goes out.
 _QUOTA_RESET_MARGIN_SECONDS = 120
 
 
@@ -241,7 +237,7 @@ def _wait_for_daily_quota(reset_epoch: float, *, now=time.time, sleep=time.sleep
     """Block until OpenRouter's daily free-tier quota is back; the task is then retried."""
     delay = max(0.0, reset_epoch - now()) + _QUOTA_RESET_MARGIN_SECONDS
     resume_at = datetime.fromtimestamp(now() + delay).strftime("%Y-%m-%d %H:%M:%S")
-    print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).")
+    print(f"  Daily free-tier quota exhausted; waiting {delay / 60:.0f} min (until {resume_at}).", flush=True)
     sleep(delay)
 
 
@@ -257,14 +253,23 @@ def _cleanup_task_worktrees(source_path: Path | None, target_path: Path | None) 
             print(f"  WARN: could not remove {path}: {exc}")
 
 
+def select_tasks(tasks: list[dict], *, agent_migrates_tests: bool) -> list[dict]:
+    """In agent-migrates-tests mode only tasks whose test suite needs migrating are run."""
+    if not agent_migrates_tests:
+        return tasks
+    return [task for task in tasks if (task.get("test_patch") or "").strip()]
+
+
 def run_benchmark(
     limit: int | None = None,
     results_jsonl: Path | None = None,
     tasks_jsonl: Path = TASKS_JSONL,
+    *,
+    agent_migrates_tests: bool = False,
 ) -> None:
+    """Run the tasks; with ``agent_migrates_tests`` the benchmark's ``test_patch`` is left out and the
+    migrator migrates the test harness itself under ``test_edit_policy = "harness_only"``."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    # Validate the LLM settings once here; otherwise a bad MODEL, key or routing
-    # would surface inside every task's child process as a campaign of error rows.
     model = load_llm_settings().model
     variant = _variant()
     workspace_dir = _workspace_dir()
@@ -276,7 +281,7 @@ def run_benchmark(
         results_path = results_jsonl.expanduser().resolve()
         results_path.parent.mkdir(parents=True, exist_ok=True)
 
-    tasks = task_loader.load_tasks(tasks_jsonl, limit=limit)
+    tasks = select_tasks(task_loader.load_tasks(tasks_jsonl), agent_migrates_tests=agent_migrates_tests)[:limit]
     completed = load_completed_repo_names(results_path)
     print(f"Results file: {results_path}")
     print(f"Pipeline: deep-agents orchestrator ({variant}); workspace: {workspace_dir}")
@@ -292,9 +297,8 @@ def run_benchmark(
 
             print(f"[RUN] {repo_name}")
             try:
-                result = _run_task(task, model, variant, workspace_dir)
+                result = _run_task(task, model, variant, workspace_dir, agent_migrates_tests)
             except CreditsExhausted:
-                # No row is written, so rerunning the same command resumes at this task.
                 print(f"CREDITS EXHAUSTED at {repo_name}, stopping")
                 raise SystemExit(3)
             results_file.write(json.dumps(result) + "\n")
@@ -316,10 +320,10 @@ class CreditsExhausted(RuntimeError):
 
 
 def _run_task(task: dict, model: str, variant: str,
-              workspace_dir: Path) -> dict:
+              workspace_dir: Path, agent_migrates_tests: bool = False) -> dict:
     """Run one task to a result row, waiting out a daily quota exhaustion instead of recording it."""
     while True:
-        result = _attempt_task(task, model, variant, workspace_dir)
+        result = _attempt_task(task, model, variant, workspace_dir, agent_migrates_tests)
         if is_credit_exhausted(f"{result.get('error') or ''} {result.get('abort_reason') or ''}"):
             raise CreditsExhausted(task["repo_name"])
         reset_epoch = daily_quota_reset_epoch(result.get("error") or "")
@@ -348,7 +352,7 @@ def _apply_outcome_to_result(result: dict, outcome: MigrationOutcome | None) -> 
 
 
 def _attempt_task(task: dict, model: str, variant: str,
-                  workspace_dir: Path) -> dict:
+                  workspace_dir: Path, agent_migrates_tests: bool = False) -> dict:
     repo_name = task["repo_name"]
     result = {
         "repo_name": repo_name,
@@ -357,6 +361,7 @@ def _attempt_task(task: dict, model: str, variant: str,
         "variant": variant,
         "difficulty": task.get("difficulty"),
         "related_modules": task.get("related_modules"),
+        "agent_migrates_tests": agent_migrates_tests,
         "migration_succeeded": False,
         "infra_ok": False,
         "timed_out": False,
@@ -368,11 +373,14 @@ def _attempt_task(task: dict, model: str, variant: str,
     source_path: Path | None = None
     target_path: Path | None = None
     try:
-        source_path, target_path = task_loader.prepare_task_repo(task, workspace_dir)
+        source_path, target_path = task_loader.prepare_task_repo(
+            task, workspace_dir, apply_test_patch=not agent_migrates_tests
+        )
         _commit_baseline(target_path)
         image_tag, workdir = _build_docker_image(task, target_path, variant)
-        spec = _build_migration_spec(task, source_path, target_path, image_tag, workdir)
-        # One task per child process, so a hung LLM call cannot stall the campaign.
+        spec = _build_migration_spec(
+            task, source_path, target_path, image_tag, workdir, agent_migrates_tests=agent_migrates_tests
+        )
         outcome = PipelineOutcome.model_validate(
             run_in_subprocess(
                 run_pipeline_payload,
@@ -380,20 +388,21 @@ def _attempt_task(task: dict, model: str, variant: str,
                 timeout_seconds=task_timeout_seconds(),
             )
         )
-        # The pipeline's root test runs left root-owned caches that clear_test_caches must remove.
         _chown_clone_to_current_user(image_tag, target_path, workdir)
         pipeline_succeeded = outcome.succeeded
         _apply_outcome_to_result(result, outcome.outcome)
         result["duration_seconds"] = round(outcome.duration_seconds, 1)
         result["pipeline_iterations"] = outcome.iterations
         result["pipeline_remaining_removed"] = outcome.remaining_removed
+        result["pipeline_test_edit_policy"] = outcome.test_edit_policy
+        result["pipeline_test_edit_summary"] = outcome.test_edit_summary
+        result["pipeline_test_edits"] = [record.model_dump(mode="json") for record in outcome.test_edits]
         manifest = outcome.occurrence_manifest
         result["occurrence_count"] = len(manifest.occurrences) if manifest else 0
         result["search_summary"] = manifest.search_summary if manifest else None
         result["occurrences"] = _relative_occurrences(manifest, target_path)
         result["test_files"] = task.get("test_files")
         if pipeline_succeeded:
-            # Fresh-container semantics: no last-failed cache from the pipeline's runs.
             clear_test_caches(target_path)
             passed, verification_output = _run_docker_verification(
                 image_tag, target_path, workdir
@@ -406,7 +415,6 @@ def _attempt_task(task: dict, model: str, variant: str,
         result["agent_diff"] = _capture_agent_diff(target_path)
         result["gold_patch"] = task.get("gold_patch", "")
     except TaskTimeout as e:
-        # The killed child returns no outcome, so budget and token fields stay unset.
         result["timed_out"] = True
         result["duration_seconds"] = task_timeout_seconds()
         result["error"] = str(e)
@@ -426,7 +434,6 @@ def _attempt_task(task: dict, model: str, variant: str,
 if __name__ == "__main__":
     import argparse
 
-    # Loaded here rather than at import time so `.env` does not leak into test runs.
     load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="Max number of tasks to run")
@@ -445,5 +452,18 @@ if __name__ == "__main__":
         default=TASKS_JSONL,
         help="Task file to run (default: the 100 verified TimeMachine-Bench tasks)",
     )
+    parser.add_argument(
+        "--agent-migrates-tests",
+        action="store_true",
+        help=(
+            "Run only tasks with a test_patch, leave it unapplied and let the migrator migrate the "
+            "test harness under test_edit_policy=harness_only (oracle-checked)."
+        ),
+    )
     args = parser.parse_args()
-    run_benchmark(limit=args.limit, results_jsonl=args.results_jsonl, tasks_jsonl=args.tasks_jsonl)
+    run_benchmark(
+        limit=args.limit,
+        results_jsonl=args.results_jsonl,
+        tasks_jsonl=args.tasks_jsonl,
+        agent_migrates_tests=args.agent_migrates_tests,
+    )

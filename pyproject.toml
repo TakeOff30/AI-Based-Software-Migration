@@ -21,12 +21,17 @@ dependencies = [
     "griffe>=1.5",
     "bm25s>=0.2",
     "langchain-openai>=1.6.2",
+    "matplotlib>=3.11.2",
+    "langchain-openrouter>=0.2.9",
+    "tree-sitter>=0.23",
+    "tree-sitter-java>=0.23",
     "langchain-google-genai==4.2.2",
     "griffe-public-redundant-aliases>=0.3.2",
     # jina-embeddings-v2-base-code's own model code needs transformers < 5.
     "sentence-transformers<6",
     "transformers<5",
     "torch",
+    "pyflakes>=3.2,<4",
 ]
 
 [[tool.uv.index]]
@@ -52,5 +57,5 @@ dev = [
 packages = ["."]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "evaluation/tests"]
+testpaths = ["tests", "evaluation/tests", "evaluation/case_study/tests"]
 asyncio_default_fixture_loop_scope = "function"

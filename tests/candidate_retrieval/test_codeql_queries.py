@@ -67,6 +67,43 @@ class TestJavaQuery:
         assert "getCallee()" in query
         assert "import java" in query
 
+    def test_selects_uses_that_are_not_calls(self):
+        """`@JSONField` on a field or `TypeReference<T>` as a declared type stops
+        compiling once the library is gone, just like a call; dolphinscheduler's
+        ResourceComponent.java has only annotations and was missing from R."""
+        query = MavenEcosystem().codeql_query(["com.alibaba.fastjson"])
+
+        assert "Annotation annotation" in query
+        assert "TypeAccess access" in query
+        assert "FieldAccess access" in query
+
+    def test_a_type_qualifying_a_call_or_field_is_reported_by_that_use_only(self):
+        query = MavenEcosystem().codeql_query(["com.alibaba.fastjson"])
+
+        assert "not exists(MethodCall c | c.getQualifier() = access)" in query
+        assert "not exists(FieldAccess f | f.getQualifier() = access)" in query
+
+    def test_names_types_by_their_declaration_not_their_type_arguments(self):
+        """Each `new TypeReference<Map<String, X>>() {}` is another parameterized type;
+        named as written, every one became a member of its own."""
+        query = MavenEcosystem().codeql_query(["com.alibaba.fastjson"])
+
+        assert "getSourceDeclaration()" in query
+
+    def test_reports_only_rows_in_java_source_files(self):
+        """`@JSONType(naming = PropertyNamingStrategy.CamelCase)`: the constant was
+        reported at line 0 of a `ResourceComponent.class` that does not exist."""
+        query = MavenEcosystem().codeql_query(["com.alibaba.fastjson"])
+
+        assert "loc.getFile().isJavaSourceFile()" in query
+
+    def test_reports_the_kind_of_each_use(self):
+        query = MavenEcosystem().codeql_query(["com.alibaba.fastjson"])
+
+        assert "as useKind" in query
+        for kind in ("call", "annotation", "type", "field"):
+            assert f'kind = "{kind}"' in query
+
 
 class TestLanguageWiring:
     def test_database_language_and_pack_differ_per_ecosystem(self):

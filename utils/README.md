@@ -1,71 +1,127 @@
 # Utils
 
-## Event logger (`event_logger.py`)
+Shared helpers of the pipeline: how the chat models are built, the agent middleware, the call budget,
+logging, and the path and diff rules the graph and the tools both rely on.
 
-Timestamped run logs under `logs/run_YYYYMMDD_HHMMSS_ffffff.log` (mirrored to stdout); the microseconds keep pipelines that start in the same second (parallel benchmark runs) in separate files, and the file is opened exclusively. Used by `main.run_pipeline` and graph nodes.
+## LLM settings and models (`llm_config.py`, `agent_utils.py`)
 
-- `configure_log_file()` / `close_log_file()` — lifecycle
-- `log_pipeline_section()` — `BEGIN` / `COMPLETE` markers for LangGraph phases
-- `log_graph_node_update()` — LangGraph node state (compact `blackboard_summary` when present)
-- `log_agent_invoke_*()` / `log_agent_final_response()` — invoke lifecycle + final assistant text
-- `log_agent_actions()` — alias for `log_agent_final_response()` (no tool replay)
-- `log_structured_output()` — Pydantic formatter results
+Every agent gets its model from `make_chat_model(temperature, num_predict)`, so a provider is configured
+in one place. `load_llm_settings()` reads `pipeline.toml` `[llm]` (`provider`, `model`, `base_url`) and
+then the environment.
 
-## Pipeline callbacks (`pipeline_callbacks.py`)
+- Providers: `ollama` (`ToolNamingChatOllama`, which sends the tool name with each tool result because
+  Ollama's `/api/chat` does not recover it from the id), `vllm` (`ChatOpenAI`), `openrouter`
+  (`ChatOpenRouter`, which keeps OpenRouter's reasoning fields that `ChatOpenAI` drops) and `gemini`
+  (`ChatGoogleGenerativeAI`, which sends Gemini's thought signatures back with earlier tool calls).
+- All agents run at `AGENT_TEMPERATURE` (0.0). Output is capped at `DEFAULT_SUBAGENT_NUM_PREDICT` (32768)
+  unless the agent's own `*_NUM_PREDICT` setting says otherwise (see `graph/README.md`); reasoning tokens
+  count against the cap.
+- `stream_agent_to_completion()` streams an agent and returns an `AgentRun`: the last full state and
+  whether the step limit cut it short, so the work done before the limit is kept.
+- `close_dangling_tool_calls()` answers the open tool calls of a final AI turn with "Not executed",
+  because OpenAI compatible endpoints reject a conversation with an unanswered call.
+- `invoke_with_provider_retry()` retries a call up to three times on transient provider errors (502, 504,
+  OpenRouter's relayed "Provider returned error").
+- `tool_guard` wraps every tool function: an exception becomes an error dict, and numbers or booleans
+  sent as strings are coerced.
 
-`PipelineEventCallbackHandler` mirrors LangChain callback events into the run log:
+## Agent middleware (`agent_middleware.py`)
 
-- LLM start/end/error; `LLM END` also shows why the reply ended and what it carried (`finish=length content_chars=0 tool_calls=0 invalid_tool_calls=1`), from `finish_reason` (OpenAI-compatible) or `done_reason` (Ollama), and the names of the tools the reply called (`called=[read_file, compute_diff]`; a call to a tool the agent lacks is answered by the tool node without a `TOOL CALL` line)
-- Tool call/response/error (including explicit `HANDOFF START` / `HANDOFF END` for delegate tools)
-- Optional chain handoff lines
+- `TransientModelRetry(max_retries=2, initial_delay=5)`: retries a model call on a transport error,
+  timeout, 429, 5xx or a reply with `finish_reason` `error`, doubling the wait up to 60 s. When the
+  retries are spent it ends the loop with a message naming the error, or re-raises with
+  `on_exhausted="raise"` (orchestrator and web search agent). Any other error, such as `BudgetExceeded`,
+  is raised at once.
+- `RepeatedFailingCallGuard(max_failures=3)`: a tool call (same name and arguments) that already failed
+  three times is answered "Not run" with a hint; sent once more, it ends the loop. The fixer uses it.
+- `RepeatedCallGuard(hint=...)`: the same for an agent whose tools only read (the web search agent):
+  every result counts and the limit is one.
+- `ModelCallCap(limit, held_back=n)`: ends the loop before model call `limit - n` and sets `hit`; with
+  `repairing` set, the last `n` calls are allowed too. The fixer graph uses one per round.
+- `OwnSystemPrompt(prompt)` and `OfferedTools(names)`: replace the system message and limit the offered
+  tools on every call. The orchestrator uses them because `create_deep_agent` always adds its own prompt
+  sections and tools.
 
-`build_pipeline_callbacks(budget_tracker=…, board=…)` returns the logging handler plus `LlmCallBudgetHandler` when a tracker is supplied and `TokenUsageHandler` when a blackboard is supplied. Attach handlers on **invoke config** (`callbacks=…`) so Deep Agents forwards them into nested subagents.
+## Budget (`budget_tracker.py`)
 
-## LLM settings (`llm_config.py`, `agent_utils.py`)
+A run has a hard cap on LLM calls and fixer rounds, so a stuck model cannot spend without limit.
 
-All agents are built with `AGENT_TEMPERATURE` (0.0) for reproducible runs. With `LLM_PROVIDER=openrouter`, `OPENROUTER_PROVIDER` (JSON) is passed as OpenRouter's `provider` routing object (`extra_body`), e.g. `{"quantizations": ["fp8"]}` to pin quantization; unset, OpenRouter routes freely. A value that is not a JSON object raises `ValueError`, and `evaluation/timemachine_runner.run_benchmark` loads the settings before any task, so a bad setting stops the run instead of producing one error row per task.
+- `load_budget_limits()`: `pipeline.toml` `[budget]` (`max_llm_calls`, `max_fixer_iterations`), then the
+  environment.
+- `BudgetTracker(board)`: `record_llm_call()` and `begin_fixer_iteration()` check and increment under one
+  lock, so parallel subagents never pass a cap.
+- `reserve()` is the most expensive patch review so far (else `REVIEWER_ESTIMATE_CALLS`) plus
+  `LLM_RESERVE_MARGIN_CALLS`. `next_fixer_round_cap()` is what is left after the reserve, at most
+  `FIXER_ROUND_MAX_CALLS`, and 0 below 5 calls.
+- `check_progress()` raises `NoProgress` after `NO_PROGRESS_ROUNDS` test rounds that set no new best on any
+  measure (oracle passes, project passes, collection errors, outgoing uses left).
+- `status()` is the budget view the orchestrator gets.
+- `LlmCallBudgetHandler` counts each chat model start and raises when the cap is reached.
+- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` build the failed outcome; it keeps the last
+  `TEST_SUMMARY_MAX_CHARS` (8000) characters of the test output and names the subagent that was running.
 
-## Token usage (`token_usage.py`)
+## Logging and tracing
 
-`TokenUsageHandler` adds each chat-model response's `usage_metadata` (`input_tokens`, `output_tokens`) to `Blackboard.input_tokens` / `output_tokens`, across the orchestrator and every subagent. It counts the same way as the TimeMachine-Bench single-agent harness, so the totals are comparable. `MigrationOutcome` carries the totals to the benchmark row. The increments hold a lock: the orchestrator's parallel tool calls run subagents on LangGraph tool-node threads that share the blackboard.
+- `event_logger.py`: the run log `logs/run_YYYYMMDD_HHMMSS_ffffff.log`, mirrored to stdout
+  (`configure_log_file`, `close_log_file`, `log_pipeline_section`, `log_graph_node_update`,
+  `log_agent_invoke_*`, `log_agent_final_response`, `log_structured_output`).
+- `pipeline_callbacks.py`: `PipelineEventCallbackHandler` writes LLM, tool and handoff events to the run
+  log; `LLM END` shows the finish reason and the tools called. `build_pipeline_callbacks(budget_tracker,
+  board)` adds the budget and token handlers. `emit_test_run()` sends the whole output of a test round as
+  the custom event `TEST_RUN_EVENT`. Attach the handlers on the invoke config (`callbacks=...`) so Deep
+  Agents forwards them to the subagents.
+- `token_usage.py`: `TokenUsageHandler` adds each response's `usage_metadata` to
+  `Blackboard.input_tokens` / `output_tokens`, across all agents.
+- `log_redaction.py`: `redact(text)` blanks API keys, tokens and Bearer credentials; `redact_data(value)`
+  does it for every string in a JSON value.
+- LangSmith tracing is optional: set `LANGCHAIN_TRACING_V2`, `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT`
+  (see `.env.example`).
 
-## Budget tracker (`budget_tracker.py`)
+## Code retrieval (`code_retrieval.py`, `maven_scan_copy.py`)
 
-Enforces hard caps on LLM invocations and fixer-agent iterations.
+- `import_name_for(distribution)` maps a distribution to its import root (`IMPORT_NAME_OVERRIDES`, else
+  `naive_import_name`); `distribution_for` is the inverse.
+- `PrefixSelector` turns `scan_prefixes` into CodeQL query roots: a dotted Python entry (`OpenSSL.crypto`)
+  queries `OpenSSL` and keeps only rows under `OpenSSL.crypto`.
+- `occurrence_from_row` turns a CodeQL row into a `CodeOccurrence`; `dedupe_and_cap` folds rows with
+  round robin caps from `pipeline.toml` `[code_retrieval]` (`max_occurrences_per_file` 100,
+  `max_occurrences` 1500, `context_lines` 3).
+- `maven_scan_copy.prepare_scan_copy` builds the copy of a Maven tree that CodeQL indexes: the removed
+  libraries are declared again in the root pom so their calls still resolve. `ResolvingCodeQLAnalyzer`
+  scans that copy and `restore_paths` maps rows back to the real tree.
 
-| Source | Keys |
-|--------|------|
-| [`pipeline.toml`](../pipeline.toml) `[budget]` | `max_llm_calls`, `max_fixer_iterations`, `llm_timeout_seconds` |
-| [`pipeline.toml`](../pipeline.toml) `[llm]` | `provider`, `model`, optional `base_url` |
-| Environment | `MAX_LLM_CALLS`, `MAX_FIXER_ITERATIONS` (override TOML budget); `LLM_PROVIDER`, `MODEL`, keys (override TOML llm) |
+## Paths and diffs
 
-- `load_llm_timeout_seconds()` — default httpx timeout from `[budget].llm_timeout_seconds` (used by `llm_config` / `agent_utils`; override with `LLM_TIMEOUT` or `OLLAMA_LLM_TIMEOUT`)
+- `source_paths.py`: one rule for "is this a test" in both ecosystems: `is_test_path`,
+  `is_production_source_file`, `is_test_source_file`, `is_protected`. Used by the test edit gate, the
+  patch reviewer fast path, `write_tools` and the CodeQL row filter.
+- `unified_diff.py`: `changed_source_lines(diff)` lists the lines a diff changes; `apply_unified_diff`
+  applies one in memory and returns None when it does not match.
+- `deadline.py`: `call_with_deadline(fn, seconds)` runs a blocking call on a thread and raises
+  `DeadlineExceeded` when it does not return in time.
 
-- `BudgetTracker(board)` — `record_llm_call()`, `begin_fixer_iteration()`; check-then-increment under one lock, so concurrent subagents never exceed a cap
-- `build_budget_abort_outcome()` / `outcome_from_budget_exc()` — failed run for eval; `test_summary` keeps `TEST_SUMMARY_MAX_CHARS` (8000) of the last test output, enough for the failing traceback
-- `format_budget_log_block()` — append to `logs/run_*.log`
-- `LlmCallBudgetHandler` — wired via `build_pipeline_callbacks(budget_tracker=…)` on orchestrator invoke config (not on `ChatOllama` directly); `raise_error = True`, so the model call that would exceed the cap raises `BudgetExceeded` instead of LangChain logging and swallowing it
+## Pipeline setup (`pipeline_setup.py`)
 
-When fixer iterations are exhausted with patch review still at `revise`, `graph/utils.run_budget_exhaustion_fallback` applies the latest batch and runs tests once before aborting.
+`build_migration_spec()` builds the `MigrationSpec` of a standalone run from `pipeline.toml`: it resets the
+target repository from the source, computes the SBOM diff and creates the target venv.
 
-## LLM config (`llm_config.py`)
+## Settings
 
-- `load_llm_settings()` — `pipeline.toml` `[llm]` then env (`LLM_PROVIDER`, `MODEL`, `OPENAI_API_BASE`, `OPENROUTER_API_KEY` / `OPENAI_API_KEY`)
-- Providers: `ollama` (`ToolNamingChatOllama`: ChatOllama that sends each tool result's `tool_name`, which langchain-ollama omits and Ollama's /api/chat does not recover from `tool_call_id`; gpt-oss's template otherwise renders every result as coming from `functions.`), `vllm` / `openrouter` (ChatOpenAI, OpenAI-compatible API), `gemini` (`ChatGoogleGenerativeAI`, key `GEMINI_API_KEY`; the native client sends Gemini 3's thought signatures back with earlier tool calls, which the OpenAI-compatible endpoint drops, and the next turn would be rejected; `num_predict` maps to `max_output_tokens`)
-
-## Agent utils (`agent_utils.py`)
-
-- `make_chat_model()` — builds ChatOllama or ChatOpenAI from `load_llm_settings()`; optional per-call token cap (`num_predict` / `max_tokens`)
-- `make_chat_ollama()` — deprecated alias for `make_chat_model()`
-- `stream_agent_to_completion()` — streams an agent with `stream_mode="values"` and returns an `AgentRun`: the last cumulative state and whether a `GraphRecursionError` cut it short, so the work done before the limit is kept
-- `close_dangling_tool_calls()` — answers the tool calls of a trailing AI turn with a "Not executed" `ToolMessage`; OpenAI-compatible endpoints reject a conversation with an unanswered tool call
-- `llm_timeout_seconds()` — effective timeout (`LLM_TIMEOUT`, `OLLAMA_LLM_TIMEOUT`, or `pipeline.toml`)
-- Ollama-only: `OLLAMA_NUM_CTX`, `OLLAMA_DISABLE_STREAMING_FOR_AGENTS`
-- Agent token caps — `ORCHESTRATOR_NUM_PREDICT`, `FIXER_NUM_PREDICT`, `PATCH_REVIEWER_NUM_PREDICT`, `WEB_SEARCH_NUM_PREDICT`, default `DEFAULT_SUBAGENT_NUM_PREDICT` (32768; `none`/`off` disables); reasoning counts against the cap
-- Orchestrator tool-call repair — `is_recoverable_llm_tool_call_error()`, `tool_call_repair_human_message()`; used by `graph/deep_orchestrator._invoke_orchestrator_with_tool_call_repair` when Ollama returns `error parsing tool call` or an empty stream
-
-Eval JSONL fields (`pipeline_llm_calls`, `pipeline_budget_exceeded`, etc.) are written by `evaluation/timemachine_runner.py`; metrics formulas are unchanged.
-
-## Optional LangSmith tracing
-
-Set `LANGCHAIN_TRACING_V2=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` (see `.env.example`). Deep Agents tags subagent runs with `ls_agent_type=subagent` automatically.
+| Env var | Default | Effect |
+|---------|---------|--------|
+| `LLM_PROVIDER` | `pipeline.toml` `[llm].provider`, else `ollama` | `ollama`, `vllm`, `openrouter` or `gemini` |
+| `MODEL` | `pipeline.toml` `[llm].model` | required |
+| `OPENAI_API_BASE` / `OLLAMA_BASE_URL` | the provider's default URL | endpoint |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | none | API key |
+| `OPENROUTER_PROVIDER` | unset | JSON object passed as OpenRouter's `provider` routing, e.g. `{"quantizations": ["fp8"]}`; not an object raises `ValueError` |
+| `LLM_REASONING` | provider default | `true`, `false` or a level (`low`, `medium`, `high`); when set, reasoning is kept and sent back |
+| `LLM_TIMEOUT` / `OLLAMA_LLM_TIMEOUT` | `pipeline.toml`, else 180 s | request timeout |
+| `OLLAMA_NUM_CTX` | 8192 | Ollama context window |
+| `OLLAMA_DISABLE_STREAMING_FOR_AGENTS` | false | non streaming Ollama clients |
+| `MAX_LLM_CALLS` | `[budget]`, else 100 | LLM calls per run |
+| `MAX_FIXER_ITERATIONS` | `[budget]`, else 5 | fixer rounds per run |
+| `FIXER_ROUND_MAX_CALLS` | unset | calls per fixer round (unset: whatever the reserve leaves) |
+| `REVIEWER_ESTIMATE_CALLS` | 15 | reserve before any review was measured |
+| `LLM_RESERVE_MARGIN_CALLS` | 10 | added to the reserve |
+| `NO_PROGRESS_ROUNDS` | 3 | test rounds without progress before `NoProgress` (0: never) |
+| `PYTHON_VERSION` | `[migration].python_version` | interpreter of a standalone run |

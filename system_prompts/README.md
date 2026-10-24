@@ -1,11 +1,11 @@
 # System prompts
 
-Loaded by `system_prompts/__init__.py`.
+The prompts of the orchestrator and its subagents, one Markdown file each. `system_prompts/__init__.py` reads them at import time and exposes each one as a string.
 
-| File | Consumer |
-|------|----------|
-| `orchestrator.md` | Deep Agents main agent (includes the CodeQL reviewer section) |
-| `web_search_agent.md` | `web-search-agent` |
-| `fixer_migrator.md` | Fixer subgraph ReAct migrator (read once, batch `compute_diff`) |
-| `proposed_patch_formatter.md` | Legacy (fixer uses deterministic batch builder) |
-| `patch_reviewer.md` | `patch-reviewer-agent` |
+- `orchestrator.md`: the Deep Agents orchestrator (`graph/deep_orchestrator.py`). It is sent on its own, without the default Deep Agents sections (`utils.agent_middleware.OwnSystemPrompt`).
+- `web_search_agent.md`: the `web-search-agent` (`graph/subagents/web_search.py`).
+- `fixer_migrator.md`: the migrator inside the fixer subgraph (`graph/subgraphs/fixer_graph.py`).
+- `patch_reviewer.md`: the `patch-reviewer-agent` (`graph/subagents/patch_reviewer.py`).
+- `proposed_patch_formatter.md`: loaded but not used by any agent, since the fixer builds its batch without a model.
+
+The rules for test files in the fixer and reviewer prompts depend on `test_edit_policy`.
