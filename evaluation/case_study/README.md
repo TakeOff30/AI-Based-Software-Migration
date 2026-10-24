@@ -423,7 +423,7 @@ migration_kind = "version_minimal"  # secondary label: version_minimal | version
 outgoing = ["javax.servlet"]        # CodeQL prefixes that define R: import roots (pypi) or package prefixes (maven);
                                     #   a dotted pypi entry (OpenSSL.crypto) keeps only that subtree of its root
 scope = []                          # repo-relative dirs the migration covers; R and residuals count only there; [] = all
-sbom_source = "cs1/sbom_source.json"   # CycloneDX; SBOMDiff.compute(source, target) is the migration
+sbom_source = "cs1/sbom_source.json"   # CycloneDX, git-ignored: written by sbom_command when missing; SBOMDiff.compute(source, target) is the migration
 sbom_target = "cs1/sbom_target.json"
 source_libraries = []               # substitution only: the bundle that goes, e.g. ["requests", "requests-oauthlib"]
 target_libraries = []               # substitution only: the hand-picked replacement bundle, e.g. ["httpx", "oauthlib"]
@@ -458,7 +458,9 @@ writes two scripts: `/opt/case_study/install.sh` (install the tree mounted at th
 `$CASE_STUDY_JUNIT_DIR/suite.xml` when it is set). `test_command` is `sh /opt/case_study/run_tests.sh`.
 `subjects/dspy/Dockerfile` is the template. Remove agent instruction files (`AGENTS.md`, `GEMINI.md`,
 `.cursorrules`, ...) in a setup patch. The study freezes a hash over every file the subject references
-(TOML, Dockerfile, patches, SBOMs, oracle).
+(TOML, Dockerfile, patches, oracle). The SBOMs are derived, so they are not hashed: when a
+subject's SBOM files are missing, the runner writes them with `sbom_command`, on the untouched tree
+(`sbom_source`) and on the tree after the setup patches (`sbom_target`).
 
 The checkout directory is named `<owner>__<repo>`, so a Dockerfile can `COPY acme__app /app`
 exactly as the TimeMachine-bench images do.

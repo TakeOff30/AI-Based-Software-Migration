@@ -91,12 +91,16 @@ oracle_dir = "app/oracle"
     return path
 
 
-@pytest.mark.parametrize("changed", ["app/setup.patch", "app/Dockerfile", "app/sbom_target.json", "app/oracle/test_oracle.py"])
-def test_the_subject_digest_covers_every_referenced_file(tmp_path: Path, changed: str) -> None:
+@pytest.mark.parametrize(("changed", "counts"), [
+    ("app/setup.patch", True), ("app/Dockerfile", True), ("app/oracle/test_oracle.py", True),
+    # SBOMs are derived from the base commit, the setup patches and sbom_command, so they stay out.
+    ("app/sbom_target.json", False),
+])
+def test_the_subject_digest_covers_every_input_file_but_not_the_derived_sboms(tmp_path: Path, changed: str, counts: bool) -> None:
     path = _subject_files(tmp_path)
     before = subject_digest(Subject.load(path), path)
 
     with (path.parent / changed).open("a", encoding="utf-8") as handle:
         handle.write("\n# changed\n")
 
-    assert subject_digest(Subject.load(path), path) != before
+    assert (subject_digest(Subject.load(path), path) != before) is counts

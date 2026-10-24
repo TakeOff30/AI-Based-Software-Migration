@@ -300,8 +300,10 @@ class CaseStudyRunner:
     def prepare(self, subject: Subject, subject_path: Path) -> tuple[SubjectMeasurement, list[UsageRow], Tier]:
         """Measure R and the size on the untouched tree, and the reference test run; cached by input hash.
 
-        Writes <id>.measured.json, <id>.R_pre.csv and <id>.reference_tests.json next to the subject file.
+        Writes <id>.measured.json, <id>.R_pre.csv and <id>.reference_tests.json next to the subject file,
+        and the subject's SBOMs when they are missing.
         """
+        self._write_missing_sboms(subject)
         source = self.source_checkout(subject)
         rows_path = subject_path.with_suffix(".R_pre.csv")
         measured_path = subject_path.with_suffix(".measured.json")
@@ -320,6 +322,24 @@ class CaseStudyRunner:
         tier = assign_tier(measurement, self._s.thresholds)
         self._journal.log("measured", subject=subject.id, tier=tier, **measurement.model_dump(exclude={"subject_id"}))
         return measurement, rows, tier
+
+    def _write_missing_sboms(self, subject: Subject) -> None:
+        """`sbom_command` on the untouched tree gives `sbom_source`, on the tree after the setup patches `sbom_target`."""
+        wanted = ((self.untouched_checkout, subject.migration.sbom_source), (self.source_checkout, subject.migration.sbom_target))
+        missing = [(checkout(subject), path) for checkout, path in wanted if not path.exists()]
+        if not missing:
+            return
+        if not subject.build.sbom_command:
+            raise ValueError(f"{subject.id}: SBOM files are missing and the subject has no sbom_command to write them")
+        image = self._build_image(subject, self.untouched_checkout(subject).parent, self.image_tag(subject, "_reference"))
+        write_sbom = write_maven_sbom if subject.ecosystem == "maven" else write_pip_sbom
+        for tree, path in missing:
+            listed = subprocess.run(
+                self._test_command(subject, tree, image, command=subject.build.sbom_command),
+                shell=True, cwd=tree, check=True, capture_output=True, text=True, timeout=subject.build.test_timeout_s,
+            )
+            write_sbom(listed.stdout, path)
+        self._journal.log("sboms_written", subject=subject.id, files=[path.name for _, path in missing])
 
     def _outgoing_uses(self, subject: Subject, tree: Path, label: str) -> list[UsageRow]:
         """CodeQL uses of the outgoing library in `tree`, restricted to the subject's scope, marked direct or not."""

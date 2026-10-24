@@ -363,3 +363,22 @@ def test_the_measurement_is_recomputed_when_a_setup_patch_changes(harness):
 
     events = [json.loads(l)["event"] for l in (settings.study_dir / "journal.jsonl").read_text().splitlines()]
     assert events.count("measurement_recomputed") == 2
+
+
+def test_missing_subject_sboms_are_generated_from_the_untouched_and_the_patched_tree(harness):
+    subject, subject_path, settings, journal = harness
+    folder = subject_path.parent
+    (folder / "source.json").unlink()
+    (folder / "target.json").unlink()
+    (folder / "setup.patch").write_text(
+        "--- deps.txt\n+++ deps.txt\n@@ -1 +1 @@\n-requests 2.31.0\n+httpx 0.27.0\n", encoding="utf-8")
+    pip_list = "python3 -c \"import json; n, v = open('deps.txt').read().split(); print(json.dumps([{'name': n, 'version': v}]))\""
+    subject_path.write_text(subject_path.read_text().replace(
+        "[build]\n", f'[build]\nsetup_patches = ["setup.patch"]\nsbom_command = {json.dumps(pip_list)}\n'))
+    subject = Subject.load(subject_path)
+
+    CaseStudyRunner(settings, journal).prepare(subject, subject_path)
+
+    assert [c["purl"] for c in json.loads((folder / "source.json").read_text())["components"]] == ["pkg:pypi/requests@2.31.0"]
+    assert [c["purl"] for c in json.loads((folder / "target.json").read_text())["components"]] == ["pkg:pypi/httpx@0.27.0"]
+    assert set(subject.sbom_diff().removed) == {"requests"}

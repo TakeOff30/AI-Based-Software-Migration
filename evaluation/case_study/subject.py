@@ -159,8 +159,11 @@ class Subject(BaseModel):
         return self.model_copy(update={"migration": migration, "build": build})
 
     def referenced_files(self, subject_path: Path) -> list[Path]:
-        """Every file the subject's runs depend on: the TOML, Dockerfile, patches, SBOMs, oracle."""
-        files = [subject_path, self.migration.sbom_source, self.migration.sbom_target, *self.build.setup_patches]
+        """Every input file of the subject's runs: the TOML, Dockerfile, patches, oracle.
+
+        The SBOMs are left out: they are derived from these files and `sbom_command`.
+        """
+        files = [subject_path, *self.build.setup_patches]
         if self.build.dockerfile is not None:
             files.append(self.build.dockerfile)
         if self.build.oracle_dir is not None:

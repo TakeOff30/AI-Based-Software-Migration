@@ -63,3 +63,6 @@ evaluation/case_study/notes/**
 evaluation/case_study/subjects/*.measured.json
 evaluation/case_study/subjects/*.R_pre.csv
 evaluation/case_study/subjects/*.reference_tests.json
+# Subject SBOMs: the runner writes them with each subject's sbom_command when they are missing
+evaluation/case_study/subjects/*/sbom_source.json
+evaluation/case_study/subjects/*/sbom_target.json
